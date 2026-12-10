@@ -1,0 +1,8 @@
+.git/
+target/
+build/
+node_modules/
+fixtures/private/
+*.db
+*.db-shm
+*.db-wal

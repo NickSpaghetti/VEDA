@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: CI (no-regex, fmt, clippy, test, prod build)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build dev container image (cached)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: dev
+          load: true
+          tags: ghcr.io/nickspaghetti/veda:local-dev
+          build-args: |
+            USER_UID=1000
+            USER_GID=1000
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Enforce no-regex rule
+        run: make no-regex
+
+      - name: Check Rust formatting
+        run: make fmt-check SKIP_BUILD=1
+
+      - name: Run Clippy (-D warnings)
+        run: make lint SKIP_BUILD=1
+
+      - name: Run workspace tests
+        run: make test SKIP_BUILD=1
+
+      - name: Verify production container builds
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: prod
+          load: false
+          build-args: |
+            APP_VERSION=${{ github.sha }}
+            USER_UID=1000
+            USER_GID=1000
+          cache-from: type=gha

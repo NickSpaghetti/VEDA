@@ -1,0 +1,55 @@
+# Single source of truth for pinned VEDA toolchains and tasks.
+# Consumed by the `dev` stage of the multi-stage Dockerfile and by CI.
+
+[tools]
+rust = { version = "1.90.0", profile = "minimal", components = "clippy,rustfmt" }
+gitleaks = "8.30.1"
+"github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
+
+[env]
+CARGO_TERM_COLOR = "always"
+RUST_BACKTRACE = "1"
+
+[tasks.compile]
+description = "Compile all Rust workspace targets"
+run = "cargo check --workspace --all-targets"
+
+[tasks.test]
+description = "Run all Rust unit and integration tests"
+run = "cargo test --workspace"
+
+[tasks.lint]
+description = "Run Clippy across all workspace targets with warnings denied"
+run = "cargo clippy --workspace --all-targets -- -D warnings"
+
+[tasks.fmt]
+description = "Format all Rust code in place"
+run = "cargo fmt --all"
+
+[tasks."fmt:check"]
+description = "Check Rust formatting without modifying files"
+run = "cargo fmt --all -- --check"
+
+[tasks.audit]
+description = "Check Cargo.lock for known security advisories"
+run = "cargo audit"
+
+[tasks.ci]
+description = "Run formatting, lint, test, and audit checks"
+depends = ["fmt:check", "lint", "test", "audit"]
+
+[tasks."docker:base"]
+description = "Build the base container stage"
+run = "make build-base"
+
+[tasks."docker:dev"]
+description = "Build the dev container stage"
+run = "make build-dev"
+
+[tasks."docker:build"]
+description = "Build the release build-stage container"
+run = "make build-stage"
+
+[tasks."docker:prod"]
+description = "Build the production runtime container stage"
+run = "make build"

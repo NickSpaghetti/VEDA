@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/veda-core",
+    "crates/veda-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90.0"
+license = "MIT"
+repository = "https://github.com/NickSpaghetti/VEDA"
+
+[workspace.dependencies]
+veda-core = { path = "crates/veda-core" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
