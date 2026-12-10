@@ -77,7 +77,9 @@ RUN mkdir -p /opt/mise/config /opt/mise/cache /opt/cargo/registry /opt/cargo/git
     && mise install \
     && rm -rf /opt/mise/cache/* /opt/cargo/registry/* /opt/cargo/git/* /tmp/* \
     && chown -R ${USER_UID}:${USER_GID} /opt/mise/cache /opt/cargo/registry /opt/cargo/git \
-    && chmod -R a+rX /opt/mise /opt/cargo /opt/rustup
+    && chmod -R a+rX /opt/mise /opt/cargo /opt/rustup \
+    && chmod -R a+rwX /opt/mise/cache /opt/cargo/registry /opt/cargo/git \
+    && chmod a+rwX /opt/cargo
 
 WORKDIR /workspace
 USER ${USERNAME}

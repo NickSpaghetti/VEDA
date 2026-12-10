@@ -1,7 +1,79 @@
 #![forbid(unsafe_code)]
 
-//! Core domain model, parsers, exporters, deterministic analysis engine, and
-//! agent report guardrails for **VEDA** (*Vehicle Evidence & Diagnostic Analyzer*).
+//! Core telemetry domain model and diagnostic engine for VEDA.
+//!
+//! `veda-core` provides the protocol-agnostic [`Session`] model, columnar
+//! channel storage, strong domain newtypes, and typed errors shared by the
+//! CLI, terminal UI, MCP server, and web application.
+//!
+//! # Architecture
+//!
+//! - [`frame`] defines [`FrameIndex`] and validated inclusive [`FrameRange`] windows.
+//! - [`mod@unit`] defines canonical physical [`Unit`] values parsed without regex.
+//! - [`fault`] defines [`FaultCode`], [`FaultSystem`], and [`FaultStatus`] across
+//!   OBD-II, OBD-I blink, and OEM protocols.
+//! - [`channel`] stores time-series data in a `Struct-of-Arrays` layout
+//!   ([`ChannelId`], [`Channel`], [`ChannelValues`], and [`CategoricalColumn`]) to
+//!   keep peak heap memory low on constrained hardware.
+//! - [`session`] ties metadata, timestamps, channels, faults, and
+//!   [`PointMeasurement`] values into a validated [`Session`].
+//! - [`error`] exposes [`ModelError`] for all fallible domain operations.
+//!
+//! # Guarantees
+//!
+//! - Zero `unsafe` code (`#![forbid(unsafe_code)]`).
+//! - Zero regular expressions in parsing or validation.
+//! - Every [`Channel`] in a [`Session`] has a unique [`ChannelId`] and matches
+//!   `Session::frame_count()`.
+//!
+//! # Examples
+//!
+//! ```
+//! use veda_core::{
+//!     Channel, ChannelId, FrameIndex, ModelError, Session, SessionMetadata, SourceFormat, Unit,
+//!     VehicleProtocol,
+//! };
+//!
+//! fn main() -> Result<(), ModelError> {
+//!     let meta = SessionMetadata::new(SourceFormat::Csv, VehicleProtocol::Obd2);
+//!     let mut session = Session::new(meta, vec![0, 1_000, 2_000]);
+//!
+//!     let map_id = ChannelId::new("map_kpa")?;
+//!     let map = Channel::numeric(
+//!         map_id.clone(),
+//!         "Intake MAP",
+//!         Unit::Kpa,
+//!         vec![None, Some(96.0), Some(28.0)],
+//!     );
+//!     session.add_channel(map)?;
+//!
+//!     let reading = session
+//!         .channel(&map_id)
+//!         .and_then(|ch| ch.numeric_at(FrameIndex::new(1)));
+//!     assert_eq!(reading, Some(96.0));
+//!     Ok(())
+//! }
+//! ```
+
+pub mod channel;
+pub mod error;
+pub mod fault;
+pub mod frame;
+pub mod session;
+pub mod unit;
+
+#[doc(inline)]
+pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};
+#[doc(inline)]
+pub use error::ModelError;
+#[doc(inline)]
+pub use fault::{FaultCode, FaultStatus, FaultSystem};
+#[doc(inline)]
+pub use frame::{FrameIndex, FrameRange};
+#[doc(inline)]
+pub use session::{PointMeasurement, Session, SessionMetadata, SourceFormat, VehicleProtocol};
+#[doc(inline)]
+pub use unit::Unit;
 
 /// Returns the crate version string.
 #[must_use]
