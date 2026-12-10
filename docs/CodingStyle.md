@@ -39,6 +39,13 @@ VEDA forbids `unsafe` code and regex across the workspace and follows **Microsof
 - **`M-APP-ERROR`**: Application binaries (`veda-cli`, `veda-tui`, and `veda-web`) may use `anyhow` or a structured application error at the top level.
 - **`M-PANIC-IS-STOP` and `M-PANIC-ON-BUG`**: Never panic on untrusted input (corrupt `.TC` files, bad CSVs, or invalid agent JSON). Return `Result`. Reserve panics strictly for violated internal invariants, always with a clear message (`M-PANIC-MESSAGE`). Never use `.unwrap()` in non-test code.
 
+### Documentation
+
+- **`M-FIRST-DOC-SENTENCE`**: Keep the first sentence of every doc comment on one line (about 15 words or fewer) so module summaries stay skimmable.
+- **`M-MODULE-DOCS`**: Give every public library module comprehensive `//!` documentation explaining what it contains, its invariants, and when to use it.
+- **`M-CANONICAL-DOCS`**: Use Rust's canonical doc sections (`# Examples`, `# Errors`, `# Panics`, `# Safety`, `# Abort`) rather than parameter tables. Write runnable `# Examples` doctests using `?` instead of `.unwrap()`.
+- **`M-DOC-INLINE`**: Annotate internal `pub use` re-exports with `#[doc(inline)]` so rustdoc renders them organically alongside sibling items. Never inline `std` or third-party re-exports.
+
 ### Logging and testing
 
 - **`M-LOG-NOT-PRINT`**: Production library code never calls `println!` or `eprintln!`. Emit structured events with `tracing`. In `veda-cli`, stdout carries machine-readable output (JSON or MCP JSON-RPC), and human logs go to stderr.
@@ -53,6 +60,7 @@ Every crate inherits these workspace lints in [Cargo.toml](../Cargo.toml):
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
+missing_docs = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
