@@ -77,7 +77,7 @@ impl Unit {
             "Pa" | "pa" | "PA" => Self::Pa,
             "rpm" | "RPM" | "1/min" => Self::Rpm,
             "lambda" | "Lambda" | "λ" => Self::Lambda,
-            "°C" | "degC" | "C" => Self::Celsius,
+            "°C" | "degC" | "deg C" | "degree C" | "C" => Self::Celsius,
             "km/h" | "kph" | "KPH" => Self::Kph,
             "V" | "v" | "volts" => Self::Volts,
             "mA" | "ma" => Self::Milliamps,

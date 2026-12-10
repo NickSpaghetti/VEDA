@@ -17,6 +17,7 @@
 //!   keep peak heap memory low on constrained hardware.
 //! - [`session`] ties metadata, timestamps, channels, faults, and
 //!   [`PointMeasurement`] values into a validated [`Session`].
+//! - [`tc`] parses `ThinkCar` and Launch `.TC` (`LSX8` and `LSX9`) binary logs.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -60,6 +61,7 @@ pub mod error;
 pub mod fault;
 pub mod frame;
 pub mod session;
+pub mod tc;
 pub mod unit;
 
 #[doc(inline)]
@@ -72,6 +74,8 @@ pub use fault::{FaultCode, FaultStatus, FaultSystem};
 pub use frame::{FrameIndex, FrameRange};
 #[doc(inline)]
 pub use session::{PointMeasurement, Session, SessionMetadata, SourceFormat, VehicleProtocol};
+#[doc(inline)]
+pub use tc::{TcParseError, parse_tc};
 #[doc(inline)]
 pub use unit::Unit;
 
