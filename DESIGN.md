@@ -1,0 +1,41 @@
+# VEDA design contract
+
+VEDA grounds both `crates/veda-web` and `crates/veda-tui` in open accessibility and visualization standards. Every view serves three users from one source of truth: a car owner checking urgency on a phone, a shop technician reading numbers on a tablet or printout, and an engineer scrubbing channels on desktop or in a terminal.
+
+## Open standards
+
+- **W3C WCAG 2.2 AA**: Enforce at least 4.5:1 contrast for body text and 3:1 contrast for UI controls and chart lines in both dark and light themes. Keep mobile tap targets at least 44 by 44 pixels. Support full keyboard navigation with visible `:focus-visible` outlines.
+- **Desaturated Okabe-Ito colorblind-safe palette**: Derive multi-channel `uPlot` traces and OpenTUI sparklines from the Okabe-Ito palette, tuned for low eye strain on dark and light studio surfaces so traces remain distinguishable under common color vision deficiencies.
+- **Semantic HTML5 and WAI-ARIA Authoring Practices**: Pair HTMX hypermedia views with native elements (`<form>`, `<table>`, `<button>`, `<details>`) and `aria-live="polite"` regions for live WebSocket report updates.
+- **CSS custom properties and `@media print`**: Define theme colors with plain CSS custom properties (`:root`) in `crates/veda-web` and a small `Palette` struct in `crates/veda-tui`, with no token compiler. Ship a black-on-white `@media print` stylesheet so any shared report prints or saves to PDF cleanly for a shop service desk.
+
+## Visual rules
+
+- **Tonal borderless instrument chrome**: Separate panels, active tabs, and selected findings through subtle luminance shifts instead of thin borders around controls. Avoid floating cards and pill badges. Keep sidebar text and table values neutral except for the single flagged anomaly value and status dot.
+- **Monospace alignment**: Use monospace `tabular-nums` for every numeric reading, frame index, timestamp, and unit so values align vertically and never jitter while scrubbing.
+- **Unified palette across `crates/veda-web` and `crates/veda-tui`**:
+  - **Studio Dark (default)**: `--bg: #111113`, `--surface-1: #17171a`, `--surface-2: #202024`, `--surface-active: #2c2c33`, `--hairline: rgba(255, 255, 255, 0.06)`, `--text: #e8e8ec`, `--text-2: #9898a3`, `--text-3: #64646f`. Desaturated traces: `--c-trim: #cfa058`, `--c-map: #6e9fc2`, `--c-lam: #63a38a`, `--c-frp: #a8829b`.
+  - **Studio Light (daylight and print)**: `--bg: #f4f3ef`, `--surface-1: #ebe9e3`, `--surface-2: #e1dfd7`, `--surface-active: #d4d1c7`, `--hairline: rgba(28, 28, 26, 0.09)`, `--text: #1c1c1a`, `--text-2: #57564f`, `--text-3: #828077`. High-contrast traces: `--c-trim: #b85d19`, `--c-map: #2b6791`, `--c-lam: #2a7558`, `--c-frp: #854f70`.
+- **Never encode meaning with color alone**: Always pair urgency indicators (`Info`, `Monitor`, `Service Soon`, `Stop Driving`) with explicit text labels, and distinguish overlapping chart traces with line styles or markers in addition to color.
+
+## Web layout (`crates/veda-web`)
+
+The shared report view (`/reports/{token}`) is the primary interface. Prototype web screens locally in Docker using OpenDesign (`make design-up` at `http://127.0.0.1:7456`) with this `DESIGN.md` as the brand contract, then port the resulting HTML and CSS into Laravel Rust Jinja templates and HTMX fragments.
+
+- **Borderless toolbar**: Shows the wordmark, session filename, frame and channel counts, sanitization and guardrail status, a quiet urgency dot with text label, a tonal **Plain English** and **Shop Tech** segmented control (HTMX fragment swap), a ghost **Export** control (CSV, JSON, MDF4, and Print), and one primary **Copy link** action. Shop share links default to **Shop Tech** while keeping the toggle available.
+- **Left findings and summary sidebar**: Uses a tonal segmented switch (**Report**, **Channels**, **Scatter**), a borderless tonal summary block, selectable verified findings with frame references, and a compact neutral airflow bin table.
+- **Dedicated `REGIONS` marker track**: Places named drive regions (such as KOEO, boost, and idle windows) in a dedicated horizontal strip directly below the time ruler so labels never collide with waveforms or lane headers.
+- **Single-unit synchronized `uPlot` lanes**: Gives each physical unit its own stacked lane with one continuous vertical cursor line across every lane. Each lane has a dedicated header row showing channel name, live cursor value, and min and max range above a clean plot canvas so washes and traces never bleed into text.
+- **Physical reference baselines and honest null gaps**: Draws dashed reference baselines directly on each lane (such as ideal zero trim, barometric pressure, and stoichiometry). Never connects lines across missing or uninitialized samples.
+- **Selected-window neutral wash**: Highlights only the currently selected finding window with an ultra-subtle neutral wash strictly inside the waveform plot area instead of loud full-height colored curtains.
+- **Bottom timeline minimap scrubber**: Anchors a full-drive overview strip along the bottom edge with cursor frame metadata on the left and the active window brush on the right.
+- **Mobile ergonomics**: Keep the urgency strip and register toggle sticky at the top, stack the summary and findings cleanly above full-width touch-pannable single-unit charts, and avoid horizontal page overflow.
+
+## Terminal layout (`crates/veda-tui`)
+
+- **Terminal density**: Use compact split panes with zero browser-style margins or card gaps, sharing the Studio Dark palette from above.
+- **Consistent layout**: Keep a one-line top status bar showing the active session, frame cursor, active register (`[PLAIN]` or `[TECH]`), urgency text, and the `?` help hint. Pair a left channel or findings list with right-hand sparklines and binned tables.
+- **Consistent Neovim-style keybindings across all screens**:
+  - Navigation: `h`, `j`, `k`, `l`, `gg`, `G`, `Ctrl-d`, `Ctrl-u`, and `Tab` or `Shift-Tab` to switch panes.
+  - Actions: `/` to filter, `r` to toggle Plain English and Shop Tech, `Enter` to jump to a finding's evidence window, `?` or `:help` to open the keybinding help overlay, and `q` to quit.
+- **Multi-OS support**: Verify terminal rendering and key handling across Linux, macOS, and Windows.

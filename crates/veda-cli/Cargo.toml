@@ -1,0 +1,18 @@
+[package]
+name = "veda-cli"
+description = "CLI and stdio MCP server for VEDA (Vehicle Evidence & Diagnostic Analyzer)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "veda"
+path = "src/main.rs"
+
+[dependencies]
+veda-core.workspace = true
+
+[lints]
+workspace = true

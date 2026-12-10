@@ -1,0 +1,116 @@
+# syntax=docker/dockerfile:1
+#
+# VEDA — single multi-stage Dockerfile (base -> dev -> build -> prod).
+#
+#   base   bare minimum shared runtime dependencies + non-root user. Never shipped directly.
+#   dev    minimal Rust dev container (extends base): mise + minimal Rust + clippy/rustfmt/cargo-audit/gitleaks.
+#          Source is bind-mounted at /workspace at runtime. Never shipped.
+#   build  release builder (extends dev): compiles workspace release binaries. Never shipped.
+#   prod   minimal runtime image (extends base): carries only compiled binaries + runtime libs.
+#
+# Build or shell into any stage via the Makefile:
+#   make build-base  / make shell-base
+#   make build-dev   / make shell-dev   (or `make shell`)
+#   make build-stage / make shell-build
+#   make build       / make shell-prod
+
+# =============================================================================
+# Stage 0: base — shared runtime dependencies + non-root user
+# =============================================================================
+FROM debian:bookworm-slim AS base
+
+ARG USERNAME=dev
+ARG USER_UID=1000
+ARG USER_GID=1000
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        libssl3 \
+        libsqlite3-0 \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/*
+
+RUN groupadd --gid ${USER_GID} ${USERNAME} \
+    && useradd --uid ${USER_UID} --gid ${USER_GID} -m -s /bin/bash ${USERNAME}
+
+WORKDIR /workspace
+USER ${USERNAME}
+
+# =============================================================================
+# Stage 1: dev — minimal Rust development toolchain (extends base, never shipped)
+# =============================================================================
+FROM base AS dev
+
+USER root
+
+ENV MISE_DATA_DIR=/opt/mise \
+    MISE_CONFIG_DIR=/opt/mise/config \
+    MISE_CACHE_DIR=/opt/mise/cache \
+    MISE_SHIMS_DIR=/opt/mise/shims \
+    MISE_GLOBAL_CONFIG_FILE=/opt/mise/config/config.toml \
+    CARGO_HOME=/opt/cargo \
+    RUSTUP_HOME=/opt/rustup \
+    PATH="/opt/mise/shims:/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        curl \
+        git \
+        gcc \
+        libc6-dev \
+        pkg-config \
+        libssl-dev \
+        libsqlite3-dev \
+        sqlite3 \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/*
+
+RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
+
+# Install mise.toml as global config so shims resolve from any directory.
+COPY mise.toml /opt/mise/config/config.toml
+
+RUN mkdir -p /opt/mise/config /opt/mise/cache /opt/cargo/registry /opt/cargo/git /opt/rustup \
+    && mise trust /opt/mise/config/config.toml \
+    && mise install \
+    && rm -rf /opt/mise/cache/* /opt/cargo/registry/* /opt/cargo/git/* /tmp/* \
+    && chown -R ${USER_UID}:${USER_GID} /opt/mise/cache /opt/cargo/registry /opt/cargo/git \
+    && chmod -R a+rX /opt/mise /opt/cargo /opt/rustup
+
+WORKDIR /workspace
+USER ${USERNAME}
+CMD ["/bin/bash"]
+
+# =============================================================================
+# Stage 2: build — release compilation stage (extends dev, never shipped)
+# =============================================================================
+FROM dev AS build
+
+ARG APP_VERSION=dev
+ENV VEDA_VERSION=${APP_VERSION}
+
+WORKDIR /src
+COPY --chown=${USER_UID}:${USER_GID} . .
+
+# Wave 0: workspace crates have not been scaffolded yet. Once Cargo.toml exists,
+# this stage compiles release binaries into /src/target/release.
+RUN if [ -f Cargo.toml ]; then \
+        cargo build --workspace --release; \
+    else \
+        mkdir -p /src/target/release; \
+    fi
+
+# =============================================================================
+# Stage 3: prod — minimal runtime image (extends base, zero dev/SDK tools)
+# =============================================================================
+FROM base AS prod
+
+WORKDIR /app
+COPY --from=build /src/target/release/ /app/bin/
+
+ENV PATH="/app/bin:/usr/local/bin:/usr/bin:/bin"
+
+USER ${USERNAME}
+EXPOSE 8000
+ENTRYPOINT ["sh", "-c", "if [ -x /app/bin/veda-web ]; then exec /app/bin/veda-web \"$@\"; else echo 'VEDA prod binary not built yet (scaffold crates/veda-web first).' >&2; exit 1; fi", "--"]
