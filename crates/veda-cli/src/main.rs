@@ -2,11 +2,15 @@
 
 //! Command-line interface and MCP server entrypoint for VEDA.
 
+mod pull;
+
 use std::env;
 use std::fs;
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+use pull::{PullOptions, SystemAdb, pull_tc_files};
 use veda_core::{
     SanitizeOptions, ValidationOptions, check_tc_sanitized, parse_csv_str, parse_tc,
     sanitize_tc_in_place, validate_report_json,
@@ -26,14 +30,60 @@ fn main() -> ExitCode {
         "--help" | "-h" => {
             let _ = writeln!(
                 io::stdout(),
-                "Usage:\n  veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]\n  veda validate <session.tc|session.csv> <report.json>"
+                "Usage:\n  veda pull [--output <dir>] [--sanitize] [--scrub-timestamps] [--dry-run]\n  veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]\n  veda validate <session.tc|session.csv> <report.json>"
             );
             ExitCode::SUCCESS
         }
+        "pull" => run_pull(&args[1..]),
         "sanitize" => run_sanitize(&args[1..]),
         "validate" => run_validate(&args[1..]),
         unknown => {
             let _ = writeln!(io::stderr(), "unknown subcommand: {unknown}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_pull(args: &[String]) -> ExitCode {
+    let mut opts = PullOptions {
+        output_dir: PathBuf::from("."),
+        sanitize: false,
+        scrub_timestamps: false,
+        dry_run: false,
+    };
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sanitize" => opts.sanitize = true,
+            "--scrub-timestamps" => opts.scrub_timestamps = true,
+            "--dry-run" => opts.dry_run = true,
+            "-o" | "--output" => {
+                i += 1;
+                if let Some(dir) = args.get(i) {
+                    opts.output_dir = PathBuf::from(dir);
+                } else {
+                    let _ = writeln!(io::stderr(), "missing directory after -o/--output");
+                    return ExitCode::FAILURE;
+                }
+            }
+            arg => {
+                let _ = writeln!(io::stderr(), "unknown pull argument: {arg}");
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 1;
+    }
+
+    match pull_tc_files(&SystemAdb, &opts) {
+        Ok(summary) => {
+            if let Ok(json) = serde_json::to_string_pretty(&summary) {
+                let _ = writeln!(io::stdout(), "{json}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "veda pull error: {err}");
             ExitCode::FAILURE
         }
     }
