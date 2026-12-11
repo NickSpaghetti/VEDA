@@ -159,12 +159,14 @@ ci: no-regex fmt-check lint test audit ## Run the full local CI verification sui
 
 ##@ Applications
 
-tui: ${DEV_DEP} ## Start the OpenTUI terminal interface (`crates/veda-tui`)
+TUI_FILE ?= fixtures/sample_lsx9.tc
+
+tui: ${DEV_DEP} ## Start the OpenTUI terminal interface (override with TUI_FILE=path/to/log.tc)
 	@docker run --rm -it --user ${UID}:${GID} \
 		-v $(CURDIR):/workspace \
 		$(CARGO_CACHE) \
 		-e HOME=/tmp \
-		${IMAGE_FULL_NAME}:local-dev mise exec -- cargo run -p veda-tui
+		${IMAGE_FULL_NAME}:local-dev mise exec -- cargo run -p veda-tui -- "$(TUI_FILE)"
 
 web: ${DEV_DEP} ## Start the Laravel Rust web app on port 8000
 	@docker run --rm -it --user ${UID}:${GID} \

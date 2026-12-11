@@ -45,12 +45,16 @@ FROM base AS dev
 
 USER root
 
+ARG OPENTUI_VERSION=0.9.17
+ARG TARGETARCH=amd64
+
 ENV MISE_DATA_DIR=/opt/mise \
     MISE_CONFIG_DIR=/opt/mise/config \
     MISE_CACHE_DIR=/opt/mise/cache \
     MISE_SHIMS_DIR=/opt/mise/shims \
     MISE_GLOBAL_CONFIG_FILE=/opt/mise/config/config.toml \
     MISE_TRUSTED_CONFIG_PATHS="/opt/mise/config:/workspace:/src" \
+    OPENTUI_LIB_DIR=/opt/opentui \
     CARGO_HOME=/opt/cargo \
     RUSTUP_HOME=/opt/rustup \
     PATH="/opt/mise/shims:/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin"
@@ -65,7 +69,19 @@ RUN apt-get update \
         libssl-dev \
         libsqlite3-dev \
         sqlite3 \
+        unzip \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/*
+
+RUN case "${TARGETARCH}" in \
+        amd64) OT_ARCH="x64" ;; \
+        arm64) OT_ARCH="arm64" ;; \
+        *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+    && mkdir -p /opt/opentui \
+    && curl -fsSL "https://github.com/anomalyco/opentui/releases/download/v${OPENTUI_VERSION}/opentui-native-v${OPENTUI_VERSION}-linux-${OT_ARCH}.zip" -o /tmp/opentui.zip \
+    && unzip -q /tmp/opentui.zip -d /opt/opentui \
+    && rm -f /tmp/opentui.zip \
+    && chmod -R a+rX /opt/opentui
 
 RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 
