@@ -23,6 +23,9 @@
 //! - [`mod@export_csv`], [`mod@export_json`], and [`mod@export_mdf4`] export any
 //!   [`Session`] to open standards (CSV, JSON, and ASAM MDF4).
 //! - [`report`] defines the versioned [`DiagnosticReport`] open data contract.
+//! - [`analysis`] computes deterministic KOEO parity, Closed-Loop fuel-trim
+//!   bins, peak boost and FRP, and EVAP purge splits.
+//! - [`lttb`] provides O(N) Largest-Triangle-Three-Buckets chart downsampling.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -61,6 +64,7 @@
 //! }
 //! ```
 
+pub mod analysis;
 pub mod channel;
 pub mod csv;
 pub mod error;
@@ -69,12 +73,18 @@ pub mod export_json;
 pub mod export_mdf4;
 pub mod fault;
 pub mod frame;
+pub mod lttb;
 pub mod report;
 pub mod session;
 pub mod tc;
 pub mod tc_sanitize;
 pub mod unit;
 
+#[doc(inline)]
+pub use analysis::{
+    CanonicalChannel, EvapTrimSplit, PeakReading, SensorParity, SessionAnalysis, TrimBin,
+    analyze_session, is_closed_loop_frame, resolve_canonical_channel,
+};
 #[doc(inline)]
 pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};
 #[doc(inline)]
@@ -91,6 +101,8 @@ pub use export_mdf4::{Mdf4ExportError, export_mdf4, export_mdf4_to_writer};
 pub use fault::{FaultCode, FaultStatus, FaultSystem};
 #[doc(inline)]
 pub use frame::{FrameIndex, FrameRange};
+#[doc(inline)]
+pub use lttb::{DownsampledPoint, downsample_channel, downsample_lttb};
 #[doc(inline)]
 pub use report::{
     AggregateMetric, DiagnosticReport, DualRegisterText, EvidenceAnchor, Finding, FindingCategory,

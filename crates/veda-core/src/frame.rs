@@ -21,10 +21,14 @@
 
 use core::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::error::ModelError;
 
 /// Zero-based index of a telemetry frame within a [`crate::Session`].
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct FrameIndex(usize);
 
 impl FrameIndex {
