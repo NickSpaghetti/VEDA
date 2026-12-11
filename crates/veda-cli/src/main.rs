@@ -5,249 +5,392 @@
 mod pull;
 
 use std::env;
-use std::fs;
-use std::io::{self, Write};
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::{Parser, Subcommand, ValueEnum};
 use pull::{PullOptions, SystemAdb, pull_tc_files};
+use serde::Serialize;
+use tracing::{debug, error, info};
 use veda_core::{
-    SanitizeOptions, ValidationOptions, check_tc_sanitized, parse_csv_str, parse_tc,
-    sanitize_tc_in_place, validate_report_json,
+    SanitizeOptions, Session, ValidationOptions, analyze_session, check_tc_sanitized, export_csv,
+    export_json, export_mdf4_to_writer, parse_csv, parse_tc, sanitize_tc_in_place,
+    validate_report_json,
 };
 
+#[derive(Debug, Parser)]
+#[command(
+    name = "veda",
+    version,
+    about = "Vehicle Evidence and Diagnostic Analyzer (VEDA)"
+)]
+struct Cli {
+    /// Emit verbose diagnostic logs to stderr.
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ExportFormat {
+    Csv,
+    Json,
+    Mf4,
+}
+
+#[derive(Debug, Subcommand)]
+enum Commands {
+    /// Incrementally pull .TC recordings from an Android device over ADB.
+    Pull {
+        /// Local output directory for pulled .TC files.
+        #[arg(short, long, default_value = ".")]
+        output: PathBuf,
+        /// Sanitize pulled .TC files in place immediately after transfer.
+        #[arg(long)]
+        sanitize: bool,
+        /// Also scrub recording timestamps when --sanitize is enabled.
+        #[arg(long)]
+        scrub_timestamps: bool,
+        /// Discover and report files without transferring them.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Scrub identifying metadata in a .TC file in place or audit with --check.
+    Sanitize {
+        /// Audit only without modifying the file; exits non-zero if unsanitized.
+        #[arg(long)]
+        check: bool,
+        /// Also scrub or audit recording timestamps in the string table.
+        #[arg(long)]
+        scrub_timestamps: bool,
+        /// Path to the input .TC file.
+        input: PathBuf,
+        /// Optional output path (defaults to modifying input in place).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Convert a .TC or OBD-II CSV session to CSV, JSON, or ASAM MDF4.
+    Convert {
+        /// Target open-standard format.
+        #[arg(long, value_enum)]
+        to: ExportFormat,
+        /// Path to the input .TC or .CSV recording.
+        input: PathBuf,
+        /// Optional output file path (streams to stdout when omitted).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Run deterministic telemetry analysis and print structured JSON to stdout.
+    Analyze {
+        /// Path to the input .TC or .CSV recording.
+        input: PathBuf,
+    },
+    /// Validate an agent-authored diagnostic report against raw session telemetry.
+    Validate {
+        /// Path to the raw .TC or .CSV session.
+        session: PathBuf,
+        /// Path to the candidate diagnostic report JSON.
+        report: PathBuf,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct CliErrorOutput<'a> {
+    code: &'a str,
+    error: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SanitizeOutput<'a> {
+    path: &'a str,
+    mode: &'a str,
+    clean: bool,
+    dongle_serial_present: bool,
+    unsanitized_vins: usize,
+    unsanitized_timestamps: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct ConvertOutput<'a> {
+    format: &'a str,
+    output: &'a str,
+    frame_count: usize,
+    channel_count: usize,
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() {
-        return ExitCode::SUCCESS;
-    }
+    let cli = Cli::parse();
+    init_tracing(cli.verbose);
 
-    match args[0].as_str() {
-        "--version" | "-V" => {
-            let _ = writeln!(io::stdout(), "veda {}", veda_core::version());
-            ExitCode::SUCCESS
-        }
-        "--help" | "-h" => {
-            let _ = writeln!(
-                io::stdout(),
-                "Usage:\n  veda pull [--output <dir>] [--sanitize] [--scrub-timestamps] [--dry-run]\n  veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]\n  veda validate <session.tc|session.csv> <report.json>"
-            );
-            ExitCode::SUCCESS
-        }
-        "pull" => run_pull(&args[1..]),
-        "sanitize" => run_sanitize(&args[1..]),
-        "validate" => run_validate(&args[1..]),
-        unknown => {
-            let _ = writeln!(io::stderr(), "unknown subcommand: {unknown}");
-            ExitCode::FAILURE
-        }
-    }
-}
-
-fn run_pull(args: &[String]) -> ExitCode {
-    let mut opts = PullOptions {
-        output_dir: PathBuf::from("."),
-        sanitize: false,
-        scrub_timestamps: false,
-        dry_run: false,
-    };
-
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--sanitize" => opts.sanitize = true,
-            "--scrub-timestamps" => opts.scrub_timestamps = true,
-            "--dry-run" => opts.dry_run = true,
-            "-o" | "--output" => {
-                i += 1;
-                if let Some(dir) = args.get(i) {
-                    opts.output_dir = PathBuf::from(dir);
-                } else {
-                    let _ = writeln!(io::stderr(), "missing directory after -o/--output");
-                    return ExitCode::FAILURE;
-                }
-            }
-            arg => {
-                let _ = writeln!(io::stderr(), "unknown pull argument: {arg}");
-                return ExitCode::FAILURE;
-            }
-        }
-        i += 1;
-    }
-
-    match pull_tc_files(&SystemAdb, &opts) {
-        Ok(summary) => {
-            if let Ok(json) = serde_json::to_string_pretty(&summary) {
-                let _ = writeln!(io::stdout(), "{json}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            let _ = writeln!(io::stderr(), "veda pull error: {err}");
-            ExitCode::FAILURE
-        }
+    match cli.command {
+        Commands::Pull {
+            output,
+            sanitize,
+            scrub_timestamps,
+            dry_run,
+        } => run_pull(&PullOptions {
+            output_dir: output,
+            sanitize,
+            scrub_timestamps,
+            dry_run,
+        }),
+        Commands::Sanitize {
+            check,
+            scrub_timestamps,
+            input,
+            output,
+        } => run_sanitize(check, scrub_timestamps, &input, output.as_deref()),
+        Commands::Convert { to, input, output } => run_convert(to, &input, output.as_deref()),
+        Commands::Analyze { input } => run_analyze(&input),
+        Commands::Validate { session, report } => run_validate(&session, &report),
     }
 }
 
-fn run_validate(args: &[String]) -> ExitCode {
-    if args.len() != 2 {
-        let _ = writeln!(
-            io::stderr(),
-            "Usage: veda validate <session.tc|session.csv> <report.json>"
-        );
-        return ExitCode::FAILURE;
-    }
-    let session_path = &args[0];
-    let report_path = &args[1];
-
-    let session = if session_path.to_ascii_lowercase().ends_with(".csv") {
-        let raw = match fs::read_to_string(session_path) {
-            Ok(s) => s,
-            Err(err) => {
-                let _ = writeln!(io::stderr(), "failed to read {session_path}: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        match parse_csv_str(&raw) {
-            Ok(s) => s,
-            Err(err) => {
-                let _ = writeln!(io::stderr(), "failed to parse {session_path}: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
+fn init_tracing(verbose: bool) {
+    let level = if verbose {
+        tracing::Level::DEBUG
     } else {
-        let raw = match fs::read(session_path) {
-            Ok(b) => b,
-            Err(err) => {
-                let _ = writeln!(io::stderr(), "failed to read {session_path}: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        match parse_tc(&raw) {
-            Ok(s) => s,
-            Err(err) => {
-                let _ = writeln!(io::stderr(), "failed to parse {session_path}: {err}");
-                return ExitCode::FAILURE;
-            }
+        match env::var("VEDA_LOG")
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "trace" => tracing::Level::TRACE,
+            "debug" => tracing::Level::DEBUG,
+            "info" => tracing::Level::INFO,
+            "error" => tracing::Level::ERROR,
+            _ => tracing::Level::WARN,
         }
     };
 
-    let report_json = match fs::read_to_string(report_path) {
-        Ok(s) => s,
-        Err(err) => {
-            let _ = writeln!(io::stderr(), "failed to read {report_path}: {err}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let _ = tracing_subscriber::fmt()
+        .with_writer(io::stderr)
+        .with_max_level(level)
+        .with_ansi(false)
+        .try_init();
+}
 
-    let result = validate_report_json(&session, &report_json, ValidationOptions::new());
-    match serde_json::to_string_pretty(&result) {
+fn emit_json<T: Serialize>(value: &T) -> ExitCode {
+    match serde_json::to_string_pretty(value) {
         Ok(text) => {
-            let _ = writeln!(io::stdout(), "{text}");
+            if let Err(err) = writeln!(io::stdout(), "{text}") {
+                error!("failed to write stdout: {err}");
+                return ExitCode::FAILURE;
+            }
+            ExitCode::SUCCESS
         }
-        Err(err) => {
-            let _ = writeln!(io::stderr(), "failed to serialize validation report: {err}");
-            return ExitCode::FAILURE;
-        }
-    }
-
-    if result.valid {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+        Err(err) => emit_error(
+            "serialize_error",
+            format!("JSON serialization failed: {err}"),
+        ),
     }
 }
 
-fn run_sanitize(args: &[String]) -> ExitCode {
-    let mut check_only = false;
-    let mut options = SanitizeOptions::new();
-    let mut input_path: Option<&str> = None;
-    let mut output_path: Option<&str> = None;
-
-    let mut i = 0usize;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--check" => check_only = true,
-            "--scrub-timestamps" => options.scrub_timestamps = true,
-            "-o" | "--output" => {
-                i += 1;
-                if let Some(path) = args.get(i) {
-                    output_path = Some(path.as_str());
-                } else {
-                    let _ = writeln!(io::stderr(), "missing path after -o/--output");
-                    return ExitCode::FAILURE;
-                }
-            }
-            arg if arg.starts_with('-') => {
-                let _ = writeln!(io::stderr(), "unknown flag: {arg}");
-                return ExitCode::FAILURE;
-            }
-            path => {
-                if input_path.is_none() {
-                    input_path = Some(path);
-                } else {
-                    let _ = writeln!(io::stderr(), "unexpected positional argument: {path}");
-                    return ExitCode::FAILURE;
-                }
-            }
-        }
-        i += 1;
-    }
-
-    let Some(in_path) = input_path else {
-        let _ = writeln!(io::stderr(), "missing input .TC file path");
-        return ExitCode::FAILURE;
+fn emit_error(code: &str, message: String) -> ExitCode {
+    error!(code, "{message}");
+    let payload = CliErrorOutput {
+        code,
+        error: message,
     };
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let _ = writeln!(io::stderr(), "{text}");
+    }
+    ExitCode::FAILURE
+}
 
-    let mut bytes = match fs::read(in_path) {
-        Ok(data) => data,
+fn load_session(path: &Path) -> Result<Session, (&'static str, String)> {
+    debug!(path = %path.display(), "loading telemetry session");
+    let is_csv = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+
+    if is_csv {
+        let file = File::open(path).map_err(|err| {
+            (
+                "io_error",
+                format!("failed to open {}: {err}", path.display()),
+            )
+        })?;
+        parse_csv(BufReader::new(file)).map_err(|err| {
+            (
+                "parse_error",
+                format!("failed to parse CSV {}: {err}", path.display()),
+            )
+        })
+    } else {
+        let bytes = fs::read(path).map_err(|err| {
+            (
+                "io_error",
+                format!("failed to read {}: {err}", path.display()),
+            )
+        })?;
+        parse_tc(&bytes).map_err(|err| {
+            (
+                "parse_error",
+                format!("failed to parse .TC {}: {err}", path.display()),
+            )
+        })
+    }
+}
+
+fn run_pull(opts: &PullOptions) -> ExitCode {
+    info!(output = %opts.output_dir.display(), sanitize = opts.sanitize, "running veda pull");
+    match pull_tc_files(&SystemAdb, opts) {
+        Ok(summary) => emit_json(&summary),
+        Err(err) => emit_error("pull_error", err.to_string()),
+    }
+}
+
+fn run_sanitize(
+    check_only: bool,
+    scrub_timestamps: bool,
+    input: &Path,
+    output: Option<&Path>,
+) -> ExitCode {
+    let options = SanitizeOptions { scrub_timestamps };
+    let mut bytes = match fs::read(input) {
+        Ok(b) => b,
         Err(err) => {
-            let _ = writeln!(io::stderr(), "failed to read {in_path}: {err}");
-            return ExitCode::FAILURE;
+            return emit_error(
+                "io_error",
+                format!("failed to read {}: {err}", input.display()),
+            );
         }
     };
 
     if check_only {
         match check_tc_sanitized(&bytes, options) {
-            Ok(audit) if audit.is_clean() => {
-                let _ = writeln!(io::stdout(), "{in_path}: sanitized (clean)");
-                ExitCode::SUCCESS
-            }
             Ok(audit) => {
-                let _ = writeln!(
-                    io::stderr(),
-                    "{in_path}: unsanitized (serial={}, vins={}, timestamps={})",
-                    audit.dongle_serial_present,
-                    audit.unsanitized_vins,
-                    audit.unsanitized_timestamps
-                );
-                ExitCode::FAILURE
+                let out = SanitizeOutput {
+                    path: &input.to_string_lossy(),
+                    mode: "check",
+                    clean: audit.is_clean(),
+                    dongle_serial_present: audit.dongle_serial_present,
+                    unsanitized_vins: audit.unsanitized_vins,
+                    unsanitized_timestamps: audit.unsanitized_timestamps,
+                };
+                let _ = emit_json(&out);
+                if audit.is_clean() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
             }
-            Err(err) => {
-                let _ = writeln!(io::stderr(), "{in_path}: parse error: {err}");
-                ExitCode::FAILURE
-            }
+            Err(err) => emit_error("parse_error", format!("{}: {err}", input.display())),
         }
     } else {
         let audit = match sanitize_tc_in_place(&mut bytes, options) {
             Ok(a) => a,
+            Err(err) => return emit_error("parse_error", format!("{}: {err}", input.display())),
+        };
+        let target = output.unwrap_or(input);
+        if let Err(err) = fs::write(target, &bytes) {
+            return emit_error(
+                "io_error",
+                format!("failed to write {}: {err}", target.display()),
+            );
+        }
+        let out = SanitizeOutput {
+            path: &target.to_string_lossy(),
+            mode: "sanitize",
+            clean: true,
+            dongle_serial_present: audit.dongle_serial_present,
+            unsanitized_vins: audit.unsanitized_vins,
+            unsanitized_timestamps: audit.unsanitized_timestamps,
+        };
+        emit_json(&out)
+    }
+}
+
+fn run_convert(format: ExportFormat, input: &Path, output: Option<&Path>) -> ExitCode {
+    let session = match load_session(input) {
+        Ok(s) => s,
+        Err((code, msg)) => return emit_error(code, msg),
+    };
+
+    let format_name = match format {
+        ExportFormat::Csv => "csv",
+        ExportFormat::Json => "json",
+        ExportFormat::Mf4 => "mf4",
+    };
+
+    if let Some(out_path) = output {
+        let file = match File::create(out_path) {
+            Ok(f) => f,
             Err(err) => {
-                let _ = writeln!(io::stderr(), "{in_path}: sanitize error: {err}");
-                return ExitCode::FAILURE;
+                return emit_error(
+                    "io_error",
+                    format!("failed to create {}: {err}", out_path.display()),
+                );
             }
         };
-        let out_path = output_path.unwrap_or(in_path);
-        if let Err(err) = fs::write(out_path, &bytes) {
-            let _ = writeln!(io::stderr(), "failed to write {out_path}: {err}");
-            return ExitCode::FAILURE;
+        if let Err(err) = write_export(format, &session, file) {
+            return emit_error("export_error", err);
         }
-        let _ = writeln!(
-            io::stdout(),
-            "sanitized {out_path} (serial={}, vins={}, timestamps={})",
-            audit.dongle_serial_present,
-            audit.unsanitized_vins,
-            audit.unsanitized_timestamps
-        );
+        let summary = ConvertOutput {
+            format: format_name,
+            output: &out_path.to_string_lossy(),
+            frame_count: session.frame_count(),
+            channel_count: session.channels().len(),
+        };
+        emit_json(&summary)
+    } else {
+        let stdout = io::stdout();
+        let lock = stdout.lock();
+        if let Err(err) = write_export(format, &session, lock) {
+            return emit_error("export_error", err);
+        }
         ExitCode::SUCCESS
+    }
+}
+
+fn write_export<W: Write>(
+    format: ExportFormat,
+    session: &Session,
+    writer: W,
+) -> Result<(), String> {
+    match format {
+        ExportFormat::Csv => export_csv(session, writer).map_err(|e| e.to_string()),
+        ExportFormat::Json => export_json(session, writer).map_err(|e| e.to_string()),
+        ExportFormat::Mf4 => export_mdf4_to_writer(session, writer).map_err(|e| e.to_string()),
+    }
+}
+
+fn run_analyze(input: &Path) -> ExitCode {
+    let session = match load_session(input) {
+        Ok(s) => s,
+        Err((code, msg)) => return emit_error(code, msg),
+    };
+    let analysis = analyze_session(&session);
+    emit_json(&analysis)
+}
+
+fn run_validate(session_path: &Path, report_path: &Path) -> ExitCode {
+    let session = match load_session(session_path) {
+        Ok(s) => s,
+        Err((code, msg)) => return emit_error(code, msg),
+    };
+    let report_json = match fs::read_to_string(report_path) {
+        Ok(s) => s,
+        Err(err) => {
+            return emit_error(
+                "io_error",
+                format!("failed to read {}: {err}", report_path.display()),
+            );
+        }
+    };
+
+    let result = validate_report_json(&session, &report_json, ValidationOptions::new());
+    let _ = emit_json(&result);
+    if result.valid {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }

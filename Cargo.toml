@@ -14,9 +14,12 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 
 [workspace.dependencies]
 veda-core = { path = "crates/veda-core" }
+clap = { version = "4", features = ["derive"] }
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 dhat = "0.3"
 
 [workspace.lints.rust]
