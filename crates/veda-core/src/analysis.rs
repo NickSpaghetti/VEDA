@@ -1,0 +1,540 @@
+//! Deterministic telemetry analysis engine for OBD-II and ECU sessions.
+//!
+//! [`analyze_session`] computes repeatable, evidence-backed diagnostic tables
+//! directly from columnar [`Session`] channels without regular expressions:
+//!
+//! - **Canonical channel mapping**: resolves vendor-specific channel labels
+//!   to [`CanonicalChannel`] roles (`Rpm`, `Map`, `Baro`, `Stft`, `Ltft`,
+//!   `Lambda`, `Frp`, `EvapPurge`, `FuelSystem`, `CoolantTemp`,
+//!   `IntakeAirTemp`, `AmbientAirTemp`).
+//! - **Closed-Loop (`CL`) filtering**: excludes `OL`, `OL-Drive`, and `DFCO`
+//!   frames from fuel-trim statistics so deceleration fuel cut-off never skews
+//!   lean or rich calculations.
+//! - **KOEO sensor parity**: compares `MAP` against `Baro` and `IAT` against
+//!   `Ambient` on key-on engine-off (`RPM == 0`) frames.
+//! - **Fuel-trim binning**: computes combined `STFT + LTFT` means across
+//!   `MAP`, `RPM`, and `RPM * MAP` airflow proxy bins.
+//! - **Peak and EVAP checks**: records peak boost (`MAP`), peak `FRP`, and
+//!   fuel-trim behavior when EVAP purge is inactive versus active.
+
+use serde::{Deserialize, Serialize};
+
+use crate::channel::Channel;
+use crate::frame::FrameIndex;
+use crate::session::Session;
+
+/// Canonical automotive telemetry signal roles recognized by the analyzer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CanonicalChannel {
+    /// Engine speed (`rpm`).
+    Rpm,
+    /// Intake manifold absolute pressure (`kPa`).
+    Map,
+    /// Ambient barometric pressure (`kPa`).
+    Baro,
+    /// Bank 1 short-term fuel trim (`%`).
+    Stft,
+    /// Bank 1 long-term fuel trim (`%`).
+    Ltft,
+    /// Primary oxygen sensor equivalence ratio (`lambda`).
+    Lambda,
+    /// Fuel rail pressure (`kPa`).
+    Frp,
+    /// Commanded evaporative purge duty cycle (`%`).
+    EvapPurge,
+    /// Fuel system closed/open loop status (categorical).
+    FuelSystem,
+    /// Engine coolant temperature (`degC`).
+    CoolantTemp,
+    /// Intake air temperature (`degC`).
+    IntakeAirTemp,
+    /// Ambient air temperature (`degC`).
+    AmbientAirTemp,
+}
+
+/// Key-on engine-off (`RPM == 0`) parity check between two physical sensors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorParity {
+    /// Mean reading of the primary sensor across KOEO frames.
+    pub primary_mean: f64,
+    /// Mean reading of the reference sensor across KOEO frames.
+    pub reference_mean: f64,
+    /// Absolute difference `|primary_mean - reference_mean|`.
+    pub abs_delta: f64,
+    /// Number of valid KOEO frames included.
+    pub sample_count: usize,
+    /// First KOEO frame index included.
+    pub start_frame: FrameIndex,
+    /// Last KOEO frame index included.
+    pub end_frame: FrameIndex,
+}
+
+/// Closed-loop combined fuel-trim statistics for a single operating bin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TrimBin {
+    /// Human-readable bin label (for example `"Idle (<30k)"`).
+    pub label: Box<str>,
+    /// Number of valid Closed-Loop frames in this bin.
+    pub sample_count: usize,
+    /// Mean short-term fuel trim (`%`).
+    pub mean_stft: f64,
+    /// Mean long-term fuel trim (`%`).
+    pub mean_ltft: f64,
+    /// Mean combined fuel trim (`STFT + LTFT`, `%`).
+    pub mean_total: f64,
+}
+
+/// Peak numeric reading and the frame index where it occurred.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeakReading {
+    /// Maximum finite value observed.
+    pub value: f64,
+    /// Frame index where the peak occurred.
+    pub frame: FrameIndex,
+    /// Optional Lambda reading at the peak frame.
+    pub lambda_at_peak: Option<f64>,
+    /// Optional FRP reading at the peak frame.
+    pub frp_at_peak: Option<f64>,
+}
+
+/// Closed-loop total fuel-trim split between inactive and active EVAP purge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EvapTrimSplit {
+    /// Number of Closed-Loop frames with EVAP purge `<= 1.0%`.
+    pub purge_off_samples: usize,
+    /// Mean total fuel trim (`%`) while EVAP purge is inactive.
+    pub purge_off_mean_total: Option<f64>,
+    /// Number of Closed-Loop frames with EVAP purge `> 5.0%`.
+    pub purge_active_samples: usize,
+    /// Mean total fuel trim (`%`) while EVAP purge is active.
+    pub purge_active_mean_total: Option<f64>,
+}
+
+/// Deterministic analysis output computed from a single [`Session`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionAnalysis {
+    /// Total frames in the analyzed session.
+    pub frame_count: usize,
+    /// Number of frames identified as Closed-Loop (`CL`).
+    pub closed_loop_frames: usize,
+    /// Whether a fuel-system status channel was present for `CL` filtering.
+    pub has_fuel_system_channel: bool,
+    /// KOEO `MAP` versus `Baro` parity check.
+    pub koeo_map_baro: Option<SensorParity>,
+    /// KOEO `IAT` versus `Ambient` parity check.
+    pub koeo_iat_ambient: Option<SensorParity>,
+    /// Closed-Loop fuel trims binned by `MAP` (`kPa`).
+    pub trim_by_map: Vec<TrimBin>,
+    /// Closed-Loop fuel trims binned by `RPM`.
+    pub trim_by_rpm: Vec<TrimBin>,
+    /// Closed-Loop fuel trims binned by `RPM * MAP` airflow proxy.
+    pub trim_by_airflow: Vec<TrimBin>,
+    /// Peak intake `MAP` (boost) reading with optional `Lambda` and `FRP`.
+    pub boost_peak: Option<PeakReading>,
+    /// Peak fuel rail pressure (`FRP`) reading.
+    pub frp_peak: Option<PeakReading>,
+    /// Closed-Loop total trim split by EVAP purge activity.
+    pub evap_correlation: Option<EvapTrimSplit>,
+}
+
+/// Resolves a [`CanonicalChannel`] from `session` using normalized label matching.
+#[must_use]
+pub fn resolve_canonical_channel(session: &Session, role: CanonicalChannel) -> Option<&Channel> {
+    session
+        .channels()
+        .iter()
+        .find(|ch| matches_role(ch.label(), role) || matches_role(ch.id().as_str(), role))
+}
+
+/// Returns `true` when `frame` is in Closed-Loop (`CL`) fuel control.
+///
+/// Explicitly excludes `OL`, `OL-Drive`, `OL-Fault`, `DFCO`, and `Open Loop`
+/// states. When no fuel-system channel is present, returns `true`.
+#[must_use]
+pub fn is_closed_loop_frame(session: &Session, frame: FrameIndex) -> bool {
+    let Some(ch) = resolve_canonical_channel(session, CanonicalChannel::FuelSystem) else {
+        return true;
+    };
+    let Some(status) = ch.category_at(frame) else {
+        return false;
+    };
+    is_closed_loop_label(status)
+}
+
+/// Runs deterministic diagnostic analyses over `session`.
+#[must_use]
+pub fn analyze_session(session: &Session) -> SessionAnalysis {
+    let frame_count = session.frame_count();
+    let rpm_ch = resolve_canonical_channel(session, CanonicalChannel::Rpm);
+    let map_ch = resolve_canonical_channel(session, CanonicalChannel::Map);
+    let baro_ch = resolve_canonical_channel(session, CanonicalChannel::Baro);
+    let stft_ch = resolve_canonical_channel(session, CanonicalChannel::Stft);
+    let ltft_ch = resolve_canonical_channel(session, CanonicalChannel::Ltft);
+    let lam_ch = resolve_canonical_channel(session, CanonicalChannel::Lambda);
+    let frp_ch = resolve_canonical_channel(session, CanonicalChannel::Frp);
+    let evap_ch = resolve_canonical_channel(session, CanonicalChannel::EvapPurge);
+    let fuel_sys_ch = resolve_canonical_channel(session, CanonicalChannel::FuelSystem);
+    let iat_ch = resolve_canonical_channel(session, CanonicalChannel::IntakeAirTemp);
+    let amb_ch = resolve_canonical_channel(session, CanonicalChannel::AmbientAirTemp);
+
+    let has_fuel_system_channel = fuel_sys_ch.is_some();
+    let mut cl_flags = Vec::with_capacity(frame_count);
+    let mut closed_loop_frames = 0usize;
+    for i in 0..frame_count {
+        let frame = FrameIndex::new(i);
+        let is_cl = match fuel_sys_ch {
+            Some(ch) => ch.category_at(frame).is_some_and(is_closed_loop_label),
+            None => true,
+        };
+        if is_cl {
+            closed_loop_frames += 1;
+        }
+        cl_flags.push(is_cl);
+    }
+
+    let koeo_map_baro = compute_koeo_parity(frame_count, rpm_ch, map_ch, baro_ch);
+    let koeo_iat_ambient = compute_koeo_parity(frame_count, rpm_ch, iat_ch, amb_ch);
+
+    let trim_by_map = compute_trim_bins(
+        frame_count,
+        &cl_flags,
+        stft_ch,
+        ltft_ch,
+        &[
+            ("Vacuum (<35 kPa)", None, Some(35.0)),
+            ("Part Load (35-65 kPa)", Some(35.0), Some(65.0)),
+            ("Mid Load (65-100 kPa)", Some(65.0), Some(100.0)),
+            ("Boost (>=100 kPa)", Some(100.0), None),
+        ],
+        |frame| map_ch.and_then(|c| c.numeric_at(frame)).map(f64::from),
+    );
+
+    let trim_by_rpm = compute_trim_bins(
+        frame_count,
+        &cl_flags,
+        stft_ch,
+        ltft_ch,
+        &[
+            ("Idle (<1000 rpm)", None, Some(1_000.0)),
+            ("Low (1000-2000 rpm)", Some(1_000.0), Some(2_000.0)),
+            ("Mid (2000-3500 rpm)", Some(2_000.0), Some(3_500.0)),
+            ("High (>=3500 rpm)", Some(3_500.0), None),
+        ],
+        |frame| rpm_ch.and_then(|c| c.numeric_at(frame)).map(f64::from),
+    );
+
+    let trim_by_airflow = compute_trim_bins(
+        frame_count,
+        &cl_flags,
+        stft_ch,
+        ltft_ch,
+        &[
+            ("Idle (<30k)", None, Some(30_000.0)),
+            ("Low Cruise (30k-60k)", Some(30_000.0), Some(60_000.0)),
+            ("Mid Cruise (60k-100k)", Some(60_000.0), Some(100_000.0)),
+            ("Accel (100k-200k)", Some(100_000.0), Some(200_000.0)),
+            ("High Load (200k-400k)", Some(200_000.0), Some(400_000.0)),
+            ("Boost (>=400k)", Some(400_000.0), None),
+        ],
+        |frame| {
+            let rpm = rpm_ch?.numeric_at(frame)?;
+            let map = map_ch?.numeric_at(frame)?;
+            Some(f64::from(rpm) * f64::from(map))
+        },
+    );
+
+    let boost_peak = compute_peak(frame_count, map_ch, lam_ch, frp_ch);
+    let frp_peak = compute_peak(frame_count, frp_ch, lam_ch, None);
+    let evap_correlation = compute_evap_split(frame_count, &cl_flags, evap_ch, stft_ch, ltft_ch);
+
+    SessionAnalysis {
+        frame_count,
+        closed_loop_frames,
+        has_fuel_system_channel,
+        koeo_map_baro,
+        koeo_iat_ambient,
+        trim_by_map,
+        trim_by_rpm,
+        trim_by_airflow,
+        boost_peak,
+        frp_peak,
+        evap_correlation,
+    }
+}
+
+fn is_closed_loop_label(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.is_empty()
+        || lower.starts_with("ol")
+        || lower.contains("open loop")
+        || lower.contains("dfco")
+    {
+        return false;
+    }
+    lower == "cl"
+        || lower.starts_with("cl-")
+        || lower.starts_with("cl ")
+        || lower.contains("closed loop")
+}
+
+fn matches_role(raw_label: &str, role: CanonicalChannel) -> bool {
+    let lower = raw_label.trim().to_ascii_lowercase();
+    match role {
+        CanonicalChannel::Rpm => {
+            lower == "rpm" || lower.contains("engine rpm") || lower.contains("engine speed")
+        }
+        CanonicalChannel::Map => {
+            lower == "map"
+                || lower == "map_kpa"
+                || lower.contains("intake map")
+                || lower.contains("manifold absolute pressure")
+        }
+        CanonicalChannel::Baro => lower == "baro" || lower.contains("barometric"),
+        CanonicalChannel::Stft => {
+            lower == "stft"
+                || lower.contains("short term fuel trim")
+                || lower.contains("stft bank 1")
+                || lower.contains("stft1")
+        }
+        CanonicalChannel::Ltft => {
+            lower == "ltft"
+                || lower.contains("long term fuel trim")
+                || lower.contains("ltft bank 1")
+                || lower.contains("ltft1")
+        }
+        CanonicalChannel::Lambda => {
+            lower == "lambda" || lower.contains("equivalence ratio") || lower.contains("lambda")
+        }
+        CanonicalChannel::Frp => lower == "frp" || lower.contains("fuel rail pressure"),
+        CanonicalChannel::EvapPurge => {
+            lower.contains("evaporative purge") || lower.contains("evap purge")
+        }
+        CanonicalChannel::FuelSystem => {
+            lower.contains("fuel system") || lower == "fuel_loop" || lower == "loop_status"
+        }
+        CanonicalChannel::CoolantTemp => lower == "ect" || lower.contains("coolant temp"),
+        CanonicalChannel::IntakeAirTemp => lower == "iat" || lower.contains("intake air temp"),
+        CanonicalChannel::AmbientAirTemp => {
+            lower.contains("ambient air temp") || lower.contains("ambient temp")
+        }
+    }
+}
+
+fn compute_koeo_parity(
+    frame_count: usize,
+    rpm_ch: Option<&Channel>,
+    primary_ch: Option<&Channel>,
+    reference_ch: Option<&Channel>,
+) -> Option<SensorParity> {
+    let (rpm, primary, reference) = (rpm_ch?, primary_ch?, reference_ch?);
+    let mut sum_p = 0.0f64;
+    let mut sum_r = 0.0f64;
+    let mut count = 0usize;
+    let mut first: Option<FrameIndex> = None;
+    let mut last: Option<FrameIndex> = None;
+
+    for i in 0..frame_count {
+        let frame = FrameIndex::new(i);
+        let Some(rpm_val) = rpm.numeric_at(frame) else {
+            continue;
+        };
+        if rpm_val.abs() > 1.0 {
+            continue;
+        }
+        if let (Some(p), Some(r)) = (primary.numeric_at(frame), reference.numeric_at(frame))
+            && p.is_finite()
+            && r.is_finite()
+        {
+            sum_p += f64::from(p);
+            sum_r += f64::from(r);
+            count += 1;
+            if first.is_none() {
+                first = Some(frame);
+            }
+            last = Some(frame);
+        }
+    }
+
+    if count == 0 {
+        return None;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "frame count fits well within f64 mantissa"
+    )]
+    let denom = count as f64;
+    let primary_mean = sum_p / denom;
+    let reference_mean = sum_r / denom;
+    Some(SensorParity {
+        primary_mean,
+        reference_mean,
+        abs_delta: (primary_mean - reference_mean).abs(),
+        sample_count: count,
+        start_frame: first?,
+        end_frame: last?,
+    })
+}
+
+fn compute_trim_bins<F>(
+    frame_count: usize,
+    cl_flags: &[bool],
+    stft_ch: Option<&Channel>,
+    ltft_ch: Option<&Channel>,
+    specs: &[(&str, Option<f64>, Option<f64>)],
+    key_fn: F,
+) -> Vec<TrimBin>
+where
+    F: Fn(FrameIndex) -> Option<f64>,
+{
+    let (Some(stft), Some(ltft)) = (stft_ch, ltft_ch) else {
+        return Vec::new();
+    };
+
+    let mut accum: Vec<(usize, f64, f64)> = vec![(0, 0.0, 0.0); specs.len()];
+
+    for (i, &is_cl) in cl_flags.iter().enumerate().take(frame_count) {
+        if !is_cl {
+            continue;
+        }
+        let frame = FrameIndex::new(i);
+        let Some(key) = key_fn(frame).filter(|v| v.is_finite()) else {
+            continue;
+        };
+        let (Some(s), Some(l)) = (stft.numeric_at(frame), ltft.numeric_at(frame)) else {
+            continue;
+        };
+        if !s.is_finite() || !l.is_finite() {
+            continue;
+        }
+        for (bin_idx, &(_, lo, hi)) in specs.iter().enumerate() {
+            let above_lo = lo.is_none_or(|min_v| key >= min_v);
+            let below_hi = hi.is_none_or(|max_v| key < max_v);
+            if above_lo && below_hi {
+                accum[bin_idx].0 += 1;
+                accum[bin_idx].1 += f64::from(s);
+                accum[bin_idx].2 += f64::from(l);
+                break;
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    for ((label, _, _), (count, sum_s, sum_l)) in specs.iter().zip(accum) {
+        if count == 0 {
+            continue;
+        }
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "sample count fits well within f64 mantissa"
+        )]
+        let denom = count as f64;
+        let short_term = sum_s / denom;
+        let long_term = sum_l / denom;
+        out.push(TrimBin {
+            label: (*label).into(),
+            sample_count: count,
+            mean_stft: short_term,
+            mean_ltft: long_term,
+            mean_total: short_term + long_term,
+        });
+    }
+    out
+}
+
+fn compute_peak(
+    frame_count: usize,
+    target_ch: Option<&Channel>,
+    lam_ch: Option<&Channel>,
+    frp_ch: Option<&Channel>,
+) -> Option<PeakReading> {
+    let target = target_ch?;
+    let mut best: Option<(f64, FrameIndex)> = None;
+
+    for i in 0..frame_count {
+        let frame = FrameIndex::new(i);
+        if let Some(v) = target.numeric_at(frame)
+            && v.is_finite()
+        {
+            let val = f64::from(v);
+            if best.is_none_or(|(cur, _)| val > cur) {
+                best = Some((val, frame));
+            }
+        }
+    }
+
+    let (value, frame) = best?;
+    Some(PeakReading {
+        value,
+        frame,
+        lambda_at_peak: lam_ch
+            .and_then(|c| c.numeric_at(frame))
+            .filter(|v| v.is_finite())
+            .map(f64::from),
+        frp_at_peak: frp_ch
+            .and_then(|c| c.numeric_at(frame))
+            .filter(|v| v.is_finite())
+            .map(f64::from),
+    })
+}
+
+fn compute_evap_split(
+    frame_count: usize,
+    cl_flags: &[bool],
+    evap_ch: Option<&Channel>,
+    stft_ch: Option<&Channel>,
+    ltft_ch: Option<&Channel>,
+) -> Option<EvapTrimSplit> {
+    let (evap, stft, ltft) = (evap_ch?, stft_ch?, ltft_ch?);
+    let mut off_n = 0usize;
+    let mut off_sum = 0.0f64;
+    let mut active_n = 0usize;
+    let mut active_sum = 0.0f64;
+
+    for (i, &is_cl) in cl_flags.iter().enumerate().take(frame_count) {
+        if !is_cl {
+            continue;
+        }
+        let frame = FrameIndex::new(i);
+        let (Some(e), Some(s), Some(l)) = (
+            evap.numeric_at(frame),
+            stft.numeric_at(frame),
+            ltft.numeric_at(frame),
+        ) else {
+            continue;
+        };
+        if !e.is_finite() || !s.is_finite() || !l.is_finite() {
+            continue;
+        }
+        let total = f64::from(s) + f64::from(l);
+        if e <= 1.0 {
+            off_n += 1;
+            off_sum += total;
+        } else if e > 5.0 {
+            active_n += 1;
+            active_sum += total;
+        }
+    }
+
+    if off_n == 0 && active_n == 0 {
+        return None;
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample counts fit well within f64 mantissa"
+    )]
+    let off_mean = (off_n > 0).then(|| off_sum / off_n as f64);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample counts fit well within f64 mantissa"
+    )]
+    let active_mean = (active_n > 0).then(|| active_sum / active_n as f64);
+
+    Some(EvapTrimSplit {
+        purge_off_samples: off_n,
+        purge_off_mean_total: off_mean,
+        purge_active_samples: active_n,
+        purge_active_mean_total: active_mean,
+    })
+}
