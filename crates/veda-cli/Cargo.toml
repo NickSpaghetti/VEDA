@@ -12,6 +12,7 @@ name = "veda"
 path = "src/main.rs"
 
 [dependencies]
+serde_json.workspace = true
 veda-core.workspace = true
 
 [lints]
