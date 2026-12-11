@@ -2,9 +2,129 @@
 
 //! Command-line interface and MCP server entrypoint for VEDA.
 
+use std::env;
+use std::fs;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
+use veda_core::{SanitizeOptions, check_tc_sanitized, sanitize_tc_in_place};
+
 fn main() -> ExitCode {
-    let _version = veda_core::version();
-    ExitCode::SUCCESS
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+
+    match args[0].as_str() {
+        "--version" | "-V" => {
+            let _ = writeln!(io::stdout(), "veda {}", veda_core::version());
+            ExitCode::SUCCESS
+        }
+        "--help" | "-h" => {
+            let _ = writeln!(
+                io::stdout(),
+                "Usage: veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]"
+            );
+            ExitCode::SUCCESS
+        }
+        "sanitize" => run_sanitize(&args[1..]),
+        unknown => {
+            let _ = writeln!(io::stderr(), "unknown subcommand: {unknown}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_sanitize(args: &[String]) -> ExitCode {
+    let mut check_only = false;
+    let mut options = SanitizeOptions::new();
+    let mut input_path: Option<&str> = None;
+    let mut output_path: Option<&str> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--check" => check_only = true,
+            "--scrub-timestamps" => options.scrub_timestamps = true,
+            "-o" | "--output" => {
+                i += 1;
+                if let Some(path) = args.get(i) {
+                    output_path = Some(path.as_str());
+                } else {
+                    let _ = writeln!(io::stderr(), "missing path after -o/--output");
+                    return ExitCode::FAILURE;
+                }
+            }
+            arg if arg.starts_with('-') => {
+                let _ = writeln!(io::stderr(), "unknown flag: {arg}");
+                return ExitCode::FAILURE;
+            }
+            path => {
+                if input_path.is_none() {
+                    input_path = Some(path);
+                } else {
+                    let _ = writeln!(io::stderr(), "unexpected positional argument: {path}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    let Some(in_path) = input_path else {
+        let _ = writeln!(io::stderr(), "missing input .TC file path");
+        return ExitCode::FAILURE;
+    };
+
+    let mut bytes = match fs::read(in_path) {
+        Ok(data) => data,
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "failed to read {in_path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if check_only {
+        match check_tc_sanitized(&bytes, options) {
+            Ok(audit) if audit.is_clean() => {
+                let _ = writeln!(io::stdout(), "{in_path}: sanitized (clean)");
+                ExitCode::SUCCESS
+            }
+            Ok(audit) => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "{in_path}: unsanitized (serial={}, vins={}, timestamps={})",
+                    audit.dongle_serial_present,
+                    audit.unsanitized_vins,
+                    audit.unsanitized_timestamps
+                );
+                ExitCode::FAILURE
+            }
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "{in_path}: parse error: {err}");
+                ExitCode::FAILURE
+            }
+        }
+    } else {
+        let audit = match sanitize_tc_in_place(&mut bytes, options) {
+            Ok(a) => a,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "{in_path}: sanitize error: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        let out_path = output_path.unwrap_or(in_path);
+        if let Err(err) = fs::write(out_path, &bytes) {
+            let _ = writeln!(io::stderr(), "failed to write {out_path}: {err}");
+            return ExitCode::FAILURE;
+        }
+        let _ = writeln!(
+            io::stdout(),
+            "sanitized {out_path} (serial={}, vins={}, timestamps={})",
+            audit.dongle_serial_present,
+            audit.unsanitized_vins,
+            audit.unsanitized_timestamps
+        );
+        ExitCode::SUCCESS
+    }
 }
