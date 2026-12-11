@@ -1,0 +1,5 @@
+Time (s),Engine RPM (rpm),Intake MAP (kPa),Coolant Temp [degC],"Fuel System, Bank 1"
+0.0,,96.0,24,OL
+1.0,780,28.5,82,CL
+2.5,2400,65.0,85,CL
+4.0,4200,175.0,-,DFCO

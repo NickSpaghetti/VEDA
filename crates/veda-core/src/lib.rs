@@ -19,6 +19,7 @@
 //!   [`PointMeasurement`] values into a validated [`Session`].
 //! - [`tc`] parses `ThinkCar` and Launch `.TC` (`LSX8` and `LSX9`) binary logs.
 //! - [`tc_sanitize`] scrubs identifying metadata in `.TC` recordings in place.
+//! - [`csv`] streams generic OBD-II CSV logs into columnar [`Session`] values.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -58,6 +59,7 @@
 //! ```
 
 pub mod channel;
+pub mod csv;
 pub mod error;
 pub mod fault;
 pub mod frame;
@@ -68,6 +70,8 @@ pub mod unit;
 
 #[doc(inline)]
 pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};
+#[doc(inline)]
+pub use csv::{CsvParseError, parse_csv, parse_csv_str};
 #[doc(inline)]
 pub use error::ModelError;
 #[doc(inline)]
