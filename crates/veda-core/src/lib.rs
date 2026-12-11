@@ -22,6 +22,7 @@
 //! - [`csv`] streams generic OBD-II CSV logs into columnar [`Session`] values.
 //! - [`mod@export_csv`], [`mod@export_json`], and [`mod@export_mdf4`] export any
 //!   [`Session`] to open standards (CSV, JSON, and ASAM MDF4).
+//! - [`report`] defines the versioned [`DiagnosticReport`] open data contract.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -68,6 +69,7 @@ pub mod export_json;
 pub mod export_mdf4;
 pub mod fault;
 pub mod frame;
+pub mod report;
 pub mod session;
 pub mod tc;
 pub mod tc_sanitize;
@@ -89,6 +91,11 @@ pub use export_mdf4::{Mdf4ExportError, export_mdf4, export_mdf4_to_writer};
 pub use fault::{FaultCode, FaultStatus, FaultSystem};
 #[doc(inline)]
 pub use frame::{FrameIndex, FrameRange};
+#[doc(inline)]
+pub use report::{
+    AggregateMetric, DiagnosticReport, DualRegisterText, EvidenceAnchor, Finding, FindingCategory,
+    REPORT_SCHEMA_VERSION, ReportContractError, Urgency, parse_report_json, report_to_json,
+};
 #[doc(inline)]
 pub use session::{PointMeasurement, Session, SessionMetadata, SourceFormat, VehicleProtocol};
 #[doc(inline)]

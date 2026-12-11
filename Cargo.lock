@@ -302,6 +302,7 @@ version = "0.1.0"
 dependencies = [
  "dhat",
  "mdf4-rs",
+ "serde",
  "serde_json",
 ]
 

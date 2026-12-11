@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NickSpaghetti/VEDA/schemas/report.schema.json",
+  "title": "VEDA Diagnostic Report",
+  "description": "Versioned open data contract for evidence-backed, dual-register vehicle diagnostic reports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "session_id",
+    "urgency",
+    "overview",
+    "findings"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "Semantic version of the VEDA report contract."
+    },
+    "session_id": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Opaque identifier for the analyzed telemetry session."
+    },
+    "urgency": {
+      "$ref": "#/$defs/Urgency"
+    },
+    "overview": {
+      "$ref": "#/$defs/DualRegisterText"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Finding"
+      }
+    }
+  },
+  "$defs": {
+    "Urgency": {
+      "type": "string",
+      "enum": [
+        "info",
+        "monitor",
+        "service_soon",
+        "stop_driving"
+      ],
+      "description": "Strict vehicle urgency classification paired with explicit labels in UIs."
+    },
+    "FindingCategory": {
+      "type": "string",
+      "enum": [
+        "observed",
+        "ruled_out",
+        "next_check",
+        "limitation"
+      ],
+      "description": "Role of a finding inside the diagnostic report."
+    },
+    "AggregateMetric": {
+      "type": "string",
+      "enum": [
+        "mean",
+        "min",
+        "max",
+        "median",
+        "count"
+      ],
+      "description": "Deterministic summary statistic verified by VEDA guardrails."
+    },
+    "DualRegisterText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plain_english",
+        "technical"
+      ],
+      "properties": {
+        "plain_english": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Clear explanation written for a vehicle owner."
+        },
+        "technical": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Precise shop-technician register with units and test terminology."
+        }
+      }
+    },
+    "EvidenceAnchor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "channel",
+            "start_frame",
+            "end_frame",
+            "metric",
+            "value",
+            "unit"
+          ],
+          "properties": {
+            "kind": {
+              "const": "frame_range"
+            },
+            "channel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "start_frame": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "end_frame": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "metric": {
+              "$ref": "#/$defs/AggregateMetric"
+            },
+            "value": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "label",
+            "value",
+            "unit"
+          ],
+          "properties": {
+            "kind": {
+              "const": "point_measurement"
+            },
+            "label": {
+              "type": "string",
+              "minLength": 1
+            },
+            "value": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "channel",
+            "filter_channel",
+            "filter_min",
+            "filter_max",
+            "metric",
+            "sample_count",
+            "value",
+            "unit"
+          ],
+          "properties": {
+            "kind": {
+              "const": "filtered_aggregate"
+            },
+            "channel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "filter_channel": {
+              "type": "string",
+              "minLength": 1
+            },
+            "filter_min": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "filter_max": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "metric": {
+              "$ref": "#/$defs/AggregateMetric"
+            },
+            "sample_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "value": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "Finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "category",
+        "title",
+        "detail",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique finding identifier within the report."
+        },
+        "category": {
+          "$ref": "#/$defs/FindingCategory"
+        },
+        "title": {
+          "$ref": "#/$defs/DualRegisterText"
+        },
+        "detail": {
+          "$ref": "#/$defs/DualRegisterText"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EvidenceAnchor"
+          }
+        }
+      }
+    }
+  }
+}
