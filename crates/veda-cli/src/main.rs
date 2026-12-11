@@ -7,7 +7,10 @@ use std::fs;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
-use veda_core::{SanitizeOptions, check_tc_sanitized, sanitize_tc_in_place};
+use veda_core::{
+    SanitizeOptions, ValidationOptions, check_tc_sanitized, parse_csv_str, parse_tc,
+    sanitize_tc_in_place, validate_report_json,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -23,15 +26,85 @@ fn main() -> ExitCode {
         "--help" | "-h" => {
             let _ = writeln!(
                 io::stdout(),
-                "Usage: veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]"
+                "Usage:\n  veda sanitize [--check] [--scrub-timestamps] <input.tc> [-o <output.tc>]\n  veda validate <session.tc|session.csv> <report.json>"
             );
             ExitCode::SUCCESS
         }
         "sanitize" => run_sanitize(&args[1..]),
+        "validate" => run_validate(&args[1..]),
         unknown => {
             let _ = writeln!(io::stderr(), "unknown subcommand: {unknown}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run_validate(args: &[String]) -> ExitCode {
+    if args.len() != 2 {
+        let _ = writeln!(
+            io::stderr(),
+            "Usage: veda validate <session.tc|session.csv> <report.json>"
+        );
+        return ExitCode::FAILURE;
+    }
+    let session_path = &args[0];
+    let report_path = &args[1];
+
+    let session = if session_path.to_ascii_lowercase().ends_with(".csv") {
+        let raw = match fs::read_to_string(session_path) {
+            Ok(s) => s,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "failed to read {session_path}: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match parse_csv_str(&raw) {
+            Ok(s) => s,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "failed to parse {session_path}: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        let raw = match fs::read(session_path) {
+            Ok(b) => b,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "failed to read {session_path}: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
+        match parse_tc(&raw) {
+            Ok(s) => s,
+            Err(err) => {
+                let _ = writeln!(io::stderr(), "failed to parse {session_path}: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    };
+
+    let report_json = match fs::read_to_string(report_path) {
+        Ok(s) => s,
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "failed to read {report_path}: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let result = validate_report_json(&session, &report_json, ValidationOptions::new());
+    match serde_json::to_string_pretty(&result) {
+        Ok(text) => {
+            let _ = writeln!(io::stdout(), "{text}");
+        }
+        Err(err) => {
+            let _ = writeln!(io::stderr(), "failed to serialize validation report: {err}");
+            return ExitCode::FAILURE;
+        }
+    }
+
+    if result.valid {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 

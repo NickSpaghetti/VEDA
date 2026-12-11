@@ -26,6 +26,7 @@
 //! - [`analysis`] computes deterministic KOEO parity, Closed-Loop fuel-trim
 //!   bins, peak boost and FRP, and EVAP purge splits.
 //! - [`lttb`] provides O(N) Largest-Triangle-Three-Buckets chart downsampling.
+//! - [`validate`] enforces deterministic report guardrails against raw telemetry.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -79,6 +80,7 @@ pub mod session;
 pub mod tc;
 pub mod tc_sanitize;
 pub mod unit;
+pub mod validate;
 
 #[doc(inline)]
 pub use analysis::{
@@ -118,6 +120,11 @@ pub use tc_sanitize::{
 };
 #[doc(inline)]
 pub use unit::Unit;
+#[doc(inline)]
+pub use validate::{
+    ValidationOptions, ValidationReport, ValidationViolation, ViolationCode, validate_report,
+    validate_report_json,
+};
 
 /// Returns the crate version string.
 #[must_use]
