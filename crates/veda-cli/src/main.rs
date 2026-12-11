@@ -2,6 +2,7 @@
 
 //! Command-line interface and MCP server entrypoint for VEDA.
 
+mod mcp;
 mod pull;
 
 use std::env;
@@ -40,6 +41,12 @@ enum ExportFormat {
     Csv,
     Json,
     Mf4,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum McpTransport {
+    Stdio,
+    Http,
 }
 
 #[derive(Debug, Subcommand)]
@@ -96,6 +103,15 @@ enum Commands {
         /// Path to the candidate diagnostic report JSON.
         report: PathBuf,
     },
+    /// Run the VEDA MCP server over stdio or Streamable HTTP.
+    Mcp {
+        /// MCP transport mode (`stdio` or `http`).
+        #[arg(long, value_enum, default_value_t = McpTransport::Stdio)]
+        transport: McpTransport,
+        /// Bind address when `--transport http` is selected.
+        #[arg(long, default_value = "127.0.0.1:8080")]
+        bind: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -147,6 +163,34 @@ fn main() -> ExitCode {
         Commands::Convert { to, input, output } => run_convert(to, &input, output.as_deref()),
         Commands::Analyze { input } => run_analyze(&input),
         Commands::Validate { session, report } => run_validate(&session, &report),
+        Commands::Mcp { transport, bind } => run_mcp(transport, &bind),
+    }
+}
+
+fn run_mcp(transport: McpTransport, bind: &str) -> ExitCode {
+    let runtime = match transport {
+        McpTransport::Stdio => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build(),
+        McpTransport::Http => tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build(),
+    };
+
+    let runtime = match runtime {
+        Ok(rt) => rt,
+        Err(err) => return emit_error("runtime_error", format!("failed to start tokio: {err}")),
+    };
+
+    let result = match transport {
+        McpTransport::Stdio => runtime.block_on(mcp::run_stdio()),
+        McpTransport::Http => runtime.block_on(mcp::run_http(bind)),
+    };
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => emit_error("mcp_error", format!("MCP server error: {err}")),
     }
 }
 
