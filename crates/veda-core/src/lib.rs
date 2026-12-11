@@ -20,6 +20,8 @@
 //! - [`tc`] parses `ThinkCar` and Launch `.TC` (`LSX8` and `LSX9`) binary logs.
 //! - [`tc_sanitize`] scrubs identifying metadata in `.TC` recordings in place.
 //! - [`csv`] streams generic OBD-II CSV logs into columnar [`Session`] values.
+//! - [`mod@export_csv`], [`mod@export_json`], and [`mod@export_mdf4`] export any
+//!   [`Session`] to open standards (CSV, JSON, and ASAM MDF4).
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
@@ -61,6 +63,9 @@
 pub mod channel;
 pub mod csv;
 pub mod error;
+pub mod export_csv;
+pub mod export_json;
+pub mod export_mdf4;
 pub mod fault;
 pub mod frame;
 pub mod session;
@@ -74,6 +79,12 @@ pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};
 pub use csv::{CsvParseError, parse_csv, parse_csv_str};
 #[doc(inline)]
 pub use error::ModelError;
+#[doc(inline)]
+pub use export_csv::{export_csv, export_csv_string};
+#[doc(inline)]
+pub use export_json::{export_json, export_json_string};
+#[doc(inline)]
+pub use export_mdf4::{Mdf4ExportError, export_mdf4, export_mdf4_to_writer};
 #[doc(inline)]
 pub use fault::{FaultCode, FaultStatus, FaultSystem};
 #[doc(inline)]

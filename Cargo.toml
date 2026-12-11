@@ -14,6 +14,7 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 
 [workspace.dependencies]
 veda-core = { path = "crates/veda-core" }
+mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
 dhat = "0.3"
 
 [workspace.lints.rust]
