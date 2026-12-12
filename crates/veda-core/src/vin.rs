@@ -334,13 +334,7 @@ const fn decode_model_year(pos7: u8, pos10: u8) -> Option<u16> {
     } else {
         1980
     };
-    let year = base + offset;
-    // Sanity guard against future years beyond 2028 in the 2010..2039 cycle.
-    if year > 2028 {
-        Some(year - 30)
-    } else {
-        Some(year)
-    }
+    Some(base + offset)
 }
 
 const fn lookup_region(pos1: u8) -> &'static str {
