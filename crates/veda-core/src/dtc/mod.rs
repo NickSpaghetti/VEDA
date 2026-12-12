@@ -1,0 +1,358 @@
+//! Pure-Rust SAE J2012 / ISO 15031-6 and ISO 14229 UDS Diagnostic Trouble Code
+//! (DTC) parser, MIT-safe generic catalog, deterministic Top-12 causal frame-window
+//! evaluator, and synthetic `.TC` fault draft generator.
+//!
+//! Zero `unsafe` code, zero regular expressions, and zero network calls.
+
+mod eval;
+mod synth;
+
+use core::fmt;
+
+use serde::{Deserialize, Serialize};
+
+pub use eval::{DtcEvaluation, DtcWindow, evaluate_dtc};
+pub use synth::{SyntheticFaultKind, synthesize_fault_draft};
+
+/// SAE J2012 first-character vehicle system domain.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcDomain {
+    /// Powertrain (`P`).
+    #[default]
+    Powertrain,
+    /// Chassis (`C`).
+    Chassis,
+    /// Body (`B`).
+    Body,
+    /// Network and vehicle integration (`U`).
+    Network,
+}
+
+impl DtcDomain {
+    /// Returns the single-letter SAE J2012 domain prefix (`P`, `C`, `B`, or `U`).
+    #[must_use]
+    pub const fn code_char(self) -> char {
+        match self {
+            Self::Powertrain => 'P',
+            Self::Chassis => 'C',
+            Self::Body => 'B',
+            Self::Network => 'U',
+        }
+    }
+
+    /// Returns a human-readable domain label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Powertrain => "Powertrain",
+            Self::Chassis => "Chassis",
+            Self::Body => "Body",
+            Self::Network => "Network",
+        }
+    }
+
+    const fn from_ascii(b: u8) -> Option<Self> {
+        match b {
+            b'P' => Some(Self::Powertrain),
+            b'C' => Some(Self::Chassis),
+            b'B' => Some(Self::Body),
+            b'U' => Some(Self::Network),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for DtcDomain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// SAE J2012 standard scope classification (Universal Generic vs. OEM-Specific).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcScope {
+    /// Universal SAE/ISO generic code (`P0xxx`, `P2xxx`, `P3400`..=`P3999`, `C0xxx`, `B0xxx`, `U0xxx`, `U3xxx`).
+    #[default]
+    Generic,
+    /// Manufacturer-specific code (`P1xxx`, `P3000`..=`P3399`, `C1xxx`..=`C2xxx`, `B1xxx`..=`B2xxx`, `U1xxx`..=`U2xxx`).
+    OemSpecific,
+}
+
+impl DtcScope {
+    /// Returns a human-readable scope label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Generic => "Universal Generic",
+            Self::OemSpecific => "Manufacturer-Specific",
+        }
+    }
+}
+
+/// ISO 15031-6 subsystem derived from domain and 3rd character.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcSubsystem {
+    /// Fuel and air metering (`P00xx`, `P01xx`, `P02xx`, `P20xx`..=`P22xx`).
+    #[default]
+    FuelAndAirMetering,
+    /// Ignition system or misfire (`P03xx`, `P23xx`).
+    IgnitionAndMisfire,
+    /// Auxiliary emission controls (`P04xx`, `P24xx`).
+    AuxiliaryEmission,
+    /// Vehicle speed, idle control, and auxiliary inputs (`P05xx`, `P25xx`).
+    VehicleSpeedAndIdle,
+    /// Computer and auxiliary outputs (`P06xx`, `P26xx`).
+    ComputerAndOutput,
+    /// Transmission and drivetrain (`P07xx`, `P08xx`, `P09xx`, `P27xx`..=`P29xx`).
+    Transmission,
+    /// Hybrid propulsion and battery management (`P0Axx`..=`P0Cxx`).
+    HybridPropulsion,
+    /// Chassis braking, steering, and suspension (`Cxxxx`).
+    ChassisControl,
+    /// Body electrical and comfort modules (`Bxxxx`).
+    BodyElectrical,
+    /// Controller Area Network and module communication (`Uxxxx`).
+    NetworkCommunication,
+    /// Manufacturer-defined subsystem.
+    ManufacturerDefined,
+}
+
+impl DtcSubsystem {
+    /// Returns a human-readable subsystem label.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FuelAndAirMetering => "Fuel and Air Metering",
+            Self::IgnitionAndMisfire => "Ignition and Misfire",
+            Self::AuxiliaryEmission => "Auxiliary Emission Controls",
+            Self::VehicleSpeedAndIdle => "Vehicle Speed, Idle, and Voltage",
+            Self::ComputerAndOutput => "Computer and Output Circuits",
+            Self::Transmission => "Transmission and Drivetrain",
+            Self::HybridPropulsion => "Hybrid Propulsion",
+            Self::ChassisControl => "Chassis Control",
+            Self::BodyElectrical => "Body Electrical",
+            Self::NetworkCommunication => "Network Communication",
+            Self::ManufacturerDefined => "Manufacturer-Defined Subsystem",
+        }
+    }
+}
+
+/// Structured result of parsing a 5-character OBD-II or 7-character UDS DTC.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ParsedDtc {
+    /// Normalized code string (`"P0171"` or `"P0299-13"`).
+    pub canonical: String,
+    /// 5-character base SAE J2012 code (`"P0171"`).
+    pub base_code: String,
+    /// First-character domain (`P`, `C`, `B`, `U`).
+    pub domain: DtcDomain,
+    /// Human-readable domain label.
+    pub domain_label: &'static str,
+    /// Generic vs. manufacturer-specific scope.
+    pub scope: DtcScope,
+    /// Human-readable scope label.
+    pub scope_label: &'static str,
+    /// Decoded subsystem.
+    pub subsystem: DtcSubsystem,
+    /// Human-readable subsystem label.
+    pub subsystem_label: &'static str,
+    /// Optional ISO 14229 UDS Failure Type Byte (e.g. `0x13` for `P0299-13`).
+    pub failure_type_byte: Option<u8>,
+    /// Optional human-readable Failure Type Byte description.
+    pub failure_type_label: Option<&'static str>,
+}
+
+/// Parses a 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`, `P029913`) DTC.
+#[must_use]
+pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut base_bytes = [0u8; 5];
+    let mut ftb_bytes = [0u8; 2];
+    let mut base_len = 0usize;
+    let mut ftb_len = 0usize;
+    let mut saw_sep = false;
+
+    for b in trimmed.bytes() {
+        if b == b'-' || b == b':' || b == b' ' {
+            if base_len == 5 && !saw_sep {
+                saw_sep = true;
+                continue;
+            }
+            return None;
+        }
+        let up = b.to_ascii_uppercase();
+        if !up.is_ascii_alphanumeric() {
+            return None;
+        }
+        if base_len < 5 {
+            base_bytes[base_len] = up;
+            base_len += 1;
+        } else if ftb_len < 2 {
+            ftb_bytes[ftb_len] = up;
+            ftb_len += 1;
+        } else {
+            return None;
+        }
+    }
+
+    if base_len != 5 || (ftb_len != 0 && ftb_len != 2) {
+        return None;
+    }
+
+    let domain = DtcDomain::from_ascii(base_bytes[0])?;
+    if !matches!(base_bytes[1], b'0'..=b'3') {
+        return None;
+    }
+    if !base_bytes[2..5].iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+
+    let ftb = if ftb_len == 2 {
+        let hi = hex_nibble(ftb_bytes[0])?;
+        let lo = hex_nibble(ftb_bytes[1])?;
+        Some((hi << 4) | lo)
+    } else {
+        None
+    };
+
+    let base_code = String::from_utf8(base_bytes.to_vec()).ok()?;
+    let canonical = match ftb {
+        Some(byte) => format!("{base_code}-{byte:02X}"),
+        None => base_code.clone(),
+    };
+    let scope = classify_scope(domain, base_bytes[1], base_bytes[2]);
+    let subsystem = classify_subsystem(domain, base_bytes[1], base_bytes[2]);
+    let failure_type_label = ftb.map(lookup_ftb_label);
+
+    Some(ParsedDtc {
+        canonical,
+        base_code,
+        domain,
+        domain_label: domain.label(),
+        scope,
+        scope_label: scope.label(),
+        subsystem,
+        subsystem_label: subsystem.label(),
+        failure_type_byte: ftb,
+        failure_type_label,
+    })
+}
+
+/// Decodes a raw 2-byte big-endian SAE J2012 / OBD-II Mode 03 wire DTC (`0x0171` -> `P0171`).
+#[must_use]
+pub fn from_wire_u16(raw: u16) -> Option<ParsedDtc> {
+    if raw == 0 {
+        return None;
+    }
+    let domain_char = match (raw >> 14) & 0x03 {
+        0 => 'P',
+        1 => 'C',
+        2 => 'B',
+        _ => 'U',
+    };
+    let d1 = (raw >> 12) & 0x03;
+    let d2 = (raw >> 8) & 0x0F;
+    let d3 = (raw >> 4) & 0x0F;
+    let d4 = raw & 0x0F;
+    let text = format!("{domain_char}{d1:X}{d2:X}{d3:X}{d4:X}");
+    parse_dtc(&text)
+}
+
+/// Decodes a raw 3-byte ISO 14229 UDS DTC (`(b0, b1, ftb)` -> `P0299-13`).
+#[must_use]
+pub fn from_wire_uds(b0: u8, b1: u8, ftb: u8) -> Option<ParsedDtc> {
+    let base_u16 = u16::from_be_bytes([b0, b1]);
+    let base = from_wire_u16(base_u16)?;
+    let with_ftb = format!("{}-{ftb:02X}", base.base_code);
+    parse_dtc(&with_ftb)
+}
+
+const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+const fn classify_scope(domain: DtcDomain, d1: u8, d2: u8) -> DtcScope {
+    match (domain, d1) {
+        (DtcDomain::Powertrain, b'3') => {
+            if matches!(d2, b'4'..=b'9' | b'A'..=b'F') {
+                DtcScope::Generic
+            } else {
+                DtcScope::OemSpecific
+            }
+        }
+        (DtcDomain::Powertrain, b'0' | b'2')
+        | (DtcDomain::Network, b'0' | b'3')
+        | (DtcDomain::Chassis | DtcDomain::Body, b'0') => DtcScope::Generic,
+        _ => DtcScope::OemSpecific,
+    }
+}
+
+const fn classify_subsystem(domain: DtcDomain, d1: u8, d2: u8) -> DtcSubsystem {
+    match domain {
+        DtcDomain::Chassis => DtcSubsystem::ChassisControl,
+        DtcDomain::Body => DtcSubsystem::BodyElectrical,
+        DtcDomain::Network => DtcSubsystem::NetworkCommunication,
+        DtcDomain::Powertrain => {
+            if d1 == b'1' {
+                return match d2 {
+                    b'0' | b'1' | b'2' => DtcSubsystem::FuelAndAirMetering,
+                    b'3' => DtcSubsystem::IgnitionAndMisfire,
+                    b'4' => DtcSubsystem::AuxiliaryEmission,
+                    b'5' => DtcSubsystem::VehicleSpeedAndIdle,
+                    b'6' => DtcSubsystem::ComputerAndOutput,
+                    b'7' | b'8' | b'9' => DtcSubsystem::Transmission,
+                    _ => DtcSubsystem::ManufacturerDefined,
+                };
+            }
+            match d2 {
+                b'0' | b'1' | b'2' => DtcSubsystem::FuelAndAirMetering,
+                b'3' => DtcSubsystem::IgnitionAndMisfire,
+                b'4' => DtcSubsystem::AuxiliaryEmission,
+                b'5' => DtcSubsystem::VehicleSpeedAndIdle,
+                b'6' => DtcSubsystem::ComputerAndOutput,
+                b'7' | b'8' | b'9' => DtcSubsystem::Transmission,
+                b'A' | b'B' | b'C' => DtcSubsystem::HybridPropulsion,
+                _ => DtcSubsystem::ManufacturerDefined,
+            }
+        }
+    }
+}
+
+const fn lookup_ftb_label(ftb: u8) -> &'static str {
+    match ftb {
+        0x00 => "No Sub-Type Information",
+        0x01 => "General Electrical Failure",
+        0x11 => "Circuit Short to Ground",
+        0x12 => "Circuit Short to Battery",
+        0x13 => "Circuit Open",
+        0x14 => "Circuit Short to Ground or Open",
+        0x15 => "Circuit Short to Battery or Open",
+        0x16 => "Circuit Voltage Below Threshold",
+        0x17 => "Circuit Voltage Above Threshold",
+        0x1C => "Circuit Voltage Out of Range",
+        0x21 => "Signal Amplitude Below Minimum",
+        0x22 => "Signal Amplitude Above Maximum",
+        0x24 => "Signal Stuck High",
+        0x29 => "Signal Invalid",
+        0x2F => "Signal Erratic",
+        0x62 => "Signal Compare Failure",
+        0x64 => "Signal Plausibility Failure",
+        0x72 => "Actuator Stuck Open",
+        0x73 => "Actuator Stuck Closed",
+        0x87 => "Missing Message",
+        0x92 => "Performance or Incorrect Operation",
+        0x96 => "Component Internal Failure",
+        _ => "ISO 14229 Failure Type Byte",
+    }
+}
