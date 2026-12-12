@@ -33,13 +33,47 @@ use veda_core::{
 
 const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 
+/// Typed MCP tool identifiers exposed by VEDA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum McpTool {
+    /// Deterministic telemetry analysis tool (`veda_analyze`).
+    Analyze,
+    /// Channel query and LTTB downsampling tool (`veda_query`).
+    Query,
+    /// Diagnostic report guardrail validator (`veda_validate`).
+    Validate,
+}
+
+impl McpTool {
+    /// Canonical MCP tool name.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Analyze => "veda_analyze",
+            Self::Query => "veda_query",
+            Self::Validate => "veda_validate",
+        }
+    }
+
+    /// Parses an MCP tool name string into an [`McpTool`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "veda_analyze" => Some(Self::Analyze),
+            "veda_query" => Some(Self::Query),
+            "veda_validate" => Some(Self::Validate),
+            _ => None,
+        }
+    }
+}
+
 /// Returns the pinned MCP tool definitions exposed by `tools/list`.
 #[must_use]
 pub fn pinned_tools_schema() -> Value {
     json!({
         "tools": [
             {
-                "name": "veda_analyze",
+                "name": McpTool::Analyze.as_str(),
                 "description": "Run deterministic telemetry analysis (KOEO sensor parity, Closed-Loop fuel-trim bins, boost/FRP peaks, EVAP correlation) on a .TC or CSV session.",
                 "inputSchema": {
                     "type": "object",
@@ -54,7 +88,7 @@ pub fn pinned_tools_schema() -> Value {
                 }
             },
             {
-                "name": "veda_query",
+                "name": McpTool::Query.as_str(),
                 "description": "Query a single channel by optional frame range or numeric filter channel, returning exact aggregates (count, min, max, mean, median) and optional LTTB-downsampled points.",
                 "inputSchema": {
                     "type": "object",
@@ -100,7 +134,7 @@ pub fn pinned_tools_schema() -> Value {
                 }
             },
             {
-                "name": "veda_validate",
+                "name": McpTool::Validate.as_str(),
                 "description": "Validate an agent-authored DiagnosticReport against raw session telemetry and return structured violations with expected ground-truth values.",
                 "inputSchema": {
                     "type": "object",
@@ -284,11 +318,11 @@ fn dispatch_tool_call(params: &Value) -> Value {
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    match name {
-        "veda_analyze" => call_analyze(args),
-        "veda_query" => call_query(args),
-        "veda_validate" => call_validate(args),
-        unknown => tool_error(&format!("unknown tool: {unknown}")),
+    match McpTool::parse(name) {
+        Some(McpTool::Analyze) => call_analyze(args),
+        Some(McpTool::Query) => call_query(args),
+        Some(McpTool::Validate) => call_validate(args),
+        None => tool_error(&format!("unknown tool: {name}")),
     }
 }
 

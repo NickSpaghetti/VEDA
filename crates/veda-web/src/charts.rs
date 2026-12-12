@@ -3,8 +3,38 @@
 
 use serde::{Deserialize, Serialize};
 use veda_core::{
-    ChannelValues, DownsampledPoint, FrameIndex, Session, SessionAnalysis, TrimBin, downsample_lttb,
+    BinAxis, ChannelValues, DownsampledPoint, FrameIndex, ReadingRegister, Session,
+    SessionAnalysis, TrimBin, downsample_lttb,
 };
+
+/// Canonical synthetic channel ID for combined Short-Term + Long-Term Fuel Trim.
+pub const SYNTHETIC_TOTAL_TRIM_ID: &str = "total_trim";
+
+/// Barometric-aware induction classification for a telemetry session.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InductionClass {
+    /// Positive manifold gauge pressure above baro or dedicated boost channels.
+    ForcedInduction,
+    /// Atmospheric peak MAP near baro under high throttle/load demand.
+    NaturallyAspirated,
+    /// Insufficient load/throttle data to classify induction type.
+    #[default]
+    Unverified,
+}
+
+/// Provenance of the ambient barometric pressure reference used for gauge MAP.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaroSource {
+    /// Live barometric pressure channel in the recording.
+    LiveBaro,
+    /// Key-on engine-off (`KOEO`) intake MAP mean.
+    KoeoMap,
+    /// Standard sea-level atmospheric estimate (`101.3 kPa`).
+    #[default]
+    Estimated,
+}
 
 /// Minimum viewport point budget for LTTB downsampling.
 pub const MIN_VIEWPORT_POINTS: usize = 64;
@@ -136,14 +166,14 @@ pub struct HighlightView {
 /// Barometric-aware induction classification for a telemetry session.
 #[derive(Debug, Clone, Serialize)]
 pub struct InductionSummary {
-    /// `"forced_induction"`, `"naturally_aspirated"`, or `"unverified"`.
-    pub classification: &'static str,
+    /// Induction classification (`forced_induction`, `naturally_aspirated`, or `unverified`).
+    pub classification: InductionClass,
     /// Human-readable status chip label.
     pub label: String,
     /// Ambient barometric pressure reference in kPa.
     pub baro_kpa: f64,
-    /// Reference provenance: `"live_baro"`, `"koeo_map"`, or `"estimated"`.
-    pub baro_source: &'static str,
+    /// Reference provenance (`live_baro`, `koeo_map`, or `estimated`).
+    pub baro_source: BaroSource,
     /// Peak gauge pressure (`MAP - Baro`) in kPa when MAP is available.
     pub peak_gauge_kpa: Option<f64>,
 }
@@ -245,10 +275,10 @@ pub fn build_chart_series(
                 points: Vec::new(),
             },
             induction: InductionSummary {
-                classification: "unverified",
+                classification: InductionClass::Unverified,
                 label: "Induction: Unverified".to_owned(),
                 baro_kpa: 101.3,
-                baro_source: "estimated",
+                baro_source: BaroSource::Estimated,
                 peak_gauge_kpa: None,
             },
             presets: Vec::new(),
@@ -361,15 +391,15 @@ pub fn list_channel_summaries(session: &Session) -> Vec<ChannelSummaryView> {
     let mut out = Vec::new();
 
     if has_synthetic_total_trim(session) {
-        let full = extract_full_series(session, "total_trim");
+        let full = extract_full_series(session, SYNTHETIC_TOTAL_TRIM_ID);
         let (min, max) = min_max_series(&full);
         out.push(ChannelSummaryView {
-            id: "total_trim".to_owned(),
+            id: SYNTHETIC_TOTAL_TRIM_ID.to_owned(),
             label: "Total Fuel Trim (STFT + LTFT)".to_owned(),
             unit: "%".to_owned(),
             min_label: format_opt_num(min, 1),
             max_label: format_opt_num(max, 1),
-            active: defaults.iter().any(|d| d == "total_trim"),
+            active: defaults.iter().any(|d| d == SYNTHETIC_TOTAL_TRIM_ID),
         });
     }
 
@@ -406,9 +436,9 @@ pub fn list_channel_summaries(session: &Session) -> Vec<ChannelSummaryView> {
 pub fn build_highlights(
     session: &Session,
     analysis: &SessionAnalysis,
-    register: &str,
+    register: ReadingRegister,
 ) -> Vec<HighlightView> {
-    let is_plain = register == "plain";
+    let is_plain = register == ReadingRegister::Plain;
     let mut items = Vec::new();
     let last_frame = session.frame_count().saturating_sub(1);
     let induction = classify_induction(session, analysis);
@@ -674,14 +704,14 @@ pub fn build_highlights(
 
 /// Selects the bin slice for `GET /sessions/{id}/bins?by=airflow|map|rpm`.
 #[must_use]
-pub fn select_trim_bins<'a>(
-    analysis: &'a SessionAnalysis,
-    mode: &str,
-) -> (&'static str, &'static str, &'a [TrimBin]) {
-    match mode {
-        "map" => ("MAP bins", "kPa", &analysis.trim_by_map),
-        "rpm" => ("RPM bins", "rev/min", &analysis.trim_by_rpm),
-        _ => ("Airflow bins", "RPM x MAP", &analysis.trim_by_airflow),
+pub fn select_trim_bins(
+    analysis: &SessionAnalysis,
+    axis: BinAxis,
+) -> (&'static str, &'static str, &[TrimBin]) {
+    match axis {
+        BinAxis::Map => ("MAP bins", "kPa", &analysis.trim_by_map),
+        BinAxis::Rpm => ("RPM bins", "rev/min", &analysis.trim_by_rpm),
+        BinAxis::Airflow => ("Airflow bins", "RPM x MAP", &analysis.trim_by_airflow),
     }
 }
 
@@ -715,7 +745,7 @@ fn resolve_lane_ids(session: &Session, requested: Option<&str>) -> Vec<String> {
         let sep = if raw.contains('|') { '|' } else { ',' };
         let mut chosen = Vec::new();
         for s in raw.split(sep).map(str::trim).filter(|s| !s.is_empty()) {
-            if (s == "total_trim" || session.channel_by_str(s).is_some())
+            if (s == SYNTHETIC_TOTAL_TRIM_ID || session.channel_by_str(s).is_some())
                 && !chosen.iter().any(|existing| existing == s)
             {
                 chosen.push(s.to_owned());
@@ -728,7 +758,7 @@ fn resolve_lane_ids(session: &Session, requested: Option<&str>) -> Vec<String> {
 
     let mut defaults = Vec::with_capacity(4);
     if has_synthetic_total_trim(session) {
-        defaults.push("total_trim".to_owned());
+        defaults.push(SYNTHETIC_TOTAL_TRIM_ID.to_owned());
     } else if let Some(id) = find_channel_id(session, &["stft_b1", "ltft_b1", "stft", "ltft"]) {
         defaults.push(id);
     }
@@ -811,7 +841,7 @@ fn find_channel_series(session: &Session, candidates: &[&str]) -> Vec<Option<f64
 }
 
 fn extract_full_series(session: &Session, id: &str) -> Vec<Option<f64>> {
-    if id == "total_trim" {
+    if id == SYNTHETIC_TOTAL_TRIM_ID {
         let stft = find_channel_series(
             session,
             &[
@@ -923,7 +953,7 @@ fn describe_lane(
     baro_kpa: f64,
     fallback_color: &'static str,
 ) -> (String, String, &'static str, Option<LaneBaseline>) {
-    if id == "total_trim" {
+    if id == SYNTHETIC_TOTAL_TRIM_ID {
         return (
             "Total Fuel Trim".to_owned(),
             "%".to_owned(),
@@ -991,13 +1021,13 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
     let (baro_kpa, baro_source) = if let Some(b) = live_baro_mean
         && (60.0..=108.0).contains(&b)
     {
-        (b, "live_baro")
+        (b, BaroSource::LiveBaro)
     } else if let Some(koeo) = &analysis.koeo_map_baro
         && (60.0..=108.0).contains(&koeo.reference_mean)
     {
-        (koeo.reference_mean, "koeo_map")
+        (koeo.reference_mean, BaroSource::KoeoMap)
     } else {
-        (101.3, "estimated")
+        (101.3, BaroSource::Estimated)
     };
 
     let map = find_channel_series(
@@ -1041,9 +1071,9 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
     .is_some();
 
     let boost_delta_thresh = match baro_source {
-        "live_baro" => 8.0,
-        "koeo_map" => 10.0,
-        _ => 11.0,
+        BaroSource::LiveBaro => 8.0,
+        BaroSource::KoeoMap => 10.0,
+        BaroSource::Estimated => 11.0,
     };
 
     let mut peak_gauge: Option<f64> = None;
@@ -1074,7 +1104,7 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
             max_ratio = max_ratio.max(m / b);
         }
 
-        let is_boost_sample = if baro_source == "estimated" {
+        let is_boost_sample = if baro_source == BaroSource::Estimated {
             m >= 112.0 && r > 1_200.0
         } else {
             gauge >= boost_delta_thresh && r > 1_200.0
@@ -1102,7 +1132,7 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
     if confirmed_boost {
         let psi = peak_gauge.unwrap_or(0.0) * 0.145_037_7;
         return InductionSummary {
-            classification: "forced_induction",
+            classification: InductionClass::ForcedInduction,
             label: if psi > 0.5 {
                 format!("Forced Induction (Peak +{psi:.1} psi)")
             } else {
@@ -1117,7 +1147,7 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
     if na_high_load_seen {
         let pct = (max_ratio * 100.0).min(100.0);
         return InductionSummary {
-            classification: "naturally_aspirated",
+            classification: InductionClass::NaturallyAspirated,
             label: format!("Naturally Aspirated (Peak {pct:.0}% Baro @ WOT)"),
             baro_kpa,
             baro_source,
@@ -1126,7 +1156,7 @@ pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> Indu
     }
 
     InductionSummary {
-        classification: "unverified",
+        classification: InductionClass::Unverified,
         label: "Induction: Light Load Only".to_owned(),
         baro_kpa,
         baro_source,
@@ -1147,8 +1177,10 @@ pub fn list_diagnostic_presets(
     let resolve_slots = |slots: &[&[&str]]| -> (Vec<String>, usize) {
         let mut ids = Vec::new();
         for candidates in slots {
-            let found = if candidates.contains(&"total_trim") && has_synthetic_total_trim(session) {
-                Some("total_trim".to_owned())
+            let found = if candidates.contains(&SYNTHETIC_TOTAL_TRIM_ID)
+                && has_synthetic_total_trim(session)
+            {
+                Some(SYNTHETIC_TOTAL_TRIM_ID.to_owned())
             } else {
                 find_channel_id(session, candidates)
             };
@@ -1185,7 +1217,7 @@ pub fn list_diagnostic_presets(
             "Vacuum / Intake Air Leak",
             "Unmetered air, lean idle, high fuel trims",
             &[
-                &["total_trim", "stft", "short term fuel trim"],
+                &[SYNTHETIC_TOTAL_TRIM_ID, "stft", "short term fuel trim"],
                 &["ltft", "long term fuel trim"],
                 &["rpm", "engine rpm", "engine speed"],
                 &["maf", "mass air flow", "map", "manifold absolute pressure"],
@@ -1200,7 +1232,7 @@ pub fn list_diagnostic_presets(
                 &["rpm", "engine rpm", "engine speed"],
                 &["timing advance", "ignition timing", "spark advance"],
                 &["calculated load", "absolute load"],
-                &["total_trim", "stft", "short term fuel trim"],
+                &[SYNTHETIC_TOTAL_TRIM_ID, "stft", "short term fuel trim"],
                 &["misfire", "knock retard", "ignition correction"],
             ],
         ),
@@ -1210,7 +1242,7 @@ pub fn list_diagnostic_presets(
             "Weak pump, HPFP sag, clogged filter",
             &[
                 &["fuel rail", "frp", "fuel pressure"],
-                &["total_trim", "stft", "short term fuel trim"],
+                &[SYNTHETIC_TOTAL_TRIM_ID, "stft", "short term fuel trim"],
                 &["commanded equivalence", "commanded lambda", "lambda"],
                 &["rpm", "engine rpm", "engine speed"],
                 &["calculated load", "absolute load"],
@@ -1260,7 +1292,7 @@ pub fn list_diagnostic_presets(
                 &["sensor 2", "b1-s2", "b1s2", "o2 voltage"],
                 &["commanded equivalence", "commanded lambda"],
                 &["catalyst temperature", "cat temp"],
-                &["stft", "short term fuel trim", "total_trim"],
+                &["stft", "short term fuel trim", SYNTHETIC_TOTAL_TRIM_ID],
             ],
         ),
         make(
@@ -1318,7 +1350,7 @@ pub fn list_diagnostic_presets(
     ];
 
     // Contextually prioritize Turbo vs NA preset without hiding either.
-    if induction.classification == "naturally_aspirated"
+    if induction.classification == InductionClass::NaturallyAspirated
         && let (Some(ti), Some(ni)) = (
             presets.iter().position(|p| p.id == "turbo_boost"),
             presets.iter().position(|p| p.id == "na_breathing"),
@@ -1354,7 +1386,7 @@ fn detect_drive_regions(
     }
 
     if let Some(boost) = &analysis.boost_peak
-        && induction.classification != "unverified"
+        && induction.classification != InductionClass::Unverified
     {
         let map = find_channel_series(
             session,
@@ -1366,7 +1398,7 @@ fn detect_drive_regions(
             ],
         );
         let peak = boost.frame.as_usize().min(n - 1);
-        let is_boost = induction.classification == "forced_induction";
+        let is_boost = induction.classification == InductionClass::ForcedInduction;
         let threshold = if is_boost {
             baro_kpa + 8.0
         } else {
@@ -1416,7 +1448,7 @@ fn detect_drive_regions(
             "manifold absolute pressure",
         ],
     );
-    let trim = extract_full_series(session, "total_trim");
+    let trim = extract_full_series(session, SYNTHETIC_TOTAL_TRIM_ID);
     let mut best: Option<(usize, usize)> = None;
     let mut cur_start: Option<usize> = None;
     for i in 0..n {
@@ -1496,7 +1528,7 @@ fn build_scatter_payload(session: &Session, cl_flags: &[bool]) -> ScatterPayload
             "manifold absolute pressure",
         ],
     );
-    let trim = extract_full_series(session, "total_trim");
+    let trim = extract_full_series(session, SYNTHETIC_TOTAL_TRIM_ID);
 
     let mut raw = Vec::new();
     let has_cl = cl_flags.iter().any(|&v| v);

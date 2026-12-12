@@ -16,9 +16,10 @@ use laravel::view::View;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use veda_core::{
-    DiagnosticReport, EvidenceAnchor, FindingCategory, FrameIndex, Session, SessionAnalysis,
-    Urgency, ValidationOptions, analyze_session, export_csv_string, export_json_string,
-    export_mdf4, parse_csv, parse_tc, report_to_json, validate_report_json,
+    BinAxis, DiagnosticReport, EvidenceAnchor, ExportFormat, FindingCategory, FrameIndex,
+    ReadingRegister, Session, SessionAnalysis, SourceFormat, Urgency, ValidationOptions,
+    analyze_session, export_csv_string, export_json_string, export_mdf4, parse_csv, parse_tc,
+    report_to_json, validate_report_json,
 };
 
 use crate::blobs::{BlobStore, MAX_BLOB_BYTES};
@@ -27,6 +28,81 @@ use crate::charts::{
     select_trim_bins,
 };
 use crate::realtime::{ReportPublishedEvent, publish_report_update, subscribe_report_updates};
+use crate::routes::{env_keys, views, web};
+use crate::schema::{diagnostic_reports, diagnostic_sessions, telemetry_blobs, vehicles};
+use crate::settings::VinDecodeSource;
+
+/// Active left-sidebar tab in the session workbench.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SidebarTab {
+    /// Diagnostic findings and report overview.
+    #[default]
+    Report,
+    /// Interactive channel selector and diagnostic presets.
+    Channels,
+    /// Two-channel X/Y scatter plot explorer.
+    Scatter,
+}
+
+impl SidebarTab {
+    /// Canonical wire string (`"report"`, `"channels"`, or `"scatter"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Report => "report",
+            Self::Channels => "channels",
+            Self::Scatter => "scatter",
+        }
+    }
+
+    /// Parses a query parameter into a [`SidebarTab`].
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "channels" => Self::Channels,
+            "scatter" => Self::Scatter,
+            _ => Self::Report,
+        }
+    }
+}
+
+/// Persisted vehicle diagnostic protocol code (`vehicles.protocol`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VehicleProtocolCode {
+    /// Standard OBD-II (default).
+    #[default]
+    Obd2,
+    /// Pre-OBD-II blink / serial protocol.
+    Obd1,
+    /// Manufacturer-specific OEM protocol.
+    Oem,
+    /// Analog / standalone sensor capture.
+    Analog,
+}
+
+impl VehicleProtocolCode {
+    /// Canonical lowercase wire string stored in `vehicles.protocol`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Obd2 => "obd2",
+            Self::Obd1 => "obd1",
+            Self::Oem => "oem",
+            Self::Analog => "analog",
+        }
+    }
+
+    /// Parses a form protocol string into a [`VehicleProtocolCode`].
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "obd1" => Self::Obd1,
+            "oem" => Self::Oem,
+            "analog" => Self::Analog,
+            _ => Self::Obd2,
+        }
+    }
+}
 
 const UPLOT_JS: &str = include_str!("../resources/static/uplot.min.js");
 const UPLOT_CSS: &str = include_str!("../resources/static/uplot.min.css");
@@ -215,20 +291,20 @@ pub async fn api_v1_sessions_store(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
 pub async fn api_v1_sessions_analysis(RoutePath(id): RoutePath<i64>) -> laravel::Result<Response> {
-    let row = db::table("diagnostic_sessions")
+    let row = db::table(diagnostic_sessions::TABLE)
         .select([
-            "id",
-            "title",
-            "original_filename",
-            "source_format",
-            "frame_count",
-            "channel_count",
-            "duration_ms",
-            "raw_blob_id",
-            "normalized_blob_id",
-            "analysis_blob_id",
+            diagnostic_sessions::ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
+            diagnostic_sessions::RAW_BLOB_ID,
+            diagnostic_sessions::NORMALIZED_BLOB_ID,
+            diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col("id").eq(id))
+        .filter(col(diagnostic_sessions::ID).eq(id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
@@ -272,17 +348,17 @@ fn json_response<T: Serialize>(status: StatusCode, payload: &T) -> Response {
 ///
 /// Returns a [`laravel::Error`] if querying sessions fails.
 pub async fn home() -> laravel::Result<View> {
-    let rows = db::table("diagnostic_sessions")
+    let rows = db::table(diagnostic_sessions::TABLE)
         .select([
-            "id",
-            "title",
-            "original_filename",
-            "source_format",
-            "frame_count",
-            "channel_count",
-            "duration_ms",
+            diagnostic_sessions::ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
         ])
-        .order_by(col("id").desc())
+        .order_by(col(diagnostic_sessions::ID).desc())
         .get::<SessionListRow>()
         .await?;
 
@@ -299,7 +375,7 @@ pub async fn home() -> laravel::Result<View> {
         })
         .collect();
 
-    Ok(view("veda::home", data! { sessions => sessions }))
+    Ok(view(views::HOME, data! { sessions => sessions }))
 }
 
 /// Renders the vehicle garage list and create form.
@@ -310,7 +386,7 @@ pub async fn home() -> laravel::Result<View> {
 pub async fn vehicles_index() -> laravel::Result<View> {
     let vehicles = load_vehicle_views().await?;
     Ok(view(
-        "veda::vehicles.index",
+        views::VEHICLES_INDEX,
         data! { vehicles => vehicles, error => Option::<String>::None },
     ))
 }
@@ -326,7 +402,7 @@ pub async fn vehicles_store(request: Request) -> laravel::Result<Response> {
     if name.is_empty() || name.len() > 120 {
         let vehicles = load_vehicle_views().await?;
         let rendered = view(
-            "veda::vehicles.index",
+            views::VEHICLES_INDEX,
             data! {
                 vehicles => vehicles,
                 error => Some("Vehicle name is required (1 to 120 characters).".to_owned()),
@@ -335,10 +411,10 @@ pub async fn vehicles_store(request: Request) -> laravel::Result<Response> {
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, rendered).into_response());
     }
 
-    let protocol = match form.protocol.as_deref().map(str::trim) {
-        Some("obd1" | "oem" | "analog") => form.protocol.unwrap_or_else(|| "obd2".to_owned()),
-        _ => "obd2".to_owned(),
-    };
+    let protocol = form
+        .protocol
+        .as_deref()
+        .map_or(VehicleProtocolCode::Obd2, VehicleProtocolCode::parse);
     let year: Option<i64> = form
         .year
         .as_deref()
@@ -349,17 +425,19 @@ pub async fn vehicles_store(request: Request) -> laravel::Result<Response> {
 
     let now = current_timestamp_string();
     let values = Values::new()
-        .set("name", name)
-        .set("make", trim_opt(form.make))
-        .set("model", trim_opt(form.model))
-        .set("year", year)
-        .set("protocol", protocol)
-        .set("notes", trim_opt(form.notes))
-        .set("created_at", now.clone())
-        .set("updated_at", now);
+        .set(vehicles::NAME, name)
+        .set(vehicles::MAKE, trim_opt(form.make))
+        .set(vehicles::MODEL, trim_opt(form.model))
+        .set(vehicles::YEAR, year)
+        .set(vehicles::PROTOCOL, protocol.as_str())
+        .set(vehicles::NOTES, trim_opt(form.notes))
+        .set(vehicles::CREATED_AT, now.clone())
+        .set(vehicles::UPDATED_AT, now);
 
-    let _id = db::table("vehicles").insert_get_id(values, "id").await?;
-    Ok(Redirect::to("/vehicles").into_response())
+    let _id = db::table(vehicles::TABLE)
+        .insert_get_id(values, vehicles::ID)
+        .await?;
+    Ok(Redirect::to(web::VEHICLES).into_response())
 }
 
 /// Renders the `.TC` / `.CSV` recording upload form.
@@ -370,7 +448,7 @@ pub async fn vehicles_store(request: Request) -> laravel::Result<Response> {
 pub async fn sessions_new() -> laravel::Result<View> {
     let vehicles = load_vehicle_views().await?;
     Ok(view(
-        "veda::sessions.new",
+        views::SESSIONS_NEW,
         data! { vehicles => vehicles, error => Option::<String>::None },
     ))
 }
@@ -383,7 +461,7 @@ pub async fn sessions_new() -> laravel::Result<View> {
 /// Returns a [`laravel::Error`] if database writes or I/O fail.
 pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::Result<Response> {
     match ingest_session_upload(form).await? {
-        Ok(created) => Ok(Redirect::to(format!("/sessions/{}", created.id)).into_response()),
+        Ok(created) => Ok(Redirect::to(web::session_url(created.id)).into_response()),
         Err(message) => render_upload_error(&message).await,
     }
 }
@@ -455,7 +533,7 @@ async fn ingest_session_upload(
     let vehicle_id = if explicit_vehicle_id.is_some() {
         explicit_vehicle_id
     } else {
-        auto_match_or_create_vehicle_from_vin(&raw_bytes, source_format).await?
+        auto_match_or_create_vehicle_from_vin(&raw_bytes, &source_format).await?
     };
 
     let frame_count = i64::try_from(session.frame_count()).unwrap_or(0);
@@ -468,28 +546,31 @@ async fn ingest_session_upload(
 
     let now = current_timestamp_string();
     let values = Values::new()
-        .set("vehicle_id", vehicle_id)
-        .set("title", title.clone())
-        .set("original_filename", filename)
-        .set("source_format", source_format)
-        .set("protocol", "obd2")
-        .set("frame_count", frame_count)
-        .set("channel_count", channel_count)
-        .set("duration_ms", duration_ms)
-        .set("raw_blob_id", raw_blob_id)
-        .set("normalized_blob_id", normalized_blob_id)
-        .set("analysis_blob_id", analysis_blob_id)
-        .set("created_at", now.clone())
-        .set("updated_at", now);
+        .set(diagnostic_sessions::VEHICLE_ID, vehicle_id)
+        .set(diagnostic_sessions::TITLE, title.clone())
+        .set(diagnostic_sessions::ORIGINAL_FILENAME, filename)
+        .set(diagnostic_sessions::SOURCE_FORMAT, source_format.as_str())
+        .set(
+            diagnostic_sessions::PROTOCOL,
+            VehicleProtocolCode::Obd2.as_str(),
+        )
+        .set(diagnostic_sessions::FRAME_COUNT, frame_count)
+        .set(diagnostic_sessions::CHANNEL_COUNT, channel_count)
+        .set(diagnostic_sessions::DURATION_MS, duration_ms)
+        .set(diagnostic_sessions::RAW_BLOB_ID, raw_blob_id)
+        .set(diagnostic_sessions::NORMALIZED_BLOB_ID, normalized_blob_id)
+        .set(diagnostic_sessions::ANALYSIS_BLOB_ID, analysis_blob_id)
+        .set(diagnostic_sessions::CREATED_AT, now.clone())
+        .set(diagnostic_sessions::UPDATED_AT, now);
 
-    let session_id = db::table("diagnostic_sessions")
-        .insert_get_id(values, "id")
+    let session_id = db::table(diagnostic_sessions::TABLE)
+        .insert_get_id(values, diagnostic_sessions::ID)
         .await?;
 
     Ok(Ok(IngestedSession {
         id: session_id,
         title,
-        source_format: source_format.to_owned(),
+        source_format: source_format.as_str().to_owned(),
         frame_count,
         channel_count,
         raw_sha256: raw_blob.sha256,
@@ -505,14 +586,14 @@ struct VehicleIdRow {
 
 async fn auto_match_or_create_vehicle_from_vin(
     raw_bytes: &[u8],
-    source_format: &str,
+    source_format: &SourceFormat,
 ) -> laravel::Result<Option<i64>> {
     let app_settings = crate::settings::load_settings().await?;
     if !app_settings.auto_vehicle_from_vin {
         return Ok(None);
     }
 
-    let extracted = if source_format.eq_ignore_ascii_case("csv") {
+    let extracted = if *source_format == SourceFormat::Csv {
         veda_core::vin::extract_vin_from_csv(raw_bytes)
     } else {
         veda_core::vin::extract_vin_from_tc(raw_bytes)
@@ -521,15 +602,15 @@ async fn auto_match_or_create_vehicle_from_vin(
         return Ok(None);
     };
 
-    let hmac_key = std::env::var("APP_KEY")
+    let hmac_key = std::env::var(env_keys::APP_KEY)
         .ok()
         .filter(|k| !k.trim().is_empty())
         .unwrap_or_else(|| "veda-local-dev-vin-hmac-key".to_owned());
     let fingerprint = veda_core::vin::vin_fingerprint(hmac_key.as_bytes(), &canonical_vin);
 
-    if let Some(existing) = db::table("vehicles")
-        .select(["id"])
-        .filter(col("vin_fingerprint").eq(fingerprint.as_str()))
+    if let Some(existing) = db::table(vehicles::TABLE)
+        .select([vehicles::ID])
+        .filter(col(vehicles::VIN_FINGERPRINT).eq(fingerprint.as_str()))
         .first::<VehicleIdRow>()
         .await?
     {
@@ -541,7 +622,9 @@ async fn auto_match_or_create_vehicle_from_vin(
     let trim = enrichment.as_ref().and_then(|e| e.trim.clone());
     let aspiration = enrichment.as_ref().and_then(|e| e.aspiration.clone());
     let fuel_type = enrichment.as_ref().and_then(|e| e.fuel_type.clone());
-    let decode_source = enrichment.as_ref().map_or("offline_wmi", |e| e.source);
+    let decode_source = enrichment
+        .as_ref()
+        .map_or(VinDecodeSource::OfflineWmi, |e| e.source);
 
     let display_name = match (&model, decoded.model_year, decoded.make.as_deref()) {
         (Some(m), Some(yr), Some(mk)) => format!("{yr} {mk} {m}"),
@@ -550,24 +633,24 @@ async fn auto_match_or_create_vehicle_from_vin(
     };
 
     let now = current_timestamp_string();
-    let new_id = db::table("vehicles")
+    let new_id = db::table(vehicles::TABLE)
         .insert_get_id(
             Values::new()
-                .set("name", display_name)
-                .set("make", decoded.make)
-                .set("model", model)
-                .set("year", decoded.model_year.map(i64::from))
-                .set("protocol", "obd2")
-                .set("vin_fingerprint", fingerprint)
-                .set("vin_prefix", decoded.masked_prefix)
-                .set("vin_wmi", decoded.wmi)
-                .set("trim", trim)
-                .set("aspiration", aspiration)
-                .set("fuel_type", fuel_type)
-                .set("vin_decode_source", decode_source)
-                .set("created_at", now.clone())
-                .set("updated_at", now),
-            "id",
+                .set(vehicles::NAME, display_name)
+                .set(vehicles::MAKE, decoded.make)
+                .set(vehicles::MODEL, model)
+                .set(vehicles::YEAR, decoded.model_year.map(i64::from))
+                .set(vehicles::PROTOCOL, VehicleProtocolCode::Obd2.as_str())
+                .set(vehicles::VIN_FINGERPRINT, fingerprint)
+                .set(vehicles::VIN_PREFIX, decoded.masked_prefix)
+                .set(vehicles::VIN_WMI, decoded.wmi)
+                .set(vehicles::TRIM, trim)
+                .set(vehicles::ASPIRATION, aspiration)
+                .set(vehicles::FUEL_TYPE, fuel_type)
+                .set(vehicles::VIN_DECODE_SOURCE, decode_source.as_str())
+                .set(vehicles::CREATED_AT, now.clone())
+                .set(vehicles::UPDATED_AT, now),
+            vehicles::ID,
         )
         .await?;
 
@@ -639,27 +722,33 @@ pub async fn api_v1_reports_store(
         upsert_blob_record(&blob.sha256, blob.byte_size, &blob.relative_path).await?;
 
     let share_token = generate_share_token(id, &blob.sha256);
-    let urgency_code = urgency_to_code(report.urgency).to_owned();
-    let urgency_label = urgency_to_label(report.urgency).to_owned();
+    let urgency_code = report.urgency.as_str().to_owned();
+    let urgency_label = report.urgency.label().to_owned();
     let finding_count = i64::try_from(report.findings.len()).unwrap_or(0);
     let now = current_timestamp_string();
 
     let values = Values::new()
-        .set("session_id", id)
-        .set("report_blob_id", report_blob_id)
-        .set("share_token", share_token.clone())
-        .set("schema_version", report.schema_version.to_string())
-        .set("urgency", urgency_code.clone())
-        .set("finding_count", finding_count)
-        .set("default_register", "technical")
-        .set("created_at", now.clone())
-        .set("updated_at", now);
+        .set(diagnostic_reports::SESSION_ID, id)
+        .set(diagnostic_reports::REPORT_BLOB_ID, report_blob_id)
+        .set(diagnostic_reports::SHARE_TOKEN, share_token.clone())
+        .set(
+            diagnostic_reports::SCHEMA_VERSION,
+            report.schema_version.to_string(),
+        )
+        .set(diagnostic_reports::URGENCY, urgency_code.clone())
+        .set(diagnostic_reports::FINDING_COUNT, finding_count)
+        .set(
+            diagnostic_reports::DEFAULT_REGISTER,
+            ReadingRegister::Technical.as_str(),
+        )
+        .set(diagnostic_reports::CREATED_AT, now.clone())
+        .set(diagnostic_reports::UPDATED_AT, now);
 
-    let report_id = db::table("diagnostic_reports")
-        .insert_get_id(values, "id")
+    let report_id = db::table(diagnostic_reports::TABLE)
+        .insert_get_id(values, diagnostic_reports::ID)
         .await?;
 
-    let share_url = format!("/reports/{share_token}");
+    let share_url = web::report_url(&share_token);
     publish_report_update(ReportPublishedEvent {
         session_id: id,
         share_token: share_token.clone(),
@@ -694,15 +783,15 @@ pub async fn reports_show(
     RoutePath(token): RoutePath<String>,
     Query(query): Query<SidebarQuery>,
 ) -> laravel::Result<View> {
-    let report_row = db::table("diagnostic_reports")
+    let report_row = db::table(diagnostic_reports::TABLE)
         .select([
-            "session_id",
-            "report_blob_id",
-            "share_token",
-            "urgency",
-            "default_register",
+            diagnostic_reports::SESSION_ID,
+            diagnostic_reports::REPORT_BLOB_ID,
+            diagnostic_reports::SHARE_TOKEN,
+            diagnostic_reports::URGENCY,
+            diagnostic_reports::DEFAULT_REGISTER,
         ])
-        .filter(col("share_token").eq(token))
+        .filter(col(diagnostic_reports::SHARE_TOKEN).eq(token))
         .first::<ReportRow>()
         .await?
         .or_abort(404)?;
@@ -721,15 +810,15 @@ pub async fn reports_sidebar(
     RoutePath(token): RoutePath<String>,
     Query(query): Query<SidebarQuery>,
 ) -> laravel::Result<View> {
-    let report_row = db::table("diagnostic_reports")
+    let report_row = db::table(diagnostic_reports::TABLE)
         .select([
-            "session_id",
-            "report_blob_id",
-            "share_token",
-            "urgency",
-            "default_register",
+            diagnostic_reports::SESSION_ID,
+            diagnostic_reports::REPORT_BLOB_ID,
+            diagnostic_reports::SHARE_TOKEN,
+            diagnostic_reports::URGENCY,
+            diagnostic_reports::DEFAULT_REGISTER,
         ])
-        .filter(col("share_token").eq(token))
+        .filter(col(diagnostic_reports::SHARE_TOKEN).eq(token))
         .first::<ReportRow>()
         .await?
         .or_abort(404)?;
@@ -763,7 +852,7 @@ async fn handle_report_ws(mut socket: WebSocket, session_id: i64) {
             "event": "report_published",
             "session_id": event.session_id,
             "share_token": event.share_token,
-            "share_url": format!("/reports/{}", event.share_token),
+            "share_url": web::report_url(&event.share_token),
             "urgency_code": event.urgency_code,
             "urgency_label": event.urgency_label,
         });
@@ -790,7 +879,9 @@ pub async fn sessions_show(
     let latest_report = load_latest_report_row(id).await?;
     let default_reg = latest_report
         .as_ref()
-        .map_or("technical", |r| r.default_register.as_str());
+        .map_or(ReadingRegister::Technical.as_str(), |r| {
+            r.default_register.as_str()
+        });
     let register = normalize_register(query.register.as_deref(), default_reg);
     render_workbench_view(id, latest_report, register, false).await
 }
@@ -798,7 +889,7 @@ pub async fn sessions_show(
 async fn render_workbench_view(
     id: i64,
     report_row: Option<ReportRow>,
-    register: &'static str,
+    register: ReadingRegister,
     is_shared_link: bool,
 ) -> laravel::Result<View> {
     let (row, session, analysis) = load_session_and_analysis(id).await?;
@@ -820,7 +911,8 @@ async fn render_workbench_view(
     let (summary_text, highlights, report_meta) =
         project_report_or_deterministic(&session, &analysis, report_row.as_ref(), register).await?;
     let channels = list_channel_summaries(&session);
-    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
+    let default_axis = BinAxis::Airflow;
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, default_axis);
     let airflow_bins = map_trim_bins(raw_bins);
     let baro_label = analysis
         .koeo_map_baro
@@ -829,16 +921,16 @@ async fn render_workbench_view(
 
     let sidebar_base_url = if let Some(ref r) = report_row {
         if is_shared_link {
-            format!("/reports/{}/sidebar", r.share_token)
+            web::report_sidebar_url(&r.share_token)
         } else {
-            format!("/sessions/{id}/sidebar")
+            web::session_sidebar_url(id)
         }
     } else {
-        format!("/sessions/{id}/sidebar")
+        web::session_sidebar_url(id)
     };
 
     Ok(view(
-        "veda::sessions.show",
+        views::SESSIONS_SHOW,
         data! {
             session => session_view,
             analysis => analysis,
@@ -846,11 +938,11 @@ async fn render_workbench_view(
             baro_label => baro_label,
             highlights => highlights,
             channels => channels,
-            bins_mode => "airflow",
+            bins_mode => default_axis.as_str(),
             bins_title => bins_title,
             bins_unit => bins_unit,
             airflow_bins => airflow_bins,
-            register => register,
+            register => register.as_str(),
             is_shared_link => is_shared_link,
             report_meta => report_meta,
             sidebar_base_url => sidebar_base_url,
@@ -884,20 +976,19 @@ pub async fn sessions_bins(
     Query(query): Query<BinsQuery>,
 ) -> laravel::Result<View> {
     let (_row, _session, analysis) = load_session_and_analysis(id).await?;
-    let mode = query.by.as_deref().unwrap_or("airflow");
-    let normalized_mode = match mode {
-        "map" => "map",
-        "rpm" => "rpm",
-        _ => "airflow",
-    };
-    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, normalized_mode);
+    let axis = query
+        .by
+        .as_deref()
+        .and_then(BinAxis::parse)
+        .unwrap_or_default();
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, axis);
     let airflow_bins = map_trim_bins(raw_bins);
 
     Ok(view(
-        "veda::sessions._bins",
+        views::SESSIONS_BINS,
         data! {
             session_id => id,
-            bins_mode => normalized_mode,
+            bins_mode => axis.as_str(),
             bins_title => bins_title,
             bins_unit => bins_unit,
             airflow_bins => airflow_bins,
@@ -918,7 +1009,9 @@ pub async fn sessions_sidebar(
     let latest_report = load_latest_report_row(id).await?;
     let default_reg = latest_report
         .as_ref()
-        .map_or("technical", |r| r.default_register.as_str());
+        .map_or(ReadingRegister::Technical.as_str(), |r| {
+            r.default_register.as_str()
+        });
     let register = normalize_register(query.register.as_deref(), default_reg);
     render_sidebar_fragment(id, latest_report, query.tab.as_deref(), register).await
 }
@@ -927,19 +1020,16 @@ async fn render_sidebar_fragment(
     id: i64,
     report_row: Option<ReportRow>,
     tab: Option<&str>,
-    register: &'static str,
+    register: ReadingRegister,
 ) -> laravel::Result<View> {
     let (_row, session, analysis) = load_session_and_analysis(id).await?;
-    let active_tab = match tab {
-        Some("channels") => "channels",
-        Some("scatter") => "scatter",
-        _ => "report",
-    };
+    let active_tab = tab.map_or(SidebarTab::Report, SidebarTab::parse);
 
     let (summary_text, highlights, report_meta) =
         project_report_or_deterministic(&session, &analysis, report_row.as_ref(), register).await?;
     let channels = list_channel_summaries(&session);
-    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
+    let default_axis = BinAxis::Airflow;
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, default_axis);
     let airflow_bins = map_trim_bins(raw_bins);
     let baro_label = analysis
         .koeo_map_baro
@@ -947,36 +1037,36 @@ async fn render_sidebar_fragment(
         .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
 
     Ok(view(
-        "veda::sessions._sidebar",
+        views::SESSIONS_SIDEBAR,
         data! {
             session_id => id,
-            active_tab => active_tab,
+            active_tab => active_tab.as_str(),
             analysis => analysis,
             summary_text => summary_text,
             baro_label => baro_label,
             highlights => highlights,
             channels => channels,
-            bins_mode => "airflow",
+            bins_mode => default_axis.as_str(),
             bins_title => bins_title,
             bins_unit => bins_unit,
             airflow_bins => airflow_bins,
-            register => register,
+            register => register.as_str(),
             report_meta => report_meta,
         },
     ))
 }
 
 async fn load_latest_report_row(session_id: i64) -> laravel::Result<Option<ReportRow>> {
-    db::table("diagnostic_reports")
+    db::table(diagnostic_reports::TABLE)
         .select([
-            "session_id",
-            "report_blob_id",
-            "share_token",
-            "urgency",
-            "default_register",
+            diagnostic_reports::SESSION_ID,
+            diagnostic_reports::REPORT_BLOB_ID,
+            diagnostic_reports::SHARE_TOKEN,
+            diagnostic_reports::URGENCY,
+            diagnostic_reports::DEFAULT_REGISTER,
         ])
-        .filter(col("session_id").eq(session_id))
-        .order_by(col("id").desc())
+        .filter(col(diagnostic_reports::SESSION_ID).eq(session_id))
+        .order_by(col(diagnostic_reports::ID).desc())
         .first::<ReportRow>()
         .await
 }
@@ -985,7 +1075,7 @@ async fn project_report_or_deterministic(
     session: &Session,
     analysis: &SessionAnalysis,
     report_row: Option<&ReportRow>,
-    register: &str,
+    register: ReadingRegister,
 ) -> laravel::Result<(String, Vec<HighlightView>, Option<ReportMetaView>)> {
     let Some(row) = report_row else {
         return Ok((
@@ -998,7 +1088,7 @@ async fn project_report_or_deterministic(
     let blob_sha = lookup_blob_sha256(row.report_blob_id).await?;
     let blob_bytes = BlobStore::from_env().get(&blob_sha)?;
     let report: DiagnosticReport = serde_json::from_slice(&blob_bytes)?;
-    let is_plain = register == "plain";
+    let is_plain = register == ReadingRegister::Plain;
     let summary_text = if is_plain {
         report.overview.plain_english.to_string()
     } else {
@@ -1036,9 +1126,12 @@ async fn project_report_or_deterministic(
 
     let meta = ReportMetaView {
         share_token: row.share_token.clone(),
-        share_url: format!("/reports/{}", row.share_token),
+        share_url: web::report_url(&row.share_token),
         urgency_code: row.urgency.clone(),
-        urgency_label: urgency_code_to_label(&row.urgency).to_owned(),
+        urgency_label: Urgency::parse(&row.urgency)
+            .unwrap_or(Urgency::Monitor)
+            .label()
+            .to_owned(),
         finding_count: report.findings.len(),
         guardrails_passed: true,
     };
@@ -1125,57 +1218,30 @@ fn generate_share_token(session_id: i64, report_sha256: &str) -> String {
     hex
 }
 
-fn normalize_register(requested: Option<&str>, fallback: &str) -> &'static str {
-    match requested.unwrap_or(fallback) {
-        "plain" => "plain",
-        _ => "technical",
-    }
-}
-
-fn urgency_to_code(u: Urgency) -> &'static str {
-    match u {
-        Urgency::Info => "info",
-        Urgency::Monitor => "monitor",
-        Urgency::ServiceSoon => "service_soon",
-        Urgency::StopDriving => "stop_driving",
-    }
-}
-
-fn urgency_to_label(u: Urgency) -> &'static str {
-    match u {
-        Urgency::Info => "Info",
-        Urgency::Monitor => "Monitor",
-        Urgency::ServiceSoon => "Service soon",
-        Urgency::StopDriving => "Stop driving",
-    }
-}
-
-fn urgency_code_to_label(code: &str) -> &'static str {
-    match code {
-        "info" => "Info",
-        "service_soon" => "Service soon",
-        "stop_driving" => "Stop driving",
-        _ => "Monitor",
-    }
+fn normalize_register(requested: Option<&str>, fallback: &str) -> ReadingRegister {
+    requested
+        .and_then(ReadingRegister::parse)
+        .or_else(|| ReadingRegister::parse(fallback))
+        .unwrap_or(ReadingRegister::Technical)
 }
 
 async fn load_session_and_analysis(
     id: i64,
 ) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
-    let row = db::table("diagnostic_sessions")
+    let row = db::table(diagnostic_sessions::TABLE)
         .select([
-            "id",
-            "title",
-            "original_filename",
-            "source_format",
-            "frame_count",
-            "channel_count",
-            "duration_ms",
-            "raw_blob_id",
-            "normalized_blob_id",
-            "analysis_blob_id",
+            diagnostic_sessions::ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
+            diagnostic_sessions::RAW_BLOB_ID,
+            diagnostic_sessions::NORMALIZED_BLOB_ID,
+            diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col("id").eq(id))
+        .filter(col(diagnostic_sessions::ID).eq(id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
@@ -1184,7 +1250,7 @@ async fn load_session_and_analysis(
     let analysis_sha256 = lookup_blob_sha256(row.analysis_blob_id).await?;
     let store = BlobStore::from_env();
     let raw_bytes = store.get(&raw_sha256)?;
-    let session = if row.source_format.eq_ignore_ascii_case("csv") {
+    let session = if SourceFormat::parse(&row.source_format) == Some(SourceFormat::Csv) {
         parse_csv(Cursor::new(&raw_bytes))?
     } else {
         parse_tc(&raw_bytes)?
@@ -1208,8 +1274,8 @@ fn map_trim_bins(bins: &[veda_core::TrimBin]) -> Vec<TrimBinView> {
         .collect()
 }
 
-fn build_deterministic_summary(analysis: &SessionAnalysis, register: &str) -> String {
-    if register == "plain" {
+fn build_deterministic_summary(analysis: &SessionAnalysis, register: ReadingRegister) -> String {
+    if register == ReadingRegister::Plain {
         let mut parts = Vec::new();
         if let Some(first) = analysis.trim_by_airflow.first() {
             let direction = if first.mean_total >= 10.0 {
@@ -1312,53 +1378,48 @@ fn build_deterministic_summary(analysis: &SessionAnalysis, register: &str) -> St
 pub async fn sessions_export(
     RoutePath((id, format)): RoutePath<(i64, String)>,
 ) -> laravel::Result<Response> {
-    let row = db::table("diagnostic_sessions")
+    let row = db::table(diagnostic_sessions::TABLE)
         .select([
-            "id",
-            "title",
-            "original_filename",
-            "source_format",
-            "frame_count",
-            "channel_count",
-            "duration_ms",
-            "raw_blob_id",
-            "normalized_blob_id",
-            "analysis_blob_id",
+            diagnostic_sessions::ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
+            diagnostic_sessions::RAW_BLOB_ID,
+            diagnostic_sessions::NORMALIZED_BLOB_ID,
+            diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col("id").eq(id))
+        .filter(col(diagnostic_sessions::ID).eq(id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
 
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let raw_bytes = BlobStore::from_env().get(&raw_sha256)?;
-    let session: Session = if row.source_format.eq_ignore_ascii_case("csv") {
+    let session: Session = if SourceFormat::parse(&row.source_format) == Some(SourceFormat::Csv) {
         parse_csv(Cursor::new(&raw_bytes))?
     } else {
         parse_tc(&raw_bytes)?
     };
 
-    let (content_type, ext, payload): (&str, &str, Vec<u8>) =
-        match format.to_ascii_lowercase().as_str() {
-            "csv" => (
-                "text/csv; charset=utf-8",
-                "csv",
-                export_csv_string(&session)?.into_bytes(),
-            ),
-            "json" => (
-                "application/json; charset=utf-8",
-                "json",
-                export_json_string(&session)?.into_bytes(),
-            ),
-            "mf4" => ("application/octet-stream", "mf4", export_mdf4(&session)?),
-            _ => return Err(laravel::abort(404)),
-        };
+    let export_fmt = ExportFormat::parse(&format).ok_or_else(|| laravel::abort(404))?;
+    let payload: Vec<u8> = match export_fmt {
+        ExportFormat::Csv => export_csv_string(&session)?.into_bytes(),
+        ExportFormat::Json => export_json_string(&session)?.into_bytes(),
+        ExportFormat::Mf4 => export_mdf4(&session)?,
+    };
 
-    let disposition = format!("attachment; filename=\"veda-session-{id}.{ext}\"");
+    let disposition = format!(
+        "attachment; filename=\"veda-session-{id}.{}\"",
+        export_fmt.as_str()
+    );
     let mut response = Response::new(laravel::axum::body::Body::from(payload));
-    if let Ok(ct) = HeaderValue::from_str(content_type) {
-        let _ = response.headers_mut().insert(header::CONTENT_TYPE, ct);
-    }
+    let _ = response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(export_fmt.content_type()),
+    );
     if let Ok(cd) = HeaderValue::from_str(&disposition) {
         let _ = response
             .headers_mut()
@@ -1368,9 +1429,16 @@ pub async fn sessions_export(
 }
 
 async fn load_vehicle_views() -> laravel::Result<Vec<VehicleView>> {
-    let rows = db::table("vehicles")
-        .select(["id", "name", "make", "model", "year", "protocol"])
-        .order_by(col("id").desc())
+    let rows = db::table(vehicles::TABLE)
+        .select([
+            vehicles::ID,
+            vehicles::NAME,
+            vehicles::MAKE,
+            vehicles::MODEL,
+            vehicles::YEAR,
+            vehicles::PROTOCOL,
+        ])
+        .order_by(col(vehicles::ID).desc())
         .get::<VehicleRow>()
         .await?;
 
@@ -1407,9 +1475,9 @@ async fn upsert_blob_record(
     byte_size: u64,
     storage_path: &str,
 ) -> laravel::Result<i64> {
-    if let Some(existing) = db::table("telemetry_blobs")
-        .select(["id", "sha256"])
-        .filter(col("sha256").eq(sha256))
+    if let Some(existing) = db::table(telemetry_blobs::TABLE)
+        .select([telemetry_blobs::ID, telemetry_blobs::SHA256])
+        .filter(col(telemetry_blobs::SHA256).eq(sha256))
         .first::<BlobRow>()
         .await?
     {
@@ -1418,21 +1486,24 @@ async fn upsert_blob_record(
 
     let now = current_timestamp_string();
     let values = Values::new()
-        .set("sha256", sha256)
-        .set("byte_size", i64::try_from(byte_size).unwrap_or(i64::MAX))
-        .set("storage_path", storage_path)
-        .set("created_at", now.clone())
-        .set("updated_at", now);
+        .set(telemetry_blobs::SHA256, sha256)
+        .set(
+            telemetry_blobs::BYTE_SIZE,
+            i64::try_from(byte_size).unwrap_or(i64::MAX),
+        )
+        .set(telemetry_blobs::STORAGE_PATH, storage_path)
+        .set(telemetry_blobs::CREATED_AT, now.clone())
+        .set(telemetry_blobs::UPDATED_AT, now);
 
-    db::table("telemetry_blobs")
-        .insert_get_id(values, "id")
+    db::table(telemetry_blobs::TABLE)
+        .insert_get_id(values, telemetry_blobs::ID)
         .await
 }
 
 async fn lookup_blob_sha256(blob_id: i64) -> laravel::Result<String> {
-    let row = db::table("telemetry_blobs")
-        .select(["id", "sha256"])
-        .filter(col("id").eq(blob_id))
+    let row = db::table(telemetry_blobs::TABLE)
+        .select([telemetry_blobs::ID, telemetry_blobs::SHA256])
+        .filter(col(telemetry_blobs::ID).eq(blob_id))
         .first::<BlobRow>()
         .await?
         .or_abort(404)?;
@@ -1442,7 +1513,7 @@ async fn lookup_blob_sha256(blob_id: i64) -> laravel::Result<String> {
 async fn render_upload_error(message: &str) -> laravel::Result<Response> {
     let vehicles = load_vehicle_views().await?;
     let rendered = view(
-        "veda::sessions.new",
+        views::SESSIONS_NEW,
         data! { vehicles => vehicles, error => Some(message.to_owned()) },
     );
     Ok((StatusCode::UNPROCESSABLE_ENTITY, rendered).into_response())
@@ -1451,18 +1522,14 @@ async fn render_upload_error(message: &str) -> laravel::Result<Response> {
 fn parse_uploaded_session(
     filename: &str,
     raw_bytes: &[u8],
-) -> Result<(&'static str, Session), String> {
-    let is_csv = filename
-        .rsplit('.')
-        .next()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
-    if is_csv {
+) -> Result<(SourceFormat, Session), String> {
+    if SourceFormat::from_filename(filename) == Some(SourceFormat::Csv) {
         parse_csv(Cursor::new(raw_bytes))
-            .map(|s| ("csv", s))
+            .map(|s| (SourceFormat::Csv, s))
             .map_err(|err| format!("Could not parse CSV recording: {err}"))
     } else {
         parse_tc(raw_bytes)
-            .map(|s| ("tc", s))
+            .map(|s| (SourceFormat::Tc, s))
             .map_err(|err| format!("Could not parse .TC recording: {err}"))
     }
 }

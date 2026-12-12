@@ -36,11 +36,46 @@ struct Cli {
     command: Commands,
 }
 
+#[derive(Debug, Clone, Copy)]
+enum CliErrorCode {
+    Io,
+    Parse,
+    Export,
+    Pull,
+    Runtime,
+    Mcp,
+    Serialize,
+}
+
+impl CliErrorCode {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Io => "io_error",
+            Self::Parse => "parse_error",
+            Self::Export => "export_error",
+            Self::Pull => "pull_error",
+            Self::Runtime => "runtime_error",
+            Self::Mcp => "mcp_error",
+            Self::Serialize => "serialize_error",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum ExportFormat {
     Csv,
     Json,
     Mf4,
+}
+
+impl From<ExportFormat> for veda_core::ExportFormat {
+    fn from(value: ExportFormat) -> Self {
+        match value {
+            ExportFormat::Csv => Self::Csv,
+            ExportFormat::Json => Self::Json,
+            ExportFormat::Mf4 => Self::Mf4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -201,7 +236,7 @@ fn run_contracts(action: ContractsAction) -> ExitCode {
         ContractsAction::Generate { output } => {
             if let Err(err) = fs::create_dir_all(&output) {
                 return emit_error(
-                    "io_error",
+                    CliErrorCode::Io,
                     format!("failed to create {}: {err}", output.display()),
                 );
             }
@@ -211,7 +246,7 @@ fn run_contracts(action: ContractsAction) -> ExitCode {
                 let target = output.join(name);
                 if let Err(err) = fs::write(&target, rendered) {
                     return emit_error(
-                        "io_error",
+                        CliErrorCode::Io,
                         format!("failed to write {}: {err}", target.display()),
                     );
                 }
@@ -252,7 +287,12 @@ fn run_mcp(transport: McpTransport, bind: &str) -> ExitCode {
 
     let runtime = match runtime {
         Ok(rt) => rt,
-        Err(err) => return emit_error("runtime_error", format!("failed to start tokio: {err}")),
+        Err(err) => {
+            return emit_error(
+                CliErrorCode::Runtime,
+                format!("failed to start tokio: {err}"),
+            );
+        }
     };
 
     let result = match transport {
@@ -262,7 +302,7 @@ fn run_mcp(transport: McpTransport, bind: &str) -> ExitCode {
 
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(err) => emit_error("mcp_error", format!("MCP server error: {err}")),
+        Err(err) => emit_error(CliErrorCode::Mcp, format!("MCP server error: {err}")),
     }
 }
 
@@ -301,16 +341,17 @@ fn emit_json<T: Serialize>(value: &T) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => emit_error(
-            "serialize_error",
+            CliErrorCode::Serialize,
             format!("JSON serialization failed: {err}"),
         ),
     }
 }
 
-fn emit_error(code: &str, message: String) -> ExitCode {
-    error!(code, "{message}");
+fn emit_error(code: CliErrorCode, message: String) -> ExitCode {
+    let code_str = code.as_str();
+    error!(code = code_str, "{message}");
     let payload = CliErrorOutput {
-        code,
+        code: code_str,
         error: message,
     };
     if let Ok(text) = serde_json::to_string(&payload) {
@@ -319,36 +360,37 @@ fn emit_error(code: &str, message: String) -> ExitCode {
     ExitCode::FAILURE
 }
 
-fn load_session(path: &Path) -> Result<Session, (&'static str, String)> {
+fn load_session(path: &Path) -> Result<Session, (CliErrorCode, String)> {
     debug!(path = %path.display(), "loading telemetry session");
     let is_csv = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(veda_core::SourceFormat::from_filename)
+        == Some(veda_core::SourceFormat::Csv);
 
     if is_csv {
         let file = File::open(path).map_err(|err| {
             (
-                "io_error",
+                CliErrorCode::Io,
                 format!("failed to open {}: {err}", path.display()),
             )
         })?;
         parse_csv(BufReader::new(file)).map_err(|err| {
             (
-                "parse_error",
+                CliErrorCode::Parse,
                 format!("failed to parse CSV {}: {err}", path.display()),
             )
         })
     } else {
         let bytes = fs::read(path).map_err(|err| {
             (
-                "io_error",
+                CliErrorCode::Io,
                 format!("failed to read {}: {err}", path.display()),
             )
         })?;
         parse_tc(&bytes).map_err(|err| {
             (
-                "parse_error",
+                CliErrorCode::Parse,
                 format!("failed to parse .TC {}: {err}", path.display()),
             )
         })
@@ -359,7 +401,7 @@ fn run_pull(opts: &PullOptions) -> ExitCode {
     info!(output = %opts.output_dir.display(), sanitize = opts.sanitize, "running veda pull");
     match pull_tc_files(&SystemAdb, opts) {
         Ok(summary) => emit_json(&summary),
-        Err(err) => emit_error("pull_error", err.to_string()),
+        Err(err) => emit_error(CliErrorCode::Pull, err.to_string()),
     }
 }
 
@@ -374,7 +416,7 @@ fn run_sanitize(
         Ok(b) => b,
         Err(err) => {
             return emit_error(
-                "io_error",
+                CliErrorCode::Io,
                 format!("failed to read {}: {err}", input.display()),
             );
         }
@@ -398,17 +440,19 @@ fn run_sanitize(
                     ExitCode::FAILURE
                 }
             }
-            Err(err) => emit_error("parse_error", format!("{}: {err}", input.display())),
+            Err(err) => emit_error(CliErrorCode::Parse, format!("{}: {err}", input.display())),
         }
     } else {
         let audit = match sanitize_tc_in_place(&mut bytes, options) {
             Ok(a) => a,
-            Err(err) => return emit_error("parse_error", format!("{}: {err}", input.display())),
+            Err(err) => {
+                return emit_error(CliErrorCode::Parse, format!("{}: {err}", input.display()));
+            }
         };
         let target = output.unwrap_or(input);
         if let Err(err) = fs::write(target, &bytes) {
             return emit_error(
-                "io_error",
+                CliErrorCode::Io,
                 format!("failed to write {}: {err}", target.display()),
             );
         }
@@ -430,24 +474,20 @@ fn run_convert(format: ExportFormat, input: &Path, output: Option<&Path>) -> Exi
         Err((code, msg)) => return emit_error(code, msg),
     };
 
-    let format_name = match format {
-        ExportFormat::Csv => "csv",
-        ExportFormat::Json => "json",
-        ExportFormat::Mf4 => "mf4",
-    };
+    let format_name = veda_core::ExportFormat::from(format).as_str();
 
     if let Some(out_path) = output {
         let file = match File::create(out_path) {
             Ok(f) => f,
             Err(err) => {
                 return emit_error(
-                    "io_error",
+                    CliErrorCode::Io,
                     format!("failed to create {}: {err}", out_path.display()),
                 );
             }
         };
         if let Err(err) = write_export(format, &session, file) {
-            return emit_error("export_error", err);
+            return emit_error(CliErrorCode::Export, err);
         }
         let summary = ConvertOutput {
             format: format_name,
@@ -460,7 +500,7 @@ fn run_convert(format: ExportFormat, input: &Path, output: Option<&Path>) -> Exi
         let stdout = io::stdout();
         let lock = stdout.lock();
         if let Err(err) = write_export(format, &session, lock) {
-            return emit_error("export_error", err);
+            return emit_error(CliErrorCode::Export, err);
         }
         ExitCode::SUCCESS
     }
@@ -496,7 +536,7 @@ fn run_validate(session_path: &Path, report_path: &Path) -> ExitCode {
         Ok(s) => s,
         Err(err) => {
             return emit_error(
-                "io_error",
+                CliErrorCode::Io,
                 format!("failed to read {}: {err}", report_path.display()),
             );
         }

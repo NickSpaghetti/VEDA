@@ -44,7 +44,8 @@ impl Drop for TelemetryGuard {
 /// without preventing `veda-web` from booting.
 #[must_use]
 pub fn init_from_env() -> TelemetryGuard {
-    let endpoint = env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
+    use crate::routes::env_keys;
+    let endpoint = env::var(env_keys::OTEL_EXPORTER_OTLP_ENDPOINT)
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty());
@@ -53,7 +54,7 @@ pub fn init_from_env() -> TelemetryGuard {
         return TelemetryGuard { provider: None };
     };
 
-    let service_name = env::var("OTEL_SERVICE_NAME")
+    let service_name = env::var(env_keys::OTEL_SERVICE_NAME)
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
@@ -91,7 +92,7 @@ mod tests {
 
     #[test]
     fn disabled_when_otlp_endpoint_unset() {
-        if env::var_os("OTEL_EXPORTER_OTLP_ENDPOINT").is_none() {
+        if env::var_os(crate::routes::env_keys::OTEL_EXPORTER_OTLP_ENDPOINT).is_none() {
             let guard = init_from_env();
             assert!(!guard.is_otlp_enabled());
         }

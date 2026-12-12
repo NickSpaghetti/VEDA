@@ -1,0 +1,183 @@
+//! Canonical route paths, view template names, and environment variable keys
+//! shared across router registration, redirects, handlers, and integration tests.
+
+/// View template namespace and canonical template identifiers.
+pub mod views {
+    /// Embedded view namespace registered on the Laravel application.
+    pub const NAMESPACE: &str = "veda";
+    /// Session library home page.
+    pub const HOME: &str = "veda::home";
+    /// Vehicle management index page.
+    pub const VEHICLES_INDEX: &str = "veda::vehicles.index";
+    /// New session upload page.
+    pub const SESSIONS_NEW: &str = "veda::sessions.new";
+    /// Interactive session workbench and shared report page.
+    pub const SESSIONS_SHOW: &str = "veda::sessions.show";
+    /// HTMX fuel-trim bins fragment.
+    pub const SESSIONS_BINS: &str = "veda::sessions._bins";
+    /// HTMX workbench sidebar fragment.
+    pub const SESSIONS_SIDEBAR: &str = "veda::sessions._sidebar";
+    /// Binary Inspector playground and session inspector page.
+    pub const INSPECTOR_INDEX: &str = "veda::inspector.index";
+    /// Application settings and opt-in plugins page.
+    pub const SETTINGS_INDEX: &str = "veda::settings.index";
+}
+
+/// Process environment variable keys read by `veda-web`.
+pub mod env_keys {
+    /// Runtime environment name (`production`, `local`, `testing`).
+    pub const APP_ENV: &str = "APP_ENV";
+    /// Testing environment marker value.
+    pub const APP_ENV_TESTING: &str = "testing";
+    /// Application secret key used to key HMAC-SHA256 VIN fingerprints.
+    pub const APP_KEY: &str = "APP_KEY";
+    /// Directory storing content-addressed telemetry blobs.
+    pub const VEDA_BLOB_DIR: &str = "VEDA_BLOB_DIR";
+    /// OpenTelemetry OTLP exporter endpoint.
+    pub const OTEL_EXPORTER_OTLP_ENDPOINT: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+    /// OpenTelemetry service name override.
+    pub const OTEL_SERVICE_NAME: &str = "OTEL_SERVICE_NAME";
+}
+
+/// Browser HTML, HTMX, WebSocket, and static asset routes.
+pub mod web {
+    /// Liveness health endpoint.
+    pub const HEALTH: &str = "/health";
+    /// Embedded uPlot JS asset.
+    pub const ASSET_UPLOT_JS: &str = "/assets/uplot.min.js";
+    /// Embedded uPlot CSS asset.
+    pub const ASSET_UPLOT_CSS: &str = "/assets/uplot.min.css";
+    /// Embedded HTMX JS asset.
+    pub const ASSET_HTMX_JS: &str = "/assets/htmx.min.js";
+    /// Home session library route.
+    pub const HOME: &str = "/";
+    /// Vehicles list and store route.
+    pub const VEHICLES: &str = "/vehicles";
+    /// New session upload form route.
+    pub const SESSIONS_NEW: &str = "/sessions/new";
+    /// Session upload POST route.
+    pub const SESSIONS: &str = "/sessions";
+    /// Session detail route pattern.
+    pub const SESSION_SHOW: &str = "/sessions/{id}";
+    /// Session series JSON route pattern.
+    pub const SESSION_SERIES: &str = "/sessions/{id}/series";
+    /// Session fuel-trim bins HTMX route pattern.
+    pub const SESSION_BINS: &str = "/sessions/{id}/bins";
+    /// Session sidebar HTMX route pattern.
+    pub const SESSION_SIDEBAR: &str = "/sessions/{id}/sidebar";
+    /// Session open-standard export route pattern.
+    pub const SESSION_EXPORT: &str = "/sessions/{id}/export/{format}";
+    /// Shared report view route pattern.
+    pub const REPORT_SHOW: &str = "/reports/{token}";
+    /// Shared report sidebar HTMX route pattern.
+    pub const REPORT_SIDEBAR: &str = "/reports/{token}/sidebar";
+    /// Live report broadcast WebSocket route pattern.
+    pub const WS_SESSION_REPORTS: &str = "/ws/sessions/{id}/reports";
+    /// Binary Inspector playground route.
+    pub const INSPECTOR: &str = "/inspector";
+    /// Binary Inspector preset route pattern.
+    pub const INSPECTOR_PRESET: &str = "/inspector/preset/{name}";
+    /// Binary Inspector inspect POST route.
+    pub const INSPECTOR_INSPECT: &str = "/inspector/inspect";
+    /// Binary Inspector build POST route.
+    pub const INSPECTOR_BUILD: &str = "/inspector/build";
+    /// Session Binary Inspector route pattern.
+    pub const SESSION_INSPECTOR: &str = "/sessions/{id}/inspector";
+    /// Session Binary Inspector chunk slice route pattern.
+    pub const SESSION_INSPECTOR_SLICE: &str = "/sessions/{id}/inspector/slice";
+    /// Application settings route.
+    pub const SETTINGS: &str = "/settings";
+    /// Application settings redirect after save.
+    pub const SETTINGS_SAVED: &str = "/settings?saved=1";
+
+    /// Builds a concrete session detail URL (`/sessions/{id}`).
+    #[must_use]
+    pub fn session_url(id: i64) -> String {
+        format!("/sessions/{id}")
+    }
+
+    /// Builds a concrete session series URL (`/sessions/{id}/series`).
+    #[must_use]
+    pub fn session_series_url(id: i64) -> String {
+        format!("/sessions/{id}/series")
+    }
+
+    /// Builds a concrete session bins URL (`/sessions/{id}/bins`).
+    #[must_use]
+    pub fn session_bins_url(id: i64) -> String {
+        format!("/sessions/{id}/bins")
+    }
+
+    /// Builds a concrete session sidebar URL (`/sessions/{id}/sidebar`).
+    #[must_use]
+    pub fn session_sidebar_url(id: i64) -> String {
+        format!("/sessions/{id}/sidebar")
+    }
+
+    /// Builds a concrete session export URL (`/sessions/{id}/export/{format}`).
+    #[must_use]
+    pub fn session_export_url(id: i64, format: &str) -> String {
+        format!("/sessions/{id}/export/{format}")
+    }
+
+    /// Builds a concrete session inspector URL (`/sessions/{id}/inspector`).
+    #[must_use]
+    pub fn session_inspector_url(id: i64) -> String {
+        format!("/sessions/{id}/inspector")
+    }
+
+    /// Builds a concrete session inspector slice URL (`/sessions/{id}/inspector/slice`).
+    #[must_use]
+    pub fn session_inspector_slice_url(id: i64) -> String {
+        format!("/sessions/{id}/inspector/slice")
+    }
+
+    /// Builds a concrete shared report URL (`/reports/{token}`).
+    #[must_use]
+    pub fn report_url(token: &str) -> String {
+        format!("/reports/{token}")
+    }
+
+    /// Builds a concrete shared report sidebar URL (`/reports/{token}/sidebar`).
+    #[must_use]
+    pub fn report_sidebar_url(token: &str) -> String {
+        format!("/reports/{token}/sidebar")
+    }
+}
+
+/// Versioned `/api/v1/*` data API route patterns (mounted under `/api`).
+pub mod api_v1 {
+    /// Mounted pattern for `GET /api/v1/health`.
+    pub const HEALTH_MOUNT: &str = "/v1/health";
+    /// Mounted pattern for `POST /api/v1/sessions`.
+    pub const SESSIONS_MOUNT: &str = "/v1/sessions";
+    /// Mounted pattern for `POST /api/v1/sessions/{id}/reports`.
+    pub const SESSION_REPORTS_MOUNT: &str = "/v1/sessions/{id}/reports";
+    /// Mounted pattern for `GET /api/v1/sessions/{id}/analysis`.
+    pub const SESSION_ANALYSIS_MOUNT: &str = "/v1/sessions/{id}/analysis";
+    /// Mounted pattern for `GET /api/v1/sessions/{id}/export/{format}`.
+    pub const SESSION_EXPORT_MOUNT: &str = "/v1/sessions/{id}/export/{format}";
+
+    /// Full path for `GET /api/v1/health`.
+    pub const HEALTH: &str = "/api/v1/health";
+    /// Full path for `POST /api/v1/sessions`.
+    pub const SESSIONS: &str = "/api/v1/sessions";
+
+    /// Builds `POST /api/v1/sessions/{id}/reports`.
+    #[must_use]
+    pub fn session_reports_url(id: i64) -> String {
+        format!("/api/v1/sessions/{id}/reports")
+    }
+
+    /// Builds `GET /api/v1/sessions/{id}/analysis`.
+    #[must_use]
+    pub fn session_analysis_url(id: i64) -> String {
+        format!("/api/v1/sessions/{id}/analysis")
+    }
+
+    /// Builds `GET /api/v1/sessions/{id}/export/{format}`.
+    #[must_use]
+    pub fn session_export_url(id: i64, format: &str) -> String {
+        format!("/api/v1/sessions/{id}/export/{format}")
+    }
+}

@@ -13,6 +13,8 @@ pub mod charts;
 pub mod handlers;
 pub mod inspector;
 pub mod realtime;
+pub mod routes;
+pub mod schema;
 pub mod settings;
 pub mod telemetry;
 pub mod testing;
@@ -27,48 +29,50 @@ pub use blobs::{BlobError, BlobStore, MAX_BLOB_BYTES, StoredBlob};
 laravel::db::migrations!(fn migrations = "database/migrations");
 
 fn web_routes(route: &mut Router) {
-    route.get("/health", handlers::health);
-    route.get("/assets/uplot.min.js", handlers::asset_uplot_js);
-    route.get("/assets/uplot.min.css", handlers::asset_uplot_css);
-    route.get("/assets/htmx.min.js", handlers::asset_htmx_js);
-    route.get("/", handlers::home);
-    route.get("/vehicles", handlers::vehicles_index);
-    route.post("/vehicles", handlers::vehicles_store);
-    route.get("/sessions/new", handlers::sessions_new);
-    route.post("/sessions", handlers::sessions_store);
-    route.get("/sessions/{id}", handlers::sessions_show);
-    route.get("/sessions/{id}/series", handlers::sessions_series);
-    route.get("/sessions/{id}/bins", handlers::sessions_bins);
-    route.get("/sessions/{id}/sidebar", handlers::sessions_sidebar);
-    route.get("/sessions/{id}/export/{format}", handlers::sessions_export);
-    route.get("/reports/{token}", handlers::reports_show);
-    route.get("/reports/{token}/sidebar", handlers::reports_sidebar);
-    route.get("/ws/sessions/{id}/reports", handlers::ws_session_reports);
-    route.get("/inspector", inspector::inspector_index);
-    route.get("/inspector/preset/{name}", inspector::inspector_preset);
-    route.post("/inspector/inspect", inspector::inspector_inspect);
-    route.post("/inspector/build", inspector::inspector_build);
-    route.get("/sessions/{id}/inspector", inspector::session_inspector);
+    use routes::web;
+    route.get(web::HEALTH, handlers::health);
+    route.get(web::ASSET_UPLOT_JS, handlers::asset_uplot_js);
+    route.get(web::ASSET_UPLOT_CSS, handlers::asset_uplot_css);
+    route.get(web::ASSET_HTMX_JS, handlers::asset_htmx_js);
+    route.get(web::HOME, handlers::home);
+    route.get(web::VEHICLES, handlers::vehicles_index);
+    route.post(web::VEHICLES, handlers::vehicles_store);
+    route.get(web::SESSIONS_NEW, handlers::sessions_new);
+    route.post(web::SESSIONS, handlers::sessions_store);
+    route.get(web::SESSION_SHOW, handlers::sessions_show);
+    route.get(web::SESSION_SERIES, handlers::sessions_series);
+    route.get(web::SESSION_BINS, handlers::sessions_bins);
+    route.get(web::SESSION_SIDEBAR, handlers::sessions_sidebar);
+    route.get(web::SESSION_EXPORT, handlers::sessions_export);
+    route.get(web::REPORT_SHOW, handlers::reports_show);
+    route.get(web::REPORT_SIDEBAR, handlers::reports_sidebar);
+    route.get(web::WS_SESSION_REPORTS, handlers::ws_session_reports);
+    route.get(web::INSPECTOR, inspector::inspector_index);
+    route.get(web::INSPECTOR_PRESET, inspector::inspector_preset);
+    route.post(web::INSPECTOR_INSPECT, inspector::inspector_inspect);
+    route.post(web::INSPECTOR_BUILD, inspector::inspector_build);
+    route.get(web::SESSION_INSPECTOR, inspector::session_inspector);
     route.get(
-        "/sessions/{id}/inspector/slice",
+        web::SESSION_INSPECTOR_SLICE,
         inspector::session_inspector_slice,
     );
-    route.get("/settings", settings::settings_index);
-    route.post("/settings", settings::settings_update);
+    route.get(web::SETTINGS, settings::settings_index);
+    route.post(web::SETTINGS, settings::settings_update);
 }
 
 fn data_api_routes(route: &mut Router) {
-    route.get("/v1/health", handlers::api_v1_health);
-    route.post("/v1/sessions", handlers::api_v1_sessions_store);
-    route.post("/v1/sessions/{id}/reports", handlers::api_v1_reports_store);
+    use routes::api_v1;
+    route.get(api_v1::HEALTH_MOUNT, handlers::api_v1_health);
+    route.post(api_v1::SESSIONS_MOUNT, handlers::api_v1_sessions_store);
+    route.post(
+        api_v1::SESSION_REPORTS_MOUNT,
+        handlers::api_v1_reports_store,
+    );
     route.get(
-        "/v1/sessions/{id}/analysis",
+        api_v1::SESSION_ANALYSIS_MOUNT,
         handlers::api_v1_sessions_analysis,
     );
-    route.get(
-        "/v1/sessions/{id}/export/{format}",
-        handlers::sessions_export,
-    );
+    route.get(api_v1::SESSION_EXPORT_MOUNT, handlers::sessions_export);
 }
 
 /// Builds the configured VEDA Laravel Rust [`ApplicationBuilder`].
@@ -76,7 +80,7 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_views(|views, _| {
-            views.namespace("veda", laravel::embed!("resources/views"));
+            views.namespace(routes::views::NAMESPACE, laravel::embed!("resources/views"));
         })
         .with_routing(|routing, _| {
             routing.web(web_routes).api(data_api_routes);

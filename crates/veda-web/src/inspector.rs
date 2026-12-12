@@ -19,12 +19,77 @@ use veda_core::inspect::{
     InspectionReport, TcDraftSpec, build_mdf4_draft, build_tc_draft, extract_tc_draft,
     inspect_binary,
 };
-use veda_core::{export_mdf4, parse_csv, parse_tc};
+use veda_core::{SourceFormat, export_mdf4, parse_csv, parse_tc};
 
 use crate::blobs::{BlobStore, MAX_BLOB_BYTES};
+use crate::routes::{views, web};
+use crate::schema::{diagnostic_sessions, telemetry_blobs};
 
 const DEFAULT_SLICE_LEN: usize = 4096;
 const MAX_SLICE_LEN: usize = 16_384;
+
+/// Active binary view or build format in the Inspector.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InspectorFormat {
+    /// Raw original uploaded recording bytes.
+    #[default]
+    Raw,
+    /// ASAM MDF4 binary container (`.mf4`).
+    Mf4,
+    /// `.TC` binary container (`.tc`).
+    Tc,
+}
+
+impl InspectorFormat {
+    /// Canonical wire string (`"raw"`, `"mf4"`, or `"tc"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Mf4 => "mf4",
+            Self::Tc => "tc",
+        }
+    }
+
+    /// Parses a wire string into an [`InspectorFormat`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "raw" => Some(Self::Raw),
+            "mf4" | "mdf4" => Some(Self::Mf4),
+            "tc" => Some(Self::Tc),
+            _ => None,
+        }
+    }
+}
+
+/// Built-in Binary Inspector playground preset names.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum InspectorPreset {
+    /// Starter valid `.TC` draft.
+    #[default]
+    Starter,
+    /// Unsanitized `.TC` draft demonstrating PII warnings and Quick-Fix patches.
+    Pii,
+    /// Corrupt `.TC` draft demonstrating structural Quick-Fix patches.
+    Corrupt,
+    /// Starter ASAM MDF4 `.mf4` export draft.
+    Mdf4,
+}
+
+impl InspectorPreset {
+    /// Parses a route preset parameter into an [`InspectorPreset`].
+    #[must_use]
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "pii" => Self::Pii,
+            "corrupt" => Self::Corrupt,
+            "mdf4" | "mf4" => Self::Mdf4,
+            _ => Self::Starter,
+        }
+    }
+}
 
 /// Query parameters for `GET /sessions/{id}/inspector` and `/slice`.
 #[derive(Debug, Default, Deserialize)]
@@ -134,12 +199,12 @@ pub async fn inspector_index() -> laravel::Result<View> {
     let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
 
     Ok(view(
-        "veda::inspector.index",
+        views::INSPECTOR_INDEX,
         data! {
             sessions => sessions,
             active_session_id => Option::<i64>::None,
-            active_format => "raw",
-            back_to_charts_url => "/",
+            active_format => InspectorFormat::Raw.as_str(),
+            back_to_charts_url => web::HOME,
             initial_payload_json => payload_json,
         },
     ))
@@ -166,12 +231,12 @@ pub async fn session_inspector(
     let payload_json = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
 
     Ok(view(
-        "veda::inspector.index",
+        views::INSPECTOR_INDEX,
         data! {
             sessions => sessions,
             active_session_id => Some(id),
-            active_format => active_format,
-            back_to_charts_url => format!("/sessions/{id}"),
+            active_format => active_format.as_str(),
+            back_to_charts_url => web::session_url(id),
             initial_payload_json => payload_json,
         },
     ))
@@ -204,13 +269,13 @@ pub async fn session_inspector_slice(
 
 /// Returns a built-in playground draft (`GET /inspector/preset/{name}`).
 pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
-    let (filename, draft, bytes) = match name.as_str() {
-        "pii" => {
+    let (filename, draft, bytes) = match InspectorPreset::parse(&name) {
+        InspectorPreset::Pii => {
             let d = TcDraftSpec::starter_pii_demo();
             let b = build_tc_draft(&d);
             ("unsanitized_pii_demo.tc", Some(d), b)
         }
-        "corrupt" => {
+        InspectorPreset::Corrupt => {
             let d = TcDraftSpec::starter_valid();
             let mut b = build_tc_draft(&d);
             // Introduce two educational errors with one-click quick-fixes:
@@ -224,12 +289,12 @@ pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
             }
             ("corrupt_block_demo.tc", Some(d), b)
         }
-        "mdf4" => {
+        InspectorPreset::Mdf4 => {
             let d = TcDraftSpec::starter_valid();
             let b = build_mdf4_draft(&d).unwrap_or_default();
             ("draft_export.mf4", Some(d), b)
         }
-        _ => {
+        InspectorPreset::Starter => {
             let d = TcDraftSpec::starter_valid();
             let b = build_tc_draft(&d);
             ("draft_lsx9.tc", Some(d), b)
@@ -268,10 +333,8 @@ pub async fn inspector_inspect(Json(req): Json<InspectRequest>) -> Response {
 
 /// Builds a `.TC` or `.MF4` binary from a [`TcDraftSpec`] (`POST /inspector/build`).
 pub async fn inspector_build(Json(req): Json<BuildRequest>) -> Response {
-    let want_mdf4 = req
-        .format
-        .as_deref()
-        .is_some_and(|f| f.eq_ignore_ascii_case("mf4"));
+    let want_mdf4 =
+        req.format.as_deref().and_then(InspectorFormat::parse) == Some(InspectorFormat::Mf4);
 
     let (filename, bytes) = if want_mdf4 {
         match build_mdf4_draft(&req.draft) {
@@ -327,15 +390,15 @@ fn build_inspector_payload(
 }
 
 async fn list_sidebar_sessions() -> laravel::Result<Vec<SidebarSessionItem>> {
-    let rows = db::table("diagnostic_sessions")
+    let rows = db::table(diagnostic_sessions::TABLE)
         .select([
-            "id",
-            "title",
-            "original_filename",
-            "source_format",
-            "frame_count",
+            diagnostic_sessions::ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
         ])
-        .order_by(col("id").desc())
+        .order_by(col(diagnostic_sessions::ID).desc())
         .limit(20)
         .get::<SessionSummaryRow>()
         .await?;
@@ -355,24 +418,29 @@ async fn list_sidebar_sessions() -> laravel::Result<Vec<SidebarSessionItem>> {
 async fn load_session_binary(
     id: i64,
     format: Option<&str>,
-) -> laravel::Result<(String, &'static str, Vec<u8>)> {
-    let row = db::table("diagnostic_sessions")
-        .select(["title", "original_filename", "source_format", "raw_blob_id"])
-        .filter(col("id").eq(id))
+) -> laravel::Result<(String, InspectorFormat, Vec<u8>)> {
+    let row = db::table(diagnostic_sessions::TABLE)
+        .select([
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::RAW_BLOB_ID,
+        ])
+        .filter(col(diagnostic_sessions::ID).eq(id))
         .first::<SessionBlobRow>()
         .await?
         .or_abort(404)?;
 
-    let blob = db::table("telemetry_blobs")
-        .select(["sha256"])
-        .filter(col("id").eq(row.raw_blob_id))
+    let blob = db::table(telemetry_blobs::TABLE)
+        .select([telemetry_blobs::SHA256])
+        .filter(col(telemetry_blobs::ID).eq(row.raw_blob_id))
         .first::<BlobShaRow>()
         .await?
         .or_abort(404)?;
 
     let raw_bytes = BlobStore::from_env().get(&blob.sha256)?;
-    if format.is_some_and(|f| f.eq_ignore_ascii_case("mf4")) {
-        let session = if row.source_format.eq_ignore_ascii_case("csv") {
+    if format.and_then(InspectorFormat::parse) == Some(InspectorFormat::Mf4) {
+        let session = if SourceFormat::parse(&row.source_format) == Some(SourceFormat::Csv) {
             parse_csv(Cursor::new(&raw_bytes))?
         } else {
             parse_tc(&raw_bytes)?
@@ -382,10 +450,10 @@ async fn load_session_binary(
             .original_filename
             .rsplit_once('.')
             .map_or(row.title.as_str(), |(s, _)| s);
-        return Ok((format!("{stem}.mf4"), "mf4", mdf4));
+        return Ok((format!("{stem}.mf4"), InspectorFormat::Mf4, mdf4));
     }
 
-    Ok((row.original_filename, "raw", raw_bytes))
+    Ok((row.original_filename, InspectorFormat::Raw, raw_bytes))
 }
 
 fn decode_hex_bytes(input: &str) -> Result<Vec<u8>, ()> {

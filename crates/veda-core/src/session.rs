@@ -39,17 +39,97 @@ pub enum SourceFormat {
     Other(Box<str>),
 }
 
+impl SourceFormat {
+    /// Returns the canonical lowercase wire identifier for this format.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Tc => "tc",
+            Self::Csv => "csv",
+            Self::Mdf4 => "mdf4",
+            Self::TunerStudio => "tunerstudio",
+            Self::LiveObd => "live-obd",
+            Self::Manual => "manual",
+            Self::Other(name) => name,
+        }
+    }
+
+    /// Parses a known wire identifier (case-insensitive) into a [`SourceFormat`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "tc" => Some(Self::Tc),
+            "csv" => Some(Self::Csv),
+            "mdf4" | "mf4" => Some(Self::Mdf4),
+            "tunerstudio" => Some(Self::TunerStudio),
+            "live-obd" => Some(Self::LiveObd),
+            "manual" => Some(Self::Manual),
+            _ => None,
+        }
+    }
+
+    /// Infers [`SourceFormat::Tc`], [`SourceFormat::Csv`], or [`SourceFormat::Mdf4`] from a filename extension.
+    #[must_use]
+    pub fn from_filename(filename: &str) -> Option<Self> {
+        let ext = std::path::Path::new(filename).extension()?.to_str()?;
+        Self::parse(ext)
+    }
+}
+
 impl fmt::Display for SourceFormat {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Open-standard export format supported across CLI, MCP, and Web.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExportFormat {
+    /// Standard comma-separated values (`.csv`).
+    #[default]
+    Csv,
+    /// Structured VEDA JSON document (`.json`).
+    Json,
+    /// ASAM MDF4 binary measurement container (`.mf4`).
+    Mf4,
+}
+
+impl ExportFormat {
+    /// Canonical lowercase format identifier (`"csv"`, `"json"`, or `"mf4"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Tc => f.write_str("tc"),
-            Self::Csv => f.write_str("csv"),
-            Self::Mdf4 => f.write_str("mdf4"),
-            Self::TunerStudio => f.write_str("tunerstudio"),
-            Self::LiveObd => f.write_str("live-obd"),
-            Self::Manual => f.write_str("manual"),
-            Self::Other(name) => f.write_str(name),
+            Self::Csv => "csv",
+            Self::Json => "json",
+            Self::Mf4 => "mf4",
         }
+    }
+
+    /// Parses an export format identifier (case-insensitive).
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "csv" => Some(Self::Csv),
+            "json" => Some(Self::Json),
+            "mf4" | "mdf4" => Some(Self::Mf4),
+            _ => None,
+        }
+    }
+
+    /// HTTP `Content-Type` header value for this export format.
+    #[must_use]
+    pub const fn content_type(self) -> &'static str {
+        match self {
+            Self::Csv => "text/csv; charset=utf-8",
+            Self::Json => "application/json; charset=utf-8",
+            Self::Mf4 => "application/octet-stream",
+        }
+    }
+}
+
+impl fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

@@ -23,6 +23,42 @@ use crate::channel::Channel;
 use crate::frame::FrameIndex;
 use crate::session::Session;
 
+/// Closed-Loop fuel-trim binning axis supported by the analyzer and UIs.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BinAxis {
+    /// Airflow proxy (`RPM * MAP`) bins.
+    #[default]
+    Airflow,
+    /// Intake manifold absolute pressure (`MAP`) bins.
+    Map,
+    /// Engine speed (`RPM`) bins.
+    Rpm,
+}
+
+impl BinAxis {
+    /// Returns the canonical wire string (`"airflow"`, `"map"`, or `"rpm"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Airflow => "airflow",
+            Self::Map => "map",
+            Self::Rpm => "rpm",
+        }
+    }
+
+    /// Parses a wire string into a [`BinAxis`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "airflow" => Some(Self::Airflow),
+            "map" => Some(Self::Map),
+            "rpm" => Some(Self::Rpm),
+            _ => None,
+        }
+    }
+}
+
 /// Canonical automotive telemetry signal roles recognized by the analyzer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
