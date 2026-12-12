@@ -1,0 +1,1433 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Binary Inspector | VEDA</title>
+  <style>
+    :root {
+      --canvas: #111214;
+      --island: #1a1b1e;
+      --island-muted: #151619;
+      --surface-2: #24262b;
+      --surface-inset: #131417;
+      --text: #f2f3f5;
+      --text-2: #9498a3;
+      --text-3: #5f636e;
+      --accent: #0a84ff;
+      --accent-tint: rgba(10, 132, 255, 0.22);
+      --c-ok: #26a439;
+      --c-warn: #cdac08;
+      --c-warn-tint: rgba(205, 172, 8, 0.16);
+      --c-err: #e5534b;
+      --c-err-tint: rgba(229, 83, 75, 0.18);
+    }
+    [data-theme="light"] {
+      --canvas: #e6e7ec;
+      --island: #ffffff;
+      --island-muted: #f4f5f7;
+      --surface-2: #e9eaef;
+      --surface-inset: #eff0f4;
+      --text: #16171a;
+      --text-2: #5b5f6b;
+      --text-3: #8c909c;
+      --accent: #0869cb;
+      --accent-tint: rgba(8, 105, 203, 0.16);
+      --c-ok: #26a439;
+      --c-warn: #b58900;
+      --c-warn-tint: rgba(181, 137, 0, 0.15);
+      --c-err: #cf222e;
+      --c-err-tint: rgba(207, 34, 46, 0.14);
+    }
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: var(--surface-2) transparent;
+    }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: var(--surface-2); border-radius: 99px; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    a { color: inherit; text-decoration: none; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .frame {
+      display: grid;
+      grid-template-rows: 44px minmax(0, 1fr) 24px;
+      height: 100vh;
+      padding: 0 10px 6px;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    /* 1. Transparent Window Header */
+    .topbar {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 4px;
+    }
+    .tb-left, .tb-center, .tb-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .tb-center { justify-content: center; }
+    .tb-right { justify-content: flex-end; }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-weight: 600;
+      font-size: 13px;
+      letter-spacing: 0.05em;
+    }
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--island);
+      display: grid;
+      place-items: center;
+      color: var(--text-2);
+    }
+    .cmd-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--island-muted);
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      color: var(--text-2);
+      max-width: 320px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .cmd-pill .file { color: var(--text); font-weight: 500; }
+    .mode-seg {
+      display: inline-flex;
+      background: var(--island-muted);
+      padding: 3px;
+      border-radius: 9px;
+      gap: 2px;
+    }
+    .mode-seg a, .mode-seg button {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .mode-seg .active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-2);
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: var(--island-muted);
+    }
+    .sdot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+    .sdot.ok { background: var(--c-ok); }
+    .sdot.warn { background: var(--c-warn); }
+    .sdot.error { background: var(--c-err); }
+    .ghost-btn {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 9px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .ghost-btn:hover { background: var(--island-muted); color: var(--text); }
+    .primary-btn {
+      border: 0;
+      background: var(--text);
+      color: var(--canvas);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+
+    /* 2. Three Matte Floating Islands */
+    .islands {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr) 296px;
+      gap: 10px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .island {
+      background: var(--island);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .island-muted { background: var(--island-muted); }
+
+    .island-bar {
+      height: 42px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      gap: 8px;
+    }
+    .tab-row { display: flex; align-items: center; gap: 4px; }
+    .itab {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 5px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .itab.active { background: var(--surface-2); color: var(--text); }
+
+    /* Left Sidebar Island */
+    .side-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .shelf-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 8px 5px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .nav-item {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12px;
+      padding: 7px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+    }
+    .nav-item:hover { background: var(--surface-inset); color: var(--text); }
+    .nav-item.active { background: var(--island); color: var(--text); font-weight: 500; }
+    .nav-l { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; }
+    .nav-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-meta { font-size: 10.5px; color: var(--text-3); flex-shrink: 0; }
+
+    .drop-well {
+      background: var(--surface-inset);
+      border-radius: 9px;
+      padding: 12px;
+      text-align: center;
+      color: var(--text-2);
+      font-size: 11.5px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .drop-well.is-over { background: var(--accent-tint); color: var(--text); }
+
+    /* Center Column: Primary Editor Island + Docked Live Validator Drawer */
+    .center-col {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) 176px;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    /* Hex + ASCII View */
+    .hex-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 14px 12px;
+    }
+    .hex-head, .hex-row {
+      display: grid;
+      grid-template-columns: 78px minmax(0, 1fr) 156px;
+      gap: 14px;
+      align-items: center;
+      padding: 0 6px;
+    }
+    .hex-row { height: 24px; }
+    .hex-head {
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--text-3);
+      letter-spacing: 0.06em;
+      padding-bottom: 6px;
+      position: sticky;
+      top: 0;
+      background: var(--island);
+      z-index: 2;
+    }
+    .hex-off { font-size: 11.5px; color: var(--text-3); }
+    .hex-bytes {
+      display: grid;
+      grid-template-columns: repeat(16, minmax(0, 1fr));
+      gap: 2px;
+    }
+    .hb {
+      font-size: 12px;
+      text-align: center;
+      padding: 2px 1px;
+      border-radius: 4px;
+      cursor: pointer;
+      color: var(--text);
+      user-select: none;
+    }
+    .hb.is-zero { color: var(--text-3); }
+    .hb.is-pii { background: var(--c-warn-tint); color: var(--c-warn); }
+    .hb.is-err { background: var(--c-err-tint); color: var(--c-err); text-decoration: wavy underline var(--c-err); }
+    .hb.is-span { background: var(--surface-2); }
+    .hb.is-sel { background: var(--accent); color: #ffffff; font-weight: 600; }
+    .hex-ascii {
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    .ha { text-align: center; border-radius: 3px; cursor: pointer; }
+    .ha.is-sel { background: var(--accent); color: #ffffff; }
+    .ha.is-pii { color: var(--c-warn); }
+
+    .hex-pager {
+      height: 36px;
+      flex-shrink: 0;
+      background: var(--island-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+
+    /* Structured Builder View */
+    .builder-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .b-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .field-card {
+      background: var(--surface-inset);
+      border-radius: 9px;
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .field-card label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .field-card input, .field-card select {
+      border: 0;
+      background: var(--island);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      width: 100%;
+    }
+    .ch-table { width: 100%; border-collapse: separate; border-spacing: 0 6px; }
+    .ch-table th {
+      text-align: left;
+      font-size: 10px;
+      color: var(--text-3);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      padding: 0 8px;
+    }
+    .ch-table td { background: var(--surface-inset); padding: 6px 8px; }
+    .ch-table td:first-child { border-radius: 8px 0 0 8px; }
+    .ch-table td:last-child { border-radius: 0 8px 8px 0; }
+    .ch-table input {
+      border: 0;
+      background: var(--island);
+      color: var(--text);
+      border-radius: 5px;
+      padding: 5px 7px;
+      font-size: 12px;
+      width: 100%;
+    }
+
+    /* Sanitizer Diff View */
+    .diff-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .diff-card {
+      background: var(--surface-inset);
+      border-radius: 9px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .diff-row {
+      display: grid;
+      grid-template-columns: 72px minmax(0, 1fr);
+      gap: 10px;
+      font-size: 11.5px;
+    }
+
+    /* Live Validator Drawer */
+    .val-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 2px 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .diag-row {
+      background: var(--surface-inset);
+      border-radius: 8px;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .diag-row:hover { background: var(--surface-2); }
+    .diag-l { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .diag-msg { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .diag-off { font-size: 11px; color: var(--text-3); flex-shrink: 0; }
+    .fix-btn {
+      border: 0;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .fix-btn:hover { background: var(--accent); color: #ffffff; }
+
+    /* Right Island: Parsed Structure + Language-Agnostic Data Inspector */
+    .right-split {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      gap: 10px;
+      padding: 0 10px 10px;
+    }
+    .tree-scroll {
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .span-item {
+      border: 0;
+      background: transparent;
+      color: var(--text-2);
+      padding: 6px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      text-align: left;
+      width: 100%;
+    }
+    .span-item:hover { background: var(--surface-inset); color: var(--text); }
+    .span-item.active { background: var(--island); color: var(--text); }
+    .span-item.is-child { padding-left: 20px; }
+    .span-top { display: flex; justify-content: space-between; gap: 6px; font-size: 12px; }
+    .span-val { font-size: 11px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .di-box {
+      background: var(--island);
+      border-radius: 10px;
+      padding: 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .di-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .di-title { font-size: 11.5px; font-weight: 600; color: var(--text); }
+    .di-toggles { display: flex; gap: 4px; }
+    .di-toggles button {
+      border: 0;
+      background: var(--surface-inset);
+      color: var(--text-2);
+      font-size: 10.5px;
+      padding: 3px 7px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .di-toggles button.active { background: var(--surface-2); color: var(--text); }
+    .di-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    .di-table td { padding: 3px 0; }
+    .di-table td.k { color: var(--text-3); }
+    .di-table td.v { text-align: right; color: var(--text); font-weight: 500; }
+    .di-actions { display: flex; gap: 6px; margin-top: 2px; }
+    .di-actions button {
+      flex: 1;
+      border: 0;
+      background: var(--surface-inset);
+      color: var(--text-2);
+      font-size: 11px;
+      padding: 5px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .di-actions button:hover { background: var(--surface-2); color: var(--text); }
+
+    /* 3. Transparent Footer Status Strip */
+    .statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px;
+      font-size: 11.5px;
+      color: var(--text-3);
+    }
+    .sb-g { display: flex; align-items: center; gap: 14px; }
+    .sb-v { color: var(--text-2); font-weight: 500; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 1080px) {
+      .islands { grid-template-columns: 1fr; overflow-y: auto; }
+      html, body, .frame { height: auto; overflow: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame" id="insp-root" data-session-id="{{ active_session_id or '' }}" data-active-format="{{ active_format }}">
+    <!-- 1. Unified Transparent Window Header -->
+    <header class="topbar">
+      <div class="tb-left">
+        <a href="/" class="brand">
+          <span class="brand-mark">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+          </span>
+          VEDA
+        </a>
+        <div class="cmd-pill">
+          <span class="file mono" id="insp-filename">draft_lsx9.tc</span>
+          <span class="mono" id="insp-size">0 B</span>
+        </div>
+      </div>
+
+      <div class="tb-center">
+        <div class="mode-seg" role="navigation" aria-label="Workspace switcher">
+          <a href="{{ back_to_charts_url }}">Charts</a>
+          <a href="/inspector" class="active">Inspector</a>
+        </div>
+      </div>
+
+      <div class="tb-right">
+        <span class="status-pill" id="insp-status-pill">
+          <span class="sdot ok" id="insp-status-dot"></span>
+          <span id="insp-status-text">Valid</span>
+        </span>
+        <button type="button" class="ghost-btn" id="btn-theme">Theme</button>
+        <button type="button" class="ghost-btn" id="btn-dl-mf4">Export .mf4</button>
+        <button type="button" class="primary-btn" id="btn-dl-tc">Download .tc</button>
+      </div>
+    </header>
+
+    <!-- 2. Matte Floating Islands -->
+    <main class="islands">
+      <!-- Left Sidebar Island -->
+      <aside class="island island-muted" aria-label="Files and binary regions">
+        <div class="island-bar">
+          <span style="font-weight:600;font-size:12px;">Files &amp; Regions</span>
+          {% if active_session_id %}
+          <div class="tab-row mono">
+            <a class="itab {% if active_format != 'mf4' %}active{% endif %}" style="font-size:11px;padding:3px 7px;" href="/sessions/{{ active_session_id }}/inspector?format=raw">.TC</a>
+            <a class="itab {% if active_format == 'mf4' %}active{% endif %}" style="font-size:11px;padding:3px 7px;" href="/sessions/{{ active_session_id }}/inspector?format=mf4">.MF4</a>
+          </div>
+          {% endif %}
+        </div>
+
+        <div class="side-scroll">
+          <div>
+            <div class="shelf-head"><span>Playground Drafts</span><span class="mono">4</span></div>
+            <button type="button" class="nav-item" data-preset="valid">
+              <span class="nav-l"><span class="sdot ok"></span><span class="nav-name mono">draft_lsx9.tc</span></span>
+              <span class="nav-meta">Valid</span>
+            </button>
+            <button type="button" class="nav-item" data-preset="pii">
+              <span class="nav-l"><span class="sdot warn"></span><span class="nav-name mono">unsanitized_pii_demo.tc</span></span>
+              <span class="nav-meta">PII</span>
+            </button>
+            <button type="button" class="nav-item" data-preset="corrupt">
+              <span class="nav-l"><span class="sdot error"></span><span class="nav-name mono">corrupt_block_demo.tc</span></span>
+              <span class="nav-meta">Fixable</span>
+            </button>
+            <button type="button" class="nav-item" data-preset="mdf4">
+              <span class="nav-l"><span class="sdot ok"></span><span class="nav-name mono">draft_export.mf4</span></span>
+              <span class="nav-meta">MDF4</span>
+            </button>
+          </div>
+
+          {% if sessions | length > 0 %}
+          <div>
+            <div class="shelf-head"><span>Session Files</span><span class="mono">{{ sessions | length }}</span></div>
+            {% for s in sessions %}
+            <a class="nav-item {% if active_session_id == s.id %}active{% endif %}" href="/sessions/{{ s.id }}/inspector">
+              <span class="nav-l"><span class="sdot ok"></span><span class="nav-name mono">{{ s.filename }}</span></span>
+              <span class="nav-meta mono">{{ s.frame_count }}f</span>
+            </a>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <div>
+            <div class="shelf-head"><span>Regions</span><span class="mono" id="insp-region-count">0</span></div>
+            <div id="insp-regions"></div>
+          </div>
+
+          <label class="drop-well" id="insp-drop-well">
+            <input type="file" id="insp-file-input" accept=".tc,.TC,.mf4,.MF4,.bin" class="hidden">
+            <strong style="color:var(--text);">Drop .tc or .mf4 file</strong>
+            <span>Inspect in memory without changing saved sessions</span>
+          </label>
+        </div>
+      </aside>
+
+      <!-- Center Column: Primary Workspace Island + Live Validator Drawer -->
+      <div class="center-col">
+        <section class="island">
+          <div class="island-bar">
+            <div class="tab-row" role="tablist">
+              <button type="button" class="itab active" data-view="hex">Hex + ASCII</button>
+              <button type="button" class="itab" data-view="builder">Structured Builder</button>
+              <button type="button" class="itab" data-view="diff">Sanitizer Diff</button>
+            </div>
+            <div class="tab-row mono" style="font-size:11px;color:var(--text-3);">
+              <span id="insp-format-label"></span>
+            </div>
+          </div>
+
+          <!-- Mode 1: Hex + ASCII (virtual-scrolled across full file) -->
+          <div id="view-hex" style="flex:1;display:flex;flex-direction:column;min-height:0;">
+            <div class="hex-head mono" style="padding:6px 20px 6px 20px;flex-shrink:0;">
+              <span>OFFSET</span><span>RAW BYTES (HEX)</span><span>TEXT (ASCII)</span>
+            </div>
+            <div class="hex-wrap mono" id="hex-scroll" style="padding-top:0;">
+              <div id="hex-spacer" style="position:relative;width:100%;">
+                <div id="hex-viewport" style="position:absolute;left:0;right:0;top:0;"></div>
+              </div>
+            </div>
+            <div class="hex-pager mono">
+              <span id="hex-range-label">Showing 0x0000..0x0000</span>
+              <div class="tab-row">
+                <input
+                  id="hex-goto-input"
+                  class="mono"
+                  placeholder="Jump 0x..."
+                  aria-label="Jump to hex offset"
+                  style="width:106px;border:0;background:var(--surface-inset);color:var(--text);border-radius:6px;padding:4px 8px;font-size:11px;"
+                >
+                <button type="button" class="itab" id="btn-prev-slice" style="font-size:11px;">-4 KB</button>
+                <button type="button" class="itab" id="btn-next-slice" style="font-size:11px;">+4 KB</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mode 2: Structured Builder -->
+          <div id="view-builder" class="builder-wrap hidden">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div>
+                <div style="font-weight:600;font-size:13px;">Structured .TC Draft Builder</div>
+                <div style="font-size:11.5px;color:var(--text-2);">Edit fields below to re-encode binary bytes and run live validation instantly.</div>
+              </div>
+              <button type="button" class="primary-btn" id="btn-add-channel">Add Channel</button>
+            </div>
+
+            <div class="b-grid">
+              <div class="field-card">
+                <label for="b-magic">File Magic (0x0000)</label>
+                <select id="b-magic" class="mono">
+                  <option value="LSX9">LSX9 (Modern .TC)</option>
+                  <option value="LSX8">LSX8 (Legacy .TC)</option>
+                  <option value="BAD!">BAD! (Test Invalid Magic)</option>
+                </select>
+              </div>
+              <div class="field-card">
+                <label for="b-serial">Dongle Serial (0x0024 PII)</label>
+                <input id="b-serial" class="mono" maxlength="16" placeholder="0000000000000000">
+              </div>
+              <div class="field-card">
+                <label for="b-vin">Vehicle VIN (String Table PII)</label>
+                <input id="b-vin" class="mono" maxlength="17" placeholder="00000000000000000">
+              </div>
+            </div>
+
+            <table class="ch-table">
+              <thead>
+                <tr>
+                  <th style="width:28%;">Channel Name</th>
+                  <th style="width:14%;">Unit</th>
+                  <th>Frame Values (comma separated)</th>
+                  <th style="width:64px;"></th>
+                </tr>
+              </thead>
+              <tbody id="b-channels-body"></tbody>
+            </table>
+          </div>
+
+          <!-- Mode 3: Sanitizer Diff -->
+          <div id="view-diff" class="diff-wrap hidden">
+            <div style="font-size:12px;color:var(--text-2);">
+              Shows every byte range that <span class="mono" style="color:var(--text);">veda sanitize</span> scrubs in place without shifting binary offsets.
+            </div>
+            <div id="diff-list" style="display:flex;flex-direction:column;gap:8px;"></div>
+          </div>
+        </section>
+
+        <!-- Docked Live Validator Drawer -->
+        <section class="island island-muted" aria-label="Live Validator">
+          <div class="island-bar">
+            <div class="tab-row">
+              <span style="font-weight:600;font-size:12px;">Live Validator</span>
+              <span class="mono" id="val-summary" style="font-size:11px;color:var(--text-3);margin-left:6px;"></span>
+            </div>
+            <span class="mono" style="font-size:11px;color:var(--text-3);">Click any diagnostic to jump to its byte offset</span>
+          </div>
+          <div class="val-list" id="val-list"></div>
+        </section>
+      </div>
+
+      <!-- Right Island: Parsed Structure + Language-Agnostic Data Inspector -->
+      <aside class="island island-muted" aria-label="Parsed structure and data inspector">
+        <div class="island-bar">
+          <span style="font-weight:600;font-size:12px;">Parsed Structure</span>
+          <span class="mono" id="tree-span-count" style="font-size:11px;color:var(--text-3);">0 spans</span>
+        </div>
+
+        <div class="right-split">
+          <div class="tree-scroll" id="span-tree"></div>
+
+          <div class="di-box">
+            <div class="di-head">
+              <span class="di-title">Data Inspector</span>
+              <div class="di-toggles mono">
+                <button type="button" id="btn-endian-le" class="active">LE</button>
+                <button type="button" id="btn-endian-be">BE</button>
+                <button type="button" id="btn-base-dec" class="active">Dec</button>
+                <button type="button" id="btn-base-hex">Hex</button>
+              </div>
+            </div>
+            <table class="di-table mono" id="di-table">
+              <tbody>
+                <tr><td class="k">Offset</td><td class="v" id="di-offset">0x0000</td></tr>
+                <tr><td class="k">8-bit Integer</td><td class="v" id="di-u8">-</td></tr>
+                <tr><td class="k">16-bit Integer</td><td class="v" id="di-u16">-</td></tr>
+                <tr><td class="k">32-bit Integer</td><td class="v" id="di-u32">-</td></tr>
+                <tr><td class="k">32-bit Float (IEEE 754)</td><td class="v" id="di-f32">-</td></tr>
+                <tr><td class="k">64-bit Float</td><td class="v" id="di-f64">-</td></tr>
+                <tr><td class="k">Text (ASCII)</td><td class="v" id="di-ascii">-</td></tr>
+                <tr><td class="k">Bits (8-bit)</td><td class="v" id="di-bits">-</td></tr>
+              </tbody>
+            </table>
+            <div class="di-actions mono">
+              <button type="button" id="btn-copy-hex">Copy Hex</button>
+              <button type="button" id="btn-copy-bytes">Copy Bytes</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- 3. Transparent Footer Status Strip -->
+    <footer class="statusbar mono">
+      <div class="sb-g">
+        <span>Selected <span class="sb-v" id="sb-offset">0x0000</span></span>
+        <span>Region <span class="sb-v" id="sb-region">File Header</span></span>
+      </div>
+      <div class="sb-g">
+        <span id="sb-format">LSX9</span>
+        <span>In-Memory Playground</span>
+      </div>
+    </footer>
+  </div>
+
+  <script id="veda-inspector-seed" type="application/json">{{ initial_payload_json | safe }}</script>
+  <script>
+  (function () {
+    const root = document.getElementById("insp-root");
+    const sessionId = root.dataset.sessionId ? Number(root.dataset.sessionId) : null;
+    const activeFormat = root.dataset.activeFormat || "raw";
+    const seed = JSON.parse(document.getElementById("veda-inspector-seed").textContent || "{}");
+
+    const CHUNK_SIZE = 4096;
+    const MAX_CACHED_CHUNKS = 16; // 64 KB cap in browser memory
+    const ROW_H = 24;
+    const OVERSCAN = 6;
+
+    const state = {
+      payload: seed,
+      selectedOffset: 0,
+      selectedSpan: null,
+      littleEndian: true,
+      hexDisplay: false,
+      view: "hex",
+      draft: seed.draft || null,
+      fullBytes: null,
+      chunks: new Map(),
+      inFlight: new Set(),
+      activeSessionId: sessionId,
+    };
+
+    function resetByteCache() {
+      state.chunks.clear();
+      state.inFlight.clear();
+      const h = state.payload.editable_hex;
+      if (h) {
+        const arr = new Uint8Array(h.length / 2);
+        for (let i = 0; i < arr.length; i++) {
+          arr[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+        }
+        state.fullBytes = arr;
+      } else {
+        state.fullBytes = null;
+        if (state.payload.slice_bytes && state.payload.slice_bytes.length > 0) {
+          const base = Math.floor((state.payload.slice_offset || 0) / CHUNK_SIZE) * CHUNK_SIZE;
+          state.chunks.set(base, new Uint8Array(state.payload.slice_bytes));
+        }
+      }
+    }
+    resetByteCache();
+
+    function cacheChunk(base, bytes) {
+      if (state.chunks.has(base)) state.chunks.delete(base);
+      state.chunks.set(base, bytes);
+      while (state.chunks.size > MAX_CACHED_CHUNKS) {
+        const oldest = state.chunks.keys().next().value;
+        state.chunks.delete(oldest);
+      }
+    }
+
+    async function ensureChunk(chunkBase) {
+      if (state.fullBytes || !state.activeSessionId) return;
+      if (state.chunks.has(chunkBase) || state.inFlight.has(chunkBase)) return;
+      if (chunkBase >= state.payload.report.byte_len) return;
+      state.inFlight.add(chunkBase);
+      try {
+        const res = await fetch(
+          `/sessions/${state.activeSessionId}/inspector/slice?offset=${chunkBase}&len=${CHUNK_SIZE}&format=${encodeURIComponent(activeFormat)}`
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        cacheChunk(chunkBase, new Uint8Array(data.bytes));
+        renderHex();
+        renderDataInspector();
+      } finally {
+        state.inFlight.delete(chunkBase);
+      }
+    }
+
+    // Theme persistence
+    const savedTheme = localStorage.getItem("veda-theme");
+    if (savedTheme === "light" || savedTheme === "dark") {
+      document.documentElement.setAttribute("data-theme", savedTheme);
+    }
+    document.getElementById("btn-theme").addEventListener("click", () => {
+      const next = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", next);
+      localStorage.setItem("veda-theme", next);
+    });
+
+    function hex2(b) { return b.toString(16).toUpperCase().padStart(2, "0"); }
+    function hex4(n) { return "0x" + n.toString(16).toUpperCase().padStart(4, "0"); }
+
+    function sliceByteAt(absOffset) {
+      if (absOffset < 0 || absOffset >= state.payload.report.byte_len) return null;
+      if (state.fullBytes) return state.fullBytes[absOffset] ?? null;
+      const base = Math.floor(absOffset / CHUNK_SIZE) * CHUNK_SIZE;
+      const chunk = state.chunks.get(base);
+      if (!chunk) {
+        ensureChunk(base);
+        return null;
+      }
+      return chunk[absOffset - base] ?? null;
+    }
+
+    function decodeEditableBytes() {
+      return state.fullBytes ? new Uint8Array(state.fullBytes) : null;
+    }
+
+    function encodeBytesHex(arr) {
+      let s = "";
+      for (let i = 0; i < arr.length; i++) s += hex2(arr[i]);
+      return s;
+    }
+
+    async function inspectHexBuffer(filename, hexStr, offset = 0) {
+      const res = await fetch("/inspector/inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename, hex_bytes: hexStr, offset, len: CHUNK_SIZE }),
+      });
+      if (!res.ok) return;
+      state.activeSessionId = null;
+      state.payload = await res.json();
+      if (state.payload.draft) state.draft = state.payload.draft;
+      resetByteCache();
+      renderAll();
+    }
+
+    function jumpToOffset(off, span = null) {
+      const total = state.payload.report.byte_len || 1;
+      state.selectedOffset = Math.max(0, Math.min(total - 1, off));
+      state.selectedSpan = span;
+      const scrollEl = document.getElementById("hex-scroll");
+      const targetRow = Math.floor(state.selectedOffset / 16);
+      const targetY = Math.max(0, targetRow * ROW_H - Math.floor((scrollEl.clientHeight || 320) / 3));
+      scrollEl.scrollTop = targetY;
+      renderHex();
+      renderDataInspector();
+      renderStatus();
+    }
+
+    async function applyQuickFix(fix) {
+      const bytes = decodeEditableBytes();
+      if (!bytes) return;
+      const patch = fix.hex_bytes.trim().split(/\s+/).map((h) => parseInt(h, 16));
+      for (let i = 0; i < patch.length; i++) {
+        if (fix.offset + i < bytes.length) bytes[fix.offset + i] = patch[i];
+      }
+      await inspectHexBuffer(state.payload.filename, encodeBytesHex(bytes), state.payload.slice_offset);
+      jumpToOffset(fix.offset);
+    }
+
+    function renderHeader() {
+      const p = state.payload;
+      const r = p.report;
+      document.getElementById("insp-filename").textContent = p.filename;
+      document.getElementById("insp-size").textContent = `${r.byte_len.toLocaleString()} B`;
+      document.getElementById("insp-format-label").textContent = r.format_label;
+      document.getElementById("sb-format").textContent = r.format_label;
+
+      const errs = r.diagnostics.filter((d) => d.severity === "error").length;
+      const warns = r.diagnostics.filter((d) => d.severity === "warning").length;
+      const dot = document.getElementById("insp-status-dot");
+      const txt = document.getElementById("insp-status-text");
+      if (errs > 0) {
+        dot.className = "sdot error";
+        txt.textContent = `${errs} Error${errs === 1 ? "" : "s"}`;
+      } else if (warns > 0) {
+        dot.className = "sdot warn";
+        txt.textContent = `${warns} Warning${warns === 1 ? "" : "s"}`;
+      } else {
+        dot.className = "sdot ok";
+        txt.textContent = "Valid";
+      }
+    }
+
+    function renderRegions() {
+      const el = document.getElementById("insp-regions");
+      const regions = state.payload.report.regions || [];
+      document.getElementById("insp-region-count").textContent = String(regions.length);
+      el.innerHTML = "";
+      for (const reg of regions) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "nav-item";
+        btn.innerHTML = `<span class="nav-l"><span class="sdot ${reg.status}"></span><span class="nav-name">${reg.label}</span></span><span class="nav-meta mono">${hex4(reg.start)}</span>`;
+        btn.addEventListener("click", () => {
+          switchView("hex");
+          jumpToOffset(reg.start, { start: reg.start, end: reg.end, label: reg.label });
+        });
+        el.appendChild(btn);
+      }
+    }
+
+    function renderHex() {
+      const r = state.payload.report;
+      const totalBytes = r.byte_len || 0;
+      const totalRows = Math.ceil(totalBytes / 16);
+      const scrollEl = document.getElementById("hex-scroll");
+      const spacer = document.getElementById("hex-spacer");
+      const viewport = document.getElementById("hex-viewport");
+
+      spacer.style.height = `${Math.max(ROW_H, totalRows * ROW_H)}px`;
+      const viewH = scrollEl.clientHeight || 420;
+      const scrollTop = scrollEl.scrollTop || 0;
+      const firstRow = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+      const visibleRows = Math.ceil(viewH / ROW_H) + OVERSCAN * 2;
+      const lastRow = Math.min(totalRows, firstRow + visibleRows);
+
+      viewport.style.transform = `translateY(${firstRow * ROW_H}px)`;
+
+      const piiRanges = [];
+      const errRanges = [];
+      const collect = (list) => {
+        for (const s of list) {
+          if (s.kind === "pii") piiRanges.push([s.start, s.end]);
+          if (s.kind === "error") errRanges.push([s.start, s.end]);
+          if (s.children && s.children.length) collect(s.children);
+        }
+      };
+      collect(r.spans || []);
+      for (const d of r.diagnostics || []) {
+        if (d.severity === "error") errRanges.push([d.offset, d.offset + Math.max(1, d.length)]);
+      }
+
+      const inRanges = (off, ranges) => ranges.some(([a, b]) => off >= a && off < b);
+      const selSpan = state.selectedSpan;
+
+      let html = "";
+      for (let row = firstRow; row < lastRow; row++) {
+        const rowOff = row * 16;
+        let bHtml = "";
+        let aHtml = "";
+        for (let col = 0; col < 16; col++) {
+          const abs = rowOff + col;
+          if (abs >= totalBytes) {
+            bHtml += `<span></span>`;
+            aHtml += `<span></span>`;
+            continue;
+          }
+          const b = sliceByteAt(abs);
+          if (b === null) {
+            bHtml += `<span class="hb is-zero">..</span>`;
+            aHtml += `<span class="ha">.</span>`;
+            continue;
+          }
+          const cls = ["hb"];
+          const aCls = ["ha"];
+          if (b === 0) cls.push("is-zero");
+          if (inRanges(abs, piiRanges)) { cls.push("is-pii"); aCls.push("is-pii"); }
+          if (inRanges(abs, errRanges)) cls.push("is-err");
+          if (selSpan && abs >= selSpan.start && abs < selSpan.end) cls.push("is-span");
+          if (abs === state.selectedOffset) { cls.push("is-sel"); aCls.push("is-sel"); }
+          const ch = b >= 0x20 && b <= 0x7e ? String.fromCharCode(b).replace(/&/g, "&amp;").replace(/</g, "&lt;") : ".";
+          bHtml += `<span class="${cls.join(" ")}" data-off="${abs}">${hex2(b)}</span>`;
+          aHtml += `<span class="${aCls.join(" ")}" data-off="${abs}">${ch}</span>`;
+        }
+        html += `<div class="hex-row"><span class="hex-off">${hex4(rowOff)}</span><div class="hex-bytes">${bHtml}</div><div class="hex-ascii">${aHtml}</div></div>`;
+      }
+      viewport.innerHTML = html;
+
+      const visStart = firstRow * 16;
+      const visEnd = Math.min(Math.max(0, totalBytes - 1), Math.max(visStart, lastRow * 16 - 1));
+      const cachedKb = state.fullBytes
+        ? `${(state.fullBytes.length / 1024).toFixed(1)} KB in memory`
+        : `${state.chunks.size * 4} KB cached (64 KB max)`;
+      document.getElementById("hex-range-label").textContent =
+        `Viewing ${hex4(visStart)}..${hex4(visEnd)} of ${totalBytes.toLocaleString()} B  (${cachedKb})`;
+
+      viewport.querySelectorAll("[data-off]").forEach((cell) => {
+        cell.addEventListener("click", () => {
+          state.selectedOffset = Number(cell.dataset.off);
+          renderHex();
+          renderDataInspector();
+          renderStatus();
+        });
+      });
+    }
+
+    let scrollRaf = null;
+    document.getElementById("hex-scroll").addEventListener("scroll", () => {
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = null;
+        renderHex();
+      });
+    });
+
+    function renderTree() {
+      const el = document.getElementById("span-tree");
+      const spans = state.payload.report.spans || [];
+      let count = 0;
+      el.innerHTML = "";
+
+      const addSpan = (s, isChild) => {
+        count++;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "span-item" + (isChild ? " is-child" : "") + (state.selectedSpan && state.selectedSpan.start === s.start && state.selectedSpan.end === s.end ? " active" : "");
+        btn.innerHTML = `<span class="span-top"><span>${s.label}</span><span class="mono" style="color:var(--text-3);font-size:10.5px;">${hex4(s.start)}</span></span><span class="span-val mono">${s.value}</span>`;
+        btn.addEventListener("click", () => {
+          switchView("hex");
+          jumpToOffset(s.start, s);
+          renderTree();
+        });
+        el.appendChild(btn);
+        for (const c of s.children || []) addSpan(c, true);
+      };
+      for (const s of spans) addSpan(s, false);
+      document.getElementById("tree-span-count").textContent = `${count} spans`;
+    }
+
+    function renderValidator() {
+      const el = document.getElementById("val-list");
+      const diags = state.payload.report.diagnostics || [];
+      const sum = document.getElementById("val-summary");
+      el.innerHTML = "";
+      if (diags.length === 0) {
+        sum.textContent = "All checks passed";
+        el.innerHTML = `<div class="diag-row"><span class="diag-l"><span class="sdot ok"></span><span class="diag-msg">Valid binary structure. No errors or unsanitized PII detected.</span></span></div>`;
+        return;
+      }
+      sum.textContent = `${diags.length} item${diags.length === 1 ? "" : "s"}`;
+      for (const d of diags) {
+        const row = document.createElement("div");
+        row.className = "diag-row";
+        const dotCls = d.severity === "error" ? "error" : d.severity === "warning" ? "warn" : "ok";
+        row.innerHTML = `<span class="diag-l"><span class="sdot ${dotCls}"></span><span class="diag-off mono">${hex4(d.offset)}</span><span class="diag-msg">${d.message}</span></span>`;
+        row.addEventListener("click", () => {
+          switchView("hex");
+          jumpToOffset(d.offset, { start: d.offset, end: d.offset + Math.max(1, d.length), label: d.code });
+        });
+        if (d.quick_fix && state.payload.editable_hex) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "fix-btn";
+          btn.textContent = d.quick_fix.label;
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            applyQuickFix(d.quick_fix);
+          });
+          row.appendChild(btn);
+        }
+        el.appendChild(row);
+      }
+    }
+
+    function renderDiff() {
+      const el = document.getElementById("diff-list");
+      const diffs = state.payload.report.sanitizer_diff || [];
+      if (diffs.length === 0) {
+        el.innerHTML = `<div class="diff-card"><strong style="color:var(--c-ok);">Clean</strong><span style="color:var(--text-2);font-size:12px;">No unsanitized hardware serials, VINs, or timestamps detected.</span></div>`;
+        return;
+      }
+      el.innerHTML = diffs.map((d) =>
+        `<div class="diff-card mono">` +
+          `<div style="display:flex;justify-content:space-between;"><strong>${d.label}</strong><span style="color:var(--text-3);">${hex4(d.offset)} (${d.length} B)</span></div>` +
+          `<div class="diff-row"><span style="color:var(--c-err);">Before</span><span>${d.before_ascii}  <span style="color:var(--text-3);">${d.before_hex}</span></span></div>` +
+          `<div class="diff-row"><span style="color:var(--c-ok);">After</span><span>${d.after_ascii}  <span style="color:var(--text-3);">${d.after_hex}</span></span></div>` +
+        `</div>`
+      ).join("");
+    }
+
+    function renderBuilder() {
+      if (!state.draft) return;
+      document.getElementById("b-magic").value = state.draft.magic || "LSX9";
+      document.getElementById("b-serial").value = state.draft.dongle_serial || "";
+      document.getElementById("b-vin").value = state.draft.vin || "";
+      const tbody = document.getElementById("b-channels-body");
+      tbody.innerHTML = "";
+      (state.draft.channels || []).forEach((ch, idx) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML =
+          `<td><input data-k="name" value="${ch.name.replace(/"/g, "&quot;")}"></td>` +
+          `<td><input data-k="unit" class="mono" value="${ch.unit.replace(/"/g, "&quot;")}"></td>` +
+          `<td><input data-k="values" class="mono" value="${(ch.values || []).join(", ").replace(/"/g, "&quot;")}"></td>` +
+          `<td style="text-align:right;"><button type="button" class="ghost-btn" data-rm="${idx}" style="font-size:11px;">Remove</button></td>`;
+        tr.querySelectorAll("input").forEach((inp) => {
+          inp.addEventListener("change", () => {
+            if (inp.dataset.k === "values") {
+              ch.values = inp.value.split(",").map((s) => s.trim());
+            } else {
+              ch[inp.dataset.k] = inp.value;
+            }
+            rebuildFromDraft();
+          });
+        });
+        tr.querySelector("[data-rm]").addEventListener("click", () => {
+          if (state.draft.channels.length <= 1) return;
+          state.draft.channels.splice(idx, 1);
+          renderBuilder();
+          rebuildFromDraft();
+        });
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function rebuildFromDraft() {
+      if (!state.draft) return;
+      state.draft.magic = document.getElementById("b-magic").value;
+      state.draft.dongle_serial = document.getElementById("b-serial").value;
+      state.draft.vin = document.getElementById("b-vin").value;
+      const res = await fetch("/inspector/build", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draft: state.draft, format: "tc", download: false }),
+      });
+      if (!res.ok) return;
+      state.payload = await res.json();
+      resetByteCache();
+      renderHeader();
+      renderRegions();
+      renderHex();
+      renderTree();
+      renderValidator();
+      renderDiff();
+      renderDataInspector();
+      renderStatus();
+    }
+
+    function renderDataInspector() {
+      const off = state.selectedOffset;
+      document.getElementById("di-offset").textContent = hex4(off);
+      const buf = new Uint8Array(8);
+      let avail = 0;
+      for (let i = 0; i < 8; i++) {
+        const b = sliceByteAt(off + i);
+        if (b === null) break;
+        buf[i] = b;
+        avail++;
+      }
+      const dv = new DataView(buf.buffer);
+      const le = state.littleEndian;
+      const fmtInt = (v, bits) => state.hexDisplay ? "0x" + v.toString(16).toUpperCase().padStart(bits / 4, "0") : String(v);
+      document.getElementById("di-u8").textContent = avail >= 1 ? fmtInt(buf[0], 8) : "-";
+      document.getElementById("di-u16").textContent = avail >= 2 ? fmtInt(dv.getUint16(0, le), 16) : "-";
+      document.getElementById("di-u32").textContent = avail >= 4 ? fmtInt(dv.getUint32(0, le), 32) : "-";
+      document.getElementById("di-f32").textContent = avail >= 4 ? Number(dv.getFloat32(0, le)).toPrecision(5) : "-";
+      document.getElementById("di-f64").textContent = avail >= 8 ? Number(dv.getFloat64(0, le)).toPrecision(6) : "-";
+      let txt = "";
+      for (let i = 0; i < Math.min(avail, 8); i++) {
+        txt += buf[i] >= 0x20 && buf[i] <= 0x7e ? String.fromCharCode(buf[i]) : ".";
+      }
+      document.getElementById("di-ascii").textContent = avail > 0 ? `"${txt}"` : "-";
+      document.getElementById("di-bits").textContent = avail >= 1 ? buf[0].toString(2).padStart(8, "0") : "-";
+    }
+
+    function renderStatus() {
+      document.getElementById("sb-offset").textContent = hex4(state.selectedOffset);
+      const reg = (state.payload.report.regions || []).find((r) => state.selectedOffset >= r.start && state.selectedOffset < r.end);
+      document.getElementById("sb-region").textContent = reg ? reg.label : "Raw Bytes";
+    }
+
+    function switchView(v) {
+      state.view = v;
+      document.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === v));
+      document.getElementById("view-hex").classList.toggle("hidden", v !== "hex");
+      document.getElementById("view-builder").classList.toggle("hidden", v !== "builder");
+      document.getElementById("view-diff").classList.toggle("hidden", v !== "diff");
+      if (v === "builder") renderBuilder();
+    }
+
+    function renderAll() {
+      renderHeader();
+      renderRegions();
+      renderHex();
+      renderTree();
+      renderValidator();
+      renderDiff();
+      renderDataInspector();
+      renderStatus();
+      if (state.view === "builder") renderBuilder();
+    }
+
+    // View tabs
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
+    });
+
+    // Built-in playground presets
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const res = await fetch(`/inspector/preset/${btn.dataset.preset}`);
+        if (!res.ok) return;
+        document.querySelectorAll(".side-scroll .nav-item").forEach((el) => el.classList.remove("active"));
+        btn.classList.add("active");
+        state.activeSessionId = null;
+        state.payload = await res.json();
+        state.draft = state.payload.draft || state.draft;
+        state.selectedOffset = 0;
+        state.selectedSpan = null;
+        resetByteCache();
+        document.getElementById("hex-scroll").scrollTop = 0;
+        renderAll();
+      });
+    });
+
+    // Builder inputs
+    ["b-magic", "b-serial", "b-vin"].forEach((id) => {
+      document.getElementById(id).addEventListener("change", rebuildFromDraft);
+    });
+    document.getElementById("btn-add-channel").addEventListener("click", () => {
+      if (!state.draft) return;
+      state.draft.channels.push({ name: "Coolant Temp", unit: "C", values: ["88", "89", "90", "91"] });
+      renderBuilder();
+      rebuildFromDraft();
+    });
+
+    // Quick 4 KB jump & direct offset jump
+    document.getElementById("btn-prev-slice").addEventListener("click", () => {
+      jumpToOffset(Math.max(0, state.selectedOffset - CHUNK_SIZE));
+    });
+    document.getElementById("btn-next-slice").addEventListener("click", () => {
+      jumpToOffset(Math.min(Math.max(0, state.payload.report.byte_len - 1), state.selectedOffset + CHUNK_SIZE));
+    });
+    document.getElementById("hex-goto-input").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      const raw = e.target.value.trim();
+      if (!raw) return;
+      const parsed = raw.toLowerCase().startsWith("0x") ? parseInt(raw, 16) : parseInt(raw, 10);
+      if (!Number.isNaN(parsed) && parsed >= 0) {
+        jumpToOffset(parsed);
+      }
+    });
+
+    // Data Inspector toggles & copy
+    document.getElementById("btn-endian-le").addEventListener("click", () => {
+      state.littleEndian = true;
+      document.getElementById("btn-endian-le").classList.add("active");
+      document.getElementById("btn-endian-be").classList.remove("active");
+      renderDataInspector();
+    });
+    document.getElementById("btn-endian-be").addEventListener("click", () => {
+      state.littleEndian = false;
+      document.getElementById("btn-endian-be").classList.add("active");
+      document.getElementById("btn-endian-le").classList.remove("active");
+      renderDataInspector();
+    });
+    document.getElementById("btn-base-dec").addEventListener("click", () => {
+      state.hexDisplay = false;
+      document.getElementById("btn-base-dec").classList.add("active");
+      document.getElementById("btn-base-hex").classList.remove("active");
+      renderDataInspector();
+    });
+    document.getElementById("btn-base-hex").addEventListener("click", () => {
+      state.hexDisplay = true;
+      document.getElementById("btn-base-hex").classList.add("active");
+      document.getElementById("btn-base-dec").classList.remove("active");
+      renderDataInspector();
+    });
+    document.getElementById("btn-copy-hex").addEventListener("click", () => {
+      const parts = [];
+      for (let i = 0; i < 4; i++) {
+        const b = sliceByteAt(state.selectedOffset + i);
+        if (b !== null) parts.push(hex2(b));
+      }
+      if (navigator.clipboard) navigator.clipboard.writeText(parts.join(" ")).catch(() => {});
+    });
+    document.getElementById("btn-copy-bytes").addEventListener("click", () => {
+      const parts = [];
+      for (let i = 0; i < 4; i++) {
+        const b = sliceByteAt(state.selectedOffset + i);
+        if (b !== null) parts.push(String(b));
+      }
+      if (navigator.clipboard) navigator.clipboard.writeText(`[${parts.join(", ")}]`).catch(() => {});
+    });
+
+    // Download .tc / .mf4
+    async function downloadDraft(fmt) {
+      if (fmt === "tc" && state.payload.editable_hex) {
+        const bytes = decodeEditableBytes();
+        const blob = new Blob([bytes], { type: "application/octet-stream" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = state.payload.filename.endsWith(".tc") ? state.payload.filename : "veda_draft.tc";
+        a.click();
+        return;
+      }
+      if (!state.draft) return;
+      const res = await fetch("/inspector/build", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draft: state.draft, format: fmt, download: true }),
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = fmt === "mf4" ? "veda_draft.mf4" : "veda_draft.tc";
+      a.click();
+    }
+    document.getElementById("btn-dl-tc").addEventListener("click", () => downloadDraft("tc"));
+    document.getElementById("btn-dl-mf4").addEventListener("click", () => downloadDraft("mf4"));
+
+    // Drag & drop local file inspection (strictly in-memory)
+    const dropWell = document.getElementById("insp-drop-well");
+    const fileInput = document.getElementById("insp-file-input");
+    async function handleLocalFile(file) {
+      if (!file) return;
+      const buf = new Uint8Array(await file.arrayBuffer());
+      await inspectHexBuffer(file.name, encodeBytesHex(buf), 0);
+      state.selectedOffset = 0;
+      state.selectedSpan = null;
+    }
+    fileInput.addEventListener("change", () => handleLocalFile(fileInput.files[0]));
+    dropWell.addEventListener("dragover", (e) => { e.preventDefault(); dropWell.classList.add("is-over"); });
+    dropWell.addEventListener("dragleave", () => dropWell.classList.remove("is-over"));
+    dropWell.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropWell.classList.remove("is-over");
+      handleLocalFile(e.dataTransfer.files[0]);
+    });
+
+    renderAll();
+  })();
+  </script>
+</body>
+</html>
