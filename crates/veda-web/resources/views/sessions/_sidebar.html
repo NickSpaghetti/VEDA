@@ -1,5 +1,13 @@
 {% if active_tab == "channels" %}
 <div class="wb-channels-tab">
+  <select
+    id="wb-preset-select"
+    aria-label="Quick-select diagnostic preset"
+    onchange="window.vedaWorkbench && window.vedaWorkbench.applyPreset(this.value)"
+    style="margin-bottom:0.45rem;font-size:0.78rem;padding:0.42rem 0.55rem;"
+  >
+    <option value="">Quick-Select Diagnostic Preset...</option>
+  </select>
   <input
     type="search"
     class="wb-channel-filter"

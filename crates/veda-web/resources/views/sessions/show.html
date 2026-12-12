@@ -963,6 +963,7 @@
           </div>
           <div style="display:flex;align-items:center;gap:4px;" class="mono">
             <button type="button" class="wb-itab is-active" id="wb-spec-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleSpecBands()">Spec Bands: ON</button>
+            <button type="button" class="wb-itab" id="wb-map-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleMapMode()">MAP: Abs</button>
             <button type="button" class="wb-itab" id="wb-win-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.cycleWindowMode()">Window: Brackets</button>
             <button type="button" class="wb-itab" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
             <button type="button" class="wb-itab" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
@@ -1017,6 +1018,7 @@
     <div class="wb-sb-g">
       <span>Duration <span class="wb-sb-v">{{ session.duration_label }}</span></span>
       <span>Format <span class="wb-sb-v">{{ session.source_format }}</span></span>
+      <span id="wb-induction-chip" class="wb-sb-v"></span>
     </div>
     <div class="wb-sb-g">
       <span>Content-Addressed SHA-256</span>
@@ -1072,6 +1074,7 @@
     fetching: false,
     hudEnabled: true,
     specBands: true,
+    mapGaugeMode: false,
     windowMode: "brackets",
     hoverIdx: null,
     hoverLaneIdx: 0,
@@ -1240,11 +1243,27 @@
     const mapEl = document.getElementById("m-map-val");
     const mapState = document.getElementById("m-map-state");
     const mapDot = document.getElementById("m-map-dot");
+    const baro = p.induction ? p.induction.baro_kpa : 101.3;
     if (mapEl && mapState && mapDot) {
       if (mapVal !== null && mapVal !== undefined) {
-        mapEl.textContent = `${mapVal.toFixed(1)} kPa`;
-        mapState.textContent = mapVal > 106 ? "Positive Boost" : mapVal <= 42 ? "Idle Vacuum" : "Under Load";
-        mapDot.style.left = `${clampPct(mapVal, 20, 105)}%`;
+        const gaugeKpa = mapVal - baro;
+        const gaugePsi = gaugeKpa * 0.1450377;
+        const isBoost = gaugeKpa >= 8.0;
+        if (state.mapGaugeMode) {
+          mapEl.textContent = isBoost
+            ? `+${gaugePsi.toFixed(1)} psi`
+            : `${gaugeKpa >= 0 ? "+" : ""}${gaugeKpa.toFixed(1)} kPa`;
+        } else {
+          mapEl.textContent = `${mapVal.toFixed(1)} kPa`;
+        }
+        mapState.textContent = isBoost
+          ? `Boost (+${gaugePsi.toFixed(1)} psi)`
+          : mapVal <= 42
+            ? "Idle Vacuum"
+            : mapVal / baro >= 0.88
+              ? "High Load / WOT"
+              : "Part Load";
+        mapDot.style.left = `${clampPct(mapVal, 20, Math.max(105, baro + 20))}%`;
       } else {
         mapEl.textContent = "--";
       }
@@ -1281,7 +1300,11 @@
 
   function renderDriveStory() {
     const track = document.getElementById("wb-story-track");
+    const chip = document.getElementById("wb-induction-chip");
     const p = state.payload;
+    if (chip && p && p.induction) {
+      chip.textContent = p.induction.label;
+    }
     if (!track || !p) return;
     track.innerHTML = "";
     const regions = p.regions || [];
@@ -1338,10 +1361,19 @@
       ? `<button type="button" class="wb-hud-unpin" onclick="window.vedaWorkbench && window.vedaWorkbench.unpin()" title="Dismiss pin (Esc)">Unpin &times;</button>`
       : "";
 
+    const baro = p.induction ? p.induction.baro_kpa : 101.3;
     const rows = p.lanes.map((lane) => {
       const color = cssVar(lane.color_var) || cssVar("--accent");
       const val = lane.values[idx];
-      const text = val === null || val === undefined ? "gap" : formatVal(val, lane.unit);
+      let text = val === null || val === undefined ? "gap" : formatVal(val, lane.unit);
+      const isMapLane = lane.unit === "kPa" && (lane.label.toLowerCase().includes("map") || lane.label.toLowerCase().includes("manifold"));
+      if (isMapLane && val !== null && val !== undefined) {
+        const gKpa = val - baro;
+        const gPsi = gKpa * 0.1450377;
+        text = gKpa >= 8.0
+          ? `${val.toFixed(1)} kPa (+${gPsi.toFixed(1)} psi)`
+          : `${val.toFixed(1)} kPa (${gKpa >= 0 ? "+" : ""}${gKpa.toFixed(0)} g)`;
+      }
       const shortLabel = lane.label.replace("Intake Manifold Absolute Pressure", "Intake MAP").replace("Equivalence Ratio (Lambda) (B1-S1)", "Lambda B1-S1");
       return (
         `<div class="wb-hud-row">` +
@@ -1907,11 +1939,29 @@
     }
   }
 
+  function populatePresetSelect() {
+    const sel = document.getElementById("wb-preset-select");
+    const p = state.payload;
+    if (!sel || !p || !p.presets) return;
+    const currentVal = sel.value;
+    sel.innerHTML = `<option value="">Quick-Select Diagnostic Preset...</option>`;
+    for (const pr of p.presets) {
+      const opt = document.createElement("option");
+      opt.value = pr.id;
+      opt.textContent = `${pr.name} (${pr.matched_count}/${pr.target_count})`;
+      opt.title = pr.description;
+      if (!pr.available) opt.disabled = true;
+      sel.appendChild(opt);
+    }
+    if (currentVal) sel.value = currentVal;
+  }
+
   document.body.addEventListener("htmx:afterSwap", (evt) => {
     if (evt.detail && evt.detail.target && evt.detail.target.id === "sidebar-body") {
       if (document.getElementById("veda-scatter-canvas")) {
         requestAnimationFrame(() => renderScatter());
       }
+      populatePresetSelect();
       const chList = document.getElementById("wb-channel-list");
       if (chList && state.selectedChannels) {
         const active = new Set(state.selectedChannels);
@@ -2031,6 +2081,31 @@
         btn.classList.toggle("is-active", state.specBands);
       }
       for (const plot of state.plots) plot.redraw(false);
+    },
+    toggleMapMode() {
+      state.mapGaugeMode = !state.mapGaugeMode;
+      const btn = document.getElementById("wb-map-toggle");
+      if (btn) {
+        btn.textContent = state.mapGaugeMode ? "MAP: Gauge" : "MAP: Abs";
+        btn.classList.toggle("is-active", state.mapGaugeMode);
+      }
+      const activeIdx = state.pinnedIdx !== null ? state.pinnedIdx : (state.hoverIdx ?? (state.payload ? state.payload.frames.length - 1 : 0));
+      updateCursorMeters(activeIdx);
+      renderHud(activeIdx, state.pinnedIdx !== null);
+    },
+    applyPreset(presetId) {
+      if (!presetId || !state.payload || !state.payload.presets) return;
+      const preset = state.payload.presets.find((pr) => pr.id === presetId);
+      if (!preset || !preset.channel_ids || preset.channel_ids.length === 0) return;
+      state.selectedChannels = [...preset.channel_ids];
+      const chList = document.getElementById("wb-channel-list");
+      if (chList) {
+        const active = new Set(state.selectedChannels);
+        chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+          cb.checked = active.has(cb.value);
+        });
+      }
+      fetchSeries();
     },
     cycleWindowMode() {
       const order = ["brackets", "wash", "off"];
