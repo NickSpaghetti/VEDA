@@ -207,6 +207,27 @@ fn parses_lsx8_and_deduplicates_channel_names() -> Result<(), TcParseError> {
 }
 
 #[test]
+fn calibrates_timestamps_from_time_since_engine_start_channel() -> Result<(), TcParseError> {
+    let bytes = build_synthetic_tc(
+        *b"LSX9",
+        &[("Engine RPM", "rpm"), ("Time Since Engine Start", "S")],
+        &[
+            vec![Some("800"), Some("100")],
+            vec![Some("1800"), Some("106")],
+            vec![Some("2200"), Some("112")],
+            vec![Some("0"), None],
+        ],
+        0,
+    );
+    let session = parse_tc(&bytes)?;
+    assert_eq!(session.timestamp_ms(FrameIndex::new(0)), Some(0));
+    assert_eq!(session.timestamp_ms(FrameIndex::new(1)), Some(6_000));
+    assert_eq!(session.timestamp_ms(FrameIndex::new(2)), Some(12_000));
+    assert_eq!(session.timestamp_ms(FrameIndex::new(3)), Some(18_000));
+    Ok(())
+}
+
+#[test]
 fn rejects_corrupt_or_truncated_inputs_without_panicking() {
     assert_eq!(
         parse_tc(&[]),

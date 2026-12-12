@@ -250,19 +250,11 @@ pub fn parse_tc(bytes: &[u8]) -> Result<Session, TcParseError> {
     let frame_count = frame_hdr.payload_len / frame_row_bytes;
     let frame_payload = &bytes[frame_hdr.payload_start..frame_hdr.payload_end];
 
-    let mut timestamps_ms = Vec::with_capacity(frame_count);
-    for frame in 0..frame_count {
-        let ts =
-            u32::try_from(frame.saturating_mul(DEFAULT_FRAME_STEP_MS as usize)).unwrap_or(u32::MAX);
-        timestamps_ms.push(ts);
-    }
-
-    let mut metadata = SessionMetadata::new(SourceFormat::Tc, VehicleProtocol::Obd2);
-    metadata.sample_rate_hz = Some(1.0);
-    let mut session = Session::with_channel_capacity(metadata, timestamps_ms, channel_count);
-
+    let mut built_channels = Vec::with_capacity(channel_count);
+    let mut used_ids: Vec<String> = Vec::with_capacity(channel_count);
     for ch_idx in 0..channel_count {
-        let id = unique_channel_id(&session, &labels[ch_idx], ch_idx)?;
+        let id = unique_channel_id_in(&used_ids, &labels[ch_idx], ch_idx)?;
+        used_ids.push(id.as_str().to_owned());
         let channel = build_channel(
             id,
             &labels[ch_idx],
@@ -273,10 +265,126 @@ pub fn parse_tc(bytes: &[u8]) -> Result<Session, TcParseError> {
             ch_idx,
             &strings,
         )?;
+        built_channels.push(channel);
+    }
+
+    let (timestamps_ms, sample_rate_hz) =
+        calibrate_timestamps_from_runtime(&built_channels, frame_count);
+
+    let mut metadata = SessionMetadata::new(SourceFormat::Tc, VehicleProtocol::Obd2);
+    metadata.sample_rate_hz = Some(sample_rate_hz);
+    let mut session = Session::with_channel_capacity(metadata, timestamps_ms, channel_count);
+    for channel in built_channels {
         session.add_channel(channel)?;
     }
 
     Ok(session)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "bounded positive millisecond timestamps and sample rate calibrated from OBD-II runtime seconds"
+)]
+fn calibrate_timestamps_from_runtime(channels: &[Channel], frame_count: usize) -> (Vec<u32>, f32) {
+    let default_timestamps = || {
+        let mut out = Vec::with_capacity(frame_count);
+        for frame in 0..frame_count {
+            let ts = u32::try_from(frame.saturating_mul(DEFAULT_FRAME_STEP_MS as usize))
+                .unwrap_or(u32::MAX);
+            out.push(ts);
+        }
+        (out, 1.0_f32)
+    };
+
+    if frame_count < 2 {
+        return default_timestamps();
+    }
+
+    // Look for OBD-II PID 0x1F ("Time Since Engine Start" / "Run Time Since Engine Start").
+    let runtime_vals = channels.iter().find_map(|ch| {
+        let low = ch.label().to_ascii_lowercase();
+        let is_runtime = low.contains("time since engine start")
+            || low.contains("run time since engine start")
+            || low.contains("engine run time");
+        if !is_runtime {
+            return None;
+        }
+        match ch.values() {
+            crate::channel::ChannelValues::Numeric(vals) => Some(vals.as_slice()),
+            crate::channel::ChannelValues::Categorical(_) => None,
+        }
+    });
+
+    let Some(vals) = runtime_vals else {
+        return default_timestamps();
+    };
+
+    let mut anchors: Vec<(usize, f64)> = Vec::new();
+    for (idx, opt) in vals.iter().enumerate() {
+        if let Some(v) = opt.map(f64::from)
+            && v.is_finite()
+            && v >= 0.0
+        {
+            if let Some(&(_, prev_s)) = anchors.last()
+                && v < prev_s
+            {
+                // Ignore engine-off reset to 0 near the end of a recording.
+                continue;
+            }
+            anchors.push((idx, v));
+        }
+    }
+
+    if anchors.len() < 2 {
+        return default_timestamps();
+    }
+    let (first_idx, first_s) = anchors[0];
+    let (last_idx, last_s) = anchors[anchors.len() - 1];
+    let span_frames = last_idx.saturating_sub(first_idx);
+    let span_s = last_s - first_s;
+    if span_frames == 0 || span_s <= 0.0 {
+        return default_timestamps();
+    }
+
+    let mean_step_ms = (span_s * 1_000.0) / (span_frames as f64);
+    if !(50.0..=30_000.0).contains(&mean_step_ms) {
+        return default_timestamps();
+    }
+
+    let origin_ms = (first_s * 1_000.0) - (first_idx as f64 * mean_step_ms);
+    let mut timestamps_ms = Vec::with_capacity(frame_count);
+    let mut seg = 0usize;
+    let mut prev_ts = 0u32;
+
+    for i in 0..frame_count {
+        let raw_ms = if i <= first_idx {
+            i as f64 * mean_step_ms
+        } else if i >= last_idx {
+            ((last_s * 1_000.0) - origin_ms) + ((i - last_idx) as f64 * mean_step_ms)
+        } else {
+            while seg + 1 < anchors.len() && anchors[seg + 1].0 < i {
+                seg += 1;
+            }
+            let (a_idx, a_s) = anchors[seg];
+            let (b_idx, b_s) = anchors[seg + 1];
+            let frac = if b_idx > a_idx {
+                (i - a_idx) as f64 / (b_idx - a_idx) as f64
+            } else {
+                0.0
+            };
+            let interp_s = a_s + (b_s - a_s) * frac;
+            (interp_s * 1_000.0) - origin_ms
+        };
+        let clamped = raw_ms.max(0.0).min(f64::from(u32::MAX)).round() as u32;
+        let mono = clamped.max(prev_ts);
+        prev_ts = mono;
+        timestamps_ms.push(mono);
+    }
+
+    let hz = (1_000.0 / mean_step_ms) as f32;
+    (timestamps_ms, hz)
 }
 
 fn parse_block_header(
@@ -484,8 +592,8 @@ fn resolve_string(strings: &[Box<str>], index: u32) -> Result<Option<&str>, TcPa
         })
 }
 
-fn unique_channel_id(
-    session: &Session,
+fn unique_channel_id_in(
+    used_ids: &[String],
     label: &str,
     fallback_idx: usize,
 ) -> Result<ChannelId, ModelError> {
@@ -502,13 +610,13 @@ fn unique_channel_id(
         trimmed.to_owned()
     };
 
-    if session.channel_by_str(&candidate).is_none() {
+    if !used_ids.iter().any(|existing| existing == &candidate) {
         return ChannelId::new(&candidate);
     }
     let mut suffix = 2usize;
     loop {
         let disambiguated = format!("{candidate}_{suffix}");
-        if session.channel_by_str(&disambiguated).is_none() {
+        if !used_ids.iter().any(|existing| existing == &disambiguated) {
             return ChannelId::new(&disambiguated);
         }
         suffix += 1;
