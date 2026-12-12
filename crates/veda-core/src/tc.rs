@@ -349,20 +349,36 @@ fn calibrate_timestamps_from_runtime(channels: &[Channel], frame_count: usize) -
     }
 
     let mean_step_ms = (span_s * 1_000.0) / (span_frames as f64);
-    if !(50.0..=30_000.0).contains(&mean_step_ms) {
+    // Compute median positive per-frame step so multi-minute app pauses do not skew
+    // `sample_rate_hz` or leading/trailing extrapolation.
+    let mut step_samples: Vec<f64> = Vec::new();
+    for pair in anchors.windows(2) {
+        let df = pair[1].0.saturating_sub(pair[0].0);
+        let dt_ms = (pair[1].1 - pair[0].1) * 1_000.0;
+        if df > 0 && dt_ms > 0.0 {
+            step_samples.push(dt_ms / (df as f64));
+        }
+    }
+    step_samples.sort_by(f64::total_cmp);
+    let nominal_step_ms = if step_samples.is_empty() {
+        mean_step_ms
+    } else {
+        step_samples[step_samples.len() / 2]
+    };
+    if !(50.0..=30_000.0).contains(&nominal_step_ms) {
         return default_timestamps();
     }
 
-    let origin_ms = (first_s * 1_000.0) - (first_idx as f64 * mean_step_ms);
+    let origin_ms = (first_s * 1_000.0) - (first_idx as f64 * nominal_step_ms);
     let mut timestamps_ms = Vec::with_capacity(frame_count);
     let mut seg = 0usize;
     let mut prev_ts = 0u32;
 
     for i in 0..frame_count {
         let raw_ms = if i <= first_idx {
-            i as f64 * mean_step_ms
+            i as f64 * nominal_step_ms
         } else if i >= last_idx {
-            ((last_s * 1_000.0) - origin_ms) + ((i - last_idx) as f64 * mean_step_ms)
+            ((last_s * 1_000.0) - origin_ms) + ((i - last_idx) as f64 * nominal_step_ms)
         } else {
             while seg + 1 < anchors.len() && anchors[seg + 1].0 < i {
                 seg += 1;
@@ -383,7 +399,7 @@ fn calibrate_timestamps_from_runtime(channels: &[Channel], frame_count: usize) -
         timestamps_ms.push(mono);
     }
 
-    let hz = (1_000.0 / mean_step_ms) as f32;
+    let hz = (1_000.0 / nominal_step_ms) as f32;
     (timestamps_ms, hz)
 }
 
