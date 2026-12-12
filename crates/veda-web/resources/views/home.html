@@ -1,0 +1,46 @@
+{% extends "veda::layout" %}
+{% block title %}Session Library{% endblock %}
+{% block content %}
+<div class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0 0 0.25rem;font-size:1.25rem;">Diagnostic Sessions</h1>
+      <p class="muted" style="margin:0;">Raw .TC and OBD-II .CSV recordings stored as content-addressed SHA-256 blobs.</p>
+    </div>
+    <a class="btn" href="/sessions/new">Upload .TC or .CSV</a>
+  </div>
+</div>
+
+<div class="panel">
+  {% if sessions %}
+  <table>
+    <thead>
+      <tr>
+        <th>Title</th>
+        <th>File</th>
+        <th>Format</th>
+        <th>Frames</th>
+        <th>Channels</th>
+        <th>Duration</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in sessions %}
+      <tr>
+        <td><a href="/sessions/{{ s.id }}" style="color:var(--accent);text-decoration:none;font-weight:600;">{{ s.title }}</a></td>
+        <td class="mono muted">{{ s.original_filename }}</td>
+        <td class="mono">{{ s.source_format }}</td>
+        <td class="mono">{{ s.frame_count }}</td>
+        <td class="mono">{{ s.channel_count }}</td>
+        <td class="mono">{{ s.duration_label }}</td>
+        <td><a class="btn btn-ghost" href="/sessions/{{ s.id }}">Inspect</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No diagnostic recordings uploaded yet. Upload a .TC or OBD-II .CSV recording to begin.</p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -266,7 +266,7 @@ pub fn parse_csv<R: BufRead>(mut reader: R) -> Result<Session, CsvParseError> {
     let metadata = SessionMetadata::new(SourceFormat::Csv, VehicleProtocol::Obd2);
     let mut session = Session::with_channel_capacity(metadata, timestamps_ms, col_specs.len());
 
-    for ((_, label, unit), col) in col_specs.into_iter().zip(columns.into_iter()) {
+    for ((_, label, unit), col) in col_specs.into_iter().zip(columns) {
         let id = unique_channel_id(&session, &label)?;
         let channel = match col {
             StreamingColumn::Numeric(values) => Channel::numeric(id, &label, unit, values),

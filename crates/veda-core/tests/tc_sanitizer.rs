@@ -37,7 +37,10 @@ fn committed_fixtures_are_sanitized_and_parseable() -> Result<(), Box<dyn std::e
 
         let session = parse_tc(&bytes)?;
         assert!(session.frame_count() > 0);
-        assert!(!session.channels().is_empty());
+        assert!(
+            !session.channels().is_empty(),
+            "expected at least one channel in fixture"
+        );
         checked += 1;
     }
 

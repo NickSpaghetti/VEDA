@@ -1,0 +1,82 @@
+{% extends "veda::layout" %}
+{% block title %}{{ session.title }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
+    <div>
+      <h1 style="margin:0 0 0.25rem;font-size:1.3rem;">{{ session.title }}</h1>
+      <p class="muted mono" style="margin:0;font-size:0.85rem;">
+        {{ session.original_filename }} | {{ session.source_format }} | {{ session.frame_count }} frames | {{ session.channel_count }} channels | {{ session.duration_label }}
+      </p>
+    </div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/csv">Export CSV</a>
+      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/json">Export JSON</a>
+      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/mf4">Export MDF4</a>
+    </div>
+  </div>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h2 style="margin:0 0 0.6rem;font-size:1rem;">Deterministic Summary</h2>
+    <table>
+      <tbody>
+        <tr><td class="muted">Closed-Loop Frames</td><td class="mono">{{ analysis.closed_loop_frames }} / {{ analysis.frame_count }}</td></tr>
+        {% if koeo_map_baro %}
+        <tr><td class="muted">Key-On MAP vs Baro</td><td class="mono">{{ koeo_map_baro }}</td></tr>
+        {% endif %}
+        {% if boost_peak %}
+        <tr><td class="muted">Peak Intake Pressure</td><td class="mono">{{ boost_peak }}</td></tr>
+        {% endif %}
+        {% if frp_peak %}
+        <tr><td class="muted">Peak Fuel Rail Pressure</td><td class="mono">{{ frp_peak }}</td></tr>
+        {% endif %}
+        {% if evap_summary %}
+        <tr><td class="muted">EVAP Purge Off Trim</td><td class="mono">{{ evap_summary }}</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel">
+    <h2 style="margin:0 0 0.6rem;font-size:1rem;">Blob Provenance (SHA-256)</h2>
+    <table>
+      <tbody>
+        <tr><td class="muted">Raw Recording Blob</td><td class="mono" style="font-size:0.78rem;word-break:break-all;">{{ session.raw_sha256 }}</td></tr>
+        <tr><td class="muted">Normalized Columnar Blob</td><td class="mono" style="font-size:0.78rem;word-break:break-all;">{{ session.normalized_sha256 }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h2 style="margin:0 0 0.6rem;font-size:1rem;">Closed-Loop Fuel Trim by Airflow (RPM * MAP)</h2>
+  {% if airflow_bins %}
+  <table>
+    <thead>
+      <tr>
+        <th>Bin</th>
+        <th>Samples</th>
+        <th>Mean STFT</th>
+        <th>Mean LTFT</th>
+        <th>Total Trim</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in airflow_bins %}
+      <tr>
+        <td>{{ b.label }}</td>
+        <td class="mono">{{ b.sample_count }}</td>
+        <td class="mono">{{ b.mean_stft }}</td>
+        <td class="mono">{{ b.mean_ltft }}</td>
+        <td class="mono" style="color:var(--c-trim);font-weight:600;">{{ b.mean_total }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No closed-loop fuel-trim channels detected in this recording.</p>
+  {% endif %}
+</div>
+{% endblock %}

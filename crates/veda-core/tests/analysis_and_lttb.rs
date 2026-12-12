@@ -214,7 +214,7 @@ fn lttb_downsamples_fifty_thousand_points_preserving_endpoints_and_spike() {
     assert!(reduced.windows(2).all(|w| w[0].x < w[1].x));
 
     // Edge cases.
-    assert!(downsample_lttb(&points[..10], 0).is_empty());
+    assert_eq!(downsample_lttb(&points[..10], 0).len(), 0);
     assert_eq!(downsample_lttb(&points[..10], 2).len(), 2);
     assert_eq!(downsample_lttb(&points[..10], 20).len(), 10);
 }

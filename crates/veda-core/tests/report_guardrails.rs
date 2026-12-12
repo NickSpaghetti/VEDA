@@ -85,7 +85,11 @@ fn accepts_evidence_backed_report_matching_raw_session() -> Result<(), Box<dyn s
     let res = validate_report_json(&session, &json, ValidationOptions::new());
     assert!(res.valid, "unexpected violations: {:?}", res.violations);
     assert_eq!(res.checked_anchors, 3);
-    assert!(res.violations.is_empty());
+    assert!(
+        res.violations.is_empty(),
+        "expected no violations: {:?}",
+        res.violations
+    );
 
     // Machine-readable JSON output round-trips cleanly.
     let serialized = serde_json::to_string(&res)?;

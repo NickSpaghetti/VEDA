@@ -1,0 +1,45 @@
+#![forbid(unsafe_code)]
+
+//! Laravel Rust hypermedia web application for VEDA vehicle diagnostics.
+//!
+//! Imports [`veda_core`] directly for in-process `.TC` and `.CSV` parsing,
+//! deterministic telemetry analysis, and open-standard exports (CSV, JSON,
+//! ASAM MDF4). Browser routes follow Carson Gross's hypermedia API design:
+//! HTML pages, Jinja templates, and redirect-after-POST forms with no
+//! general-purpose JSON CRUD API for the UI.
+
+pub mod blobs;
+pub mod handlers;
+pub mod testing;
+
+use laravel::Application;
+use laravel::foundation::ApplicationBuilder;
+use laravel::routing::Router;
+
+#[doc(inline)]
+pub use blobs::{BlobError, BlobStore, MAX_BLOB_BYTES, StoredBlob};
+
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+fn web_routes(route: &mut Router) {
+    route.get("/health", handlers::health);
+    route.get("/", handlers::home);
+    route.get("/vehicles", handlers::vehicles_index);
+    route.post("/vehicles", handlers::vehicles_store);
+    route.get("/sessions/new", handlers::sessions_new);
+    route.post("/sessions", handlers::sessions_store);
+    route.get("/sessions/{id}", handlers::sessions_show);
+    route.get("/sessions/{id}/export/{format}", handlers::sessions_export);
+}
+
+/// Builds the configured VEDA Laravel Rust [`ApplicationBuilder`].
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_migrations(migrations())
+        .with_views(|views, _| {
+            views.namespace("veda", laravel::embed!("resources/views"));
+        })
+        .with_routing(|routing, _| {
+            routing.web(web_routes);
+        })
+}

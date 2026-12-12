@@ -1,0 +1,150 @@
+#![forbid(unsafe_code)]
+
+//! Headless Laravel Rust integration tests for `veda-web`.
+//!
+//! Covers SQLite migrations (`PRAGMA foreign_keys = ON`), hypermedia vehicle
+//! management, `.TC` and `.CSV` upload + content-addressed blob deduplication,
+//! deterministic analysis rendering, and open-standard exports.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use laravel::db;
+use laravel::http::client::Attachment;
+use laravel::testing::prelude::*;
+
+fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("fixtures")
+}
+
+fn shared_test_blob_dir() -> &'static PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let dir = std::env::temp_dir().join(format!("veda_web_test_blobs_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    })
+}
+
+fn test_app() -> Application {
+    veda_web::testing::configure()
+        .with_env(
+            "VEDA_BLOB_DIR",
+            shared_test_blob_dir().to_string_lossy().as_ref(),
+        )
+        .create()
+}
+
+#[laravel::test(app = test_app)]
+async fn health_and_empty_session_library_render_html(app: Application) {
+    app.get("/health").await.assert_ok().assert_see("ok");
+    app.get("/")
+        .await
+        .assert_ok()
+        .assert_see("Diagnostic Sessions")
+        .assert_see("No diagnostic recordings uploaded yet");
+}
+
+#[laravel::test(app = test_app)]
+async fn vehicle_creation_uses_redirect_after_post_and_persists(app: Application) {
+    app.post("/vehicles")
+        .form([
+            ("name", "Track Car"),
+            ("year", "2020"),
+            ("make", "Mazda"),
+            ("model", "Miata"),
+            ("protocol", "obd2"),
+        ])
+        .await
+        .assert_redirect_to("/vehicles");
+
+    app.get("/vehicles")
+        .await
+        .assert_ok()
+        .assert_see("Track Car")
+        .assert_see("2020 Mazda Miata")
+        .assert_see("OBD2");
+}
+
+#[laravel::test(app = test_app)]
+async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
+    app: Application,
+) -> laravel::Result<()> {
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let first_upload = app
+        .post("/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes.clone(), "sample_lsx9.tc"),
+        )
+        .form([("title", "Sanitized LSX9 Pull")])
+        .await;
+    first_upload.assert_redirect_to("/sessions/1");
+
+    app.get("/sessions/1")
+        .await
+        .assert_ok()
+        .assert_see("Sanitized LSX9 Pull")
+        .assert_see("sample_lsx9.tc")
+        .assert_see("Blob Provenance");
+
+    // Re-uploading the identical .TC bytes must deduplicate both raw and normalized blobs.
+    app.post("/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .form([("title", "Duplicate LSX9 Pull")])
+        .await
+        .assert_redirect_to("/sessions/2");
+
+    let blob_count = db::table("telemetry_blobs").count().await?;
+    assert_eq!(blob_count, 3);
+
+    // Upload OBD-II CSV fixture as well.
+    let csv_bytes = fs::read(fixtures_dir().join("sample_obd2.csv"))?;
+    app.post("/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(csv_bytes, "sample_obd2.csv"),
+        )
+        .form([("title", "OBD2 CSV Sample")])
+        .await
+        .assert_redirect_to("/sessions/3");
+
+    app.get("/sessions/3")
+        .await
+        .assert_ok()
+        .assert_see("OBD2 CSV Sample")
+        .assert_see("CSV");
+
+    // Open-standard exports (CSV, JSON, ASAM MDF4) all work from blob storage.
+    app.get("/sessions/1/export/csv")
+        .await
+        .assert_ok()
+        .assert_download("veda-session-1.csv");
+    app.get("/sessions/1/export/json")
+        .await
+        .assert_ok()
+        .assert_download("veda-session-1.json");
+    app.get("/sessions/1/export/mf4")
+        .await
+        .assert_ok()
+        .assert_download("veda-session-1.mf4");
+
+    // Corrupt upload returns 422 hypermedia error without crashing.
+    app.post("/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(b"not a valid tc file".to_vec(), "broken.tc"),
+        )
+        .await
+        .assert_unprocessable()
+        .assert_see("Could not parse .TC recording");
+
+    Ok(())
+}
