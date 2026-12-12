@@ -4,11 +4,13 @@ const baseURL = process.env.VEDA_BASE_URL || "http://127.0.0.1:18082";
 
 export default defineConfig({
   testDir: "./tests",
+  workers: 1,
   timeout: 30_000,
   retries: 0,
   use: {
     baseURL,
-    trace: "off",
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     {

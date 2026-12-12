@@ -3,7 +3,6 @@
     "collect": {
       "numberOfRuns": 1,
       "settings": {
-        "preset": "mobile",
         "throttlingMethod": "simulate"
       }
     },

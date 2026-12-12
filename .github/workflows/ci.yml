@@ -108,3 +108,19 @@ jobs:
 
       - name: Run constrained prod container performance gate (64m RAM, 0.5 CPU, p95 < 50ms)
         run: ./scripts/perf-gate.sh
+
+      - name: Run Playwright desktop & mobile E2E tests against prod container
+        run: make e2e SKIP_BUILD=1
+
+      - name: Run Lighthouse CI mobile audit (performance >= 95, accessibility >= 95, CLS = 0)
+        run: make lighthouse SKIP_BUILD=1
+
+      - name: Upload E2E and Lighthouse artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: e2e-and-lighthouse-reports
+          path: |
+            e2e/test-results
+            e2e/.lighthouseci
+          if-no-files-found: ignore

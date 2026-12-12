@@ -21,6 +21,7 @@ DEFAULT_PLATFORM := $(if $(filter aarch64 arm64,$(HOST_ARCH)),linux/arm64,linux/
 DOCKER_PLATFORM ?= ${DEFAULT_PLATFORM}
 SKIP_BUILD ?= 0
 DEV_DEP := $(if $(filter 1 true,$(SKIP_BUILD)),,build-dev)
+PROD_DEP := $(if $(filter 1 true,$(SKIP_BUILD)),,build)
 
 UID := $(shell id -u)
 GID := $(shell id -g)
@@ -169,7 +170,7 @@ ci: no-regex contracts-check fmt-check lint test audit ## Run the full local CI 
 perf-gate: build ## Verify prod container under --memory=64m --cpus=0.5 (VmHWM <= 48MB, oha p95 < 50ms)
 	@./scripts/perf-gate.sh
 
-e2e: build ## Run Playwright desktop and mobile E2E tests in Docker against the prod container
+e2e: ${PROD_DEP} ## Run Playwright desktop and mobile E2E tests in Docker against the prod container
 	@DATA_DIR=$$(mktemp -d /tmp/veda-e2e-XXXXXX); \
 	mkdir -p "$$DATA_DIR/blobs"; touch "$$DATA_DIR/veda.sqlite"; chmod -R a+rwX "$$DATA_DIR"; \
 	docker run --rm -v "$$DATA_DIR:/data" -e APP_ENV=local -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local migrate --force; \
@@ -178,7 +179,7 @@ e2e: build ## Run Playwright desktop and mobile E2E tests in Docker against the 
 	for _ in $$(seq 1 40); do curl -fsS http://127.0.0.1:18082/health >/dev/null 2>&1 && break; sleep 0.25; done; \
 	docker run --rm --network host -v "$(CURDIR):/work" -w /work/e2e -e VEDA_BASE_URL=http://127.0.0.1:18082 mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'npm install --no-audit --no-fund && npx playwright test'
 
-lighthouse: build ## Run Lighthouse CI mobile audit (performance >= 95, CLS = 0) against the prod container
+lighthouse: ${PROD_DEP} ## Run Lighthouse CI mobile audit (performance >= 95, CLS = 0) against the prod container
 	@DATA_DIR=$$(mktemp -d /tmp/veda-lhci-XXXXXX); \
 	mkdir -p "$$DATA_DIR/blobs"; touch "$$DATA_DIR/veda.sqlite"; chmod -R a+rwX "$$DATA_DIR"; \
 	docker run --rm -v "$$DATA_DIR:/data" -e APP_ENV=local -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local migrate --force; \
@@ -186,7 +187,7 @@ lighthouse: build ## Run Lighthouse CI mobile audit (performance >= 95, CLS = 0)
 	trap "docker stop $$CID >/dev/null 2>&1 || true; rm -rf $$DATA_DIR" EXIT; \
 	for _ in $$(seq 1 40); do curl -fsS http://127.0.0.1:18083/health >/dev/null 2>&1 && break; sleep 0.25; done; \
 	curl -fsS -X POST http://127.0.0.1:18083/api/v1/sessions -F "title=LHCI Session" -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" >/dev/null; \
-	docker run --rm --network host -v "$(CURDIR)/e2e:/work" -w /work mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'npx --yes @lhci/cli@0.14.0 autorun --config=lighthouserc.json --collect.url=http://127.0.0.1:18083/ --collect.url=http://127.0.0.1:18083/sessions/1'
+	docker run --rm --network host -v "$(CURDIR)/e2e:/work" -w /work mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'CHROME_PATH=$$(find /ms-playwright -path "*/chrome-linux/chrome" | head -n 1) npx --yes @lhci/cli@0.14.0 autorun --config=lighthouserc.json --collect.chromePath="$$CHROME_PATH" --collect.settings.chromeFlags="--no-sandbox --headless=new --disable-gpu" --collect.url=http://127.0.0.1:18083/ --collect.url=http://127.0.0.1:18083/sessions/1 --collect.url=http://127.0.0.1:18083/inspector'
 
 ##@ Applications
 

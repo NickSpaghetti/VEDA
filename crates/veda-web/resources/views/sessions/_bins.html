@@ -4,6 +4,7 @@
     <div class="wb-bin-switch" role="tablist" aria-label="Diagnostic bin grouping">
       <button
         type="button"
+        role="tab"
         class="wb-mini-tab {% if bins_mode == 'airflow' %}is-active{% endif %}"
         hx-get="/sessions/{{ session_id }}/bins?by=airflow"
         hx-target="#bins-panel"
@@ -11,6 +12,7 @@
       >Airflow</button>
       <button
         type="button"
+        role="tab"
         class="wb-mini-tab {% if bins_mode == 'map' %}is-active{% endif %}"
         hx-get="/sessions/{{ session_id }}/bins?by=map"
         hx-target="#bins-panel"
@@ -18,6 +20,7 @@
       >MAP</button>
       <button
         type="button"
+        role="tab"
         class="wb-mini-tab {% if bins_mode == 'rpm' %}is-active{% endif %}"
         hx-get="/sessions/{{ session_id }}/bins?by=rpm"
         hx-target="#bins-panel"
