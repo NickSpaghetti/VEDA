@@ -1,0 +1,313 @@
+{% extends "veda::layout" %}
+{% block title %}Settings{% endblock %}
+{% block head_extra %}
+<style>
+  .set-grid {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .set-nav {
+    background: var(--island-muted);
+    border-radius: 12px;
+    padding: 12px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: sticky;
+    top: 12px;
+  }
+  .set-search {
+    margin-bottom: 6px !important;
+    font-size: 0.8rem !important;
+    padding: 0.48rem 0.65rem !important;
+  }
+  .set-cat {
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 500;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .set-cat:hover { background: var(--surface-inset); color: var(--text); }
+  .set-cat.is-active { background: var(--island); color: var(--text); font-weight: 600; }
+
+  .set-main {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .set-section {
+    background: var(--island);
+    border-radius: 12px;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .set-section-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .set-section-head h2 {
+    margin: 0;
+    font-size: 0.96rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .set-section-head p {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text-2);
+  }
+  .set-row {
+    background: var(--surface-inset);
+    border-radius: 9px;
+    padding: 12px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .set-row-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .set-row-title {
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .set-row-desc {
+    font-size: 0.77rem;
+    color: var(--text-2);
+    line-height: 1.42;
+  }
+  .set-privacy {
+    font-size: 0.73rem;
+    color: var(--text-3);
+    margin-top: 2px;
+  }
+  .set-ctrl {
+    flex-shrink: 0;
+    min-width: 150px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+  }
+  .set-ctrl select {
+    margin-bottom: 0;
+    width: auto;
+    min-width: 150px;
+    background: var(--island);
+  }
+  .set-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    cursor: pointer;
+    font-size: 0.8rem;
+    color: var(--text);
+  }
+  .set-check input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .set-badge {
+    font-size: 0.7rem;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .set-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 10px;
+  }
+  @media (max-width: 760px) {
+    .set-grid { grid-template-columns: 1fr; }
+    .set-nav { position: static; }
+    .set-row { flex-direction: column; align-items: flex-start; }
+    .set-ctrl { width: 100%; justify-content: flex-start; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<form method="post" action="/settings" id="settings-form">
+  <div class="set-grid">
+    <!-- Left Searchable Category Sidebar Island -->
+    <aside class="set-nav" aria-label="Settings categories">
+      <input
+        type="search"
+        id="settings-filter"
+        class="set-search"
+        placeholder="Search settings..."
+        aria-label="Search settings"
+      >
+      <a href="#sec-workbench" class="set-cat is-active">Workbench Defaults</a>
+      <a href="#sec-privacy" class="set-cat">Privacy &amp; VIN Detection</a>
+      <a href="#sec-plugins" class="set-cat">Plugins &amp; Add-ons</a>
+    </aside>
+
+    <!-- Right Grouped Preferences Island -->
+    <div class="set-main">
+      <div id="set-saved-banner" class="alert" style="display:none;margin-bottom:0;">
+        Settings saved.
+      </div>
+
+      <section class="set-section" id="sec-workbench" data-setting-group>
+        <div class="set-section-head">
+          <h2>Workbench Defaults</h2>
+          <p>Choose how charts, reading registers, and pressure readouts open by default.</p>
+        </div>
+
+        <div class="set-row" data-setting-item="register plain english shop tech">
+          <div class="set-row-info">
+            <span class="set-row-title">Default Reading Register</span>
+            <span class="set-row-desc">Plain English spells out every sensor with zero abbreviations. Shop Tech uses quantitative PIDs and units.</span>
+          </div>
+          <div class="set-ctrl">
+            <select name="default_register" aria-label="Default Reading Register">
+              <option value="technical" {% if settings.default_register != "plain" %}selected{% endif %}>Shop Tech</option>
+              <option value="plain" {% if settings.default_register == "plain" %}selected{% endif %}>Plain English</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="set-row" data-setting-item="finding window brackets wash off highlight">
+          <div class="set-row-info">
+            <span class="set-row-title">Finding Window Highlight</span>
+            <span class="set-row-desc">Choose how selected diagnostic windows are marked across synchronized waveform lanes.</span>
+          </div>
+          <div class="set-ctrl">
+            <select name="default_window_mode" aria-label="Finding Window Highlight">
+              <option value="brackets" {% if settings.default_window_mode == "brackets" %}selected{% endif %}>Brackets</option>
+              <option value="wash" {% if settings.default_window_mode == "wash" %}selected{% endif %}>Subtle Wash</option>
+              <option value="off" {% if settings.default_window_mode == "off" %}selected{% endif %}>Off</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="set-row" data-setting-item="spec bands normal range fuel trim">
+          <div class="set-row-info">
+            <span class="set-row-title">Show Normal Spec Bands</span>
+            <span class="set-row-desc">Draws a subtle neutral normal operating band (-5% to +5%) directly behind Fuel Trim traces.</span>
+          </div>
+          <div class="set-ctrl">
+            <label class="set-check">
+              <input type="checkbox" name="default_spec_bands" value="1" {% if settings.default_spec_bands %}checked{% endif %}>
+              <span>Enabled</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="set-row" data-setting-item="map pressure absolute gauge boost vacuum">
+          <div class="set-row-info">
+            <span class="set-row-title">Intake MAP Pressure Display</span>
+            <span class="set-row-desc">Show raw absolute kilopascals or barometric-relative gauge pressure (vacuum / boost psi).</span>
+          </div>
+          <div class="set-ctrl">
+            <select name="default_map_mode" aria-label="Intake MAP Pressure Display">
+              <option value="abs" {% if settings.default_map_mode != "gauge" %}selected{% endif %}>Absolute (kPa)</option>
+              <option value="gauge" {% if settings.default_map_mode == "gauge" %}selected{% endif %}>Gauge (Boost / Vacuum)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-section" id="sec-privacy" data-setting-group>
+        <div class="set-section-head">
+          <h2>Privacy &amp; VIN Detection</h2>
+          <p>All core parsing and VIN decoding runs 100% offline. Raw VINs are never stored in plaintext.</p>
+        </div>
+
+        <div class="set-row" data-setting-item="vin auto vehicle create match offline hmac">
+          <div class="set-row-info">
+            <span class="set-row-title">Auto-Detect &amp; Create Vehicles from Embedded VINs</span>
+            <span class="set-row-desc">When uploading a .TC or .CSV without picking a vehicle, VEDA decodes Make and Model Year offline and matches or creates the vehicle using a keyed HMAC-SHA256 fingerprint.</span>
+            <span class="set-privacy">100% offline. Plaintext VINs are discarded after hashing and never included in sanitized exports.</span>
+          </div>
+          <div class="set-ctrl">
+            <label class="set-check">
+              <input type="checkbox" name="auto_vehicle_from_vin" value="1" {% if settings.auto_vehicle_from_vin %}checked{% endif %}>
+              <span>Enabled</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section class="set-section" id="sec-plugins" data-setting-group>
+        <div class="set-section-head">
+          <h2>Plugins &amp; Add-ons</h2>
+          <p>Optional community and network-backed extensions live outside VEDA core and are strictly opt-in.</p>
+        </div>
+
+        {% for p in plugins %}
+        <div class="set-row" data-setting-item="plugin {{ p.name | lower }} {{ p.category | lower }} {{ p.description | lower }}">
+          <div class="set-row-info">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span class="set-row-title">{{ p.name }}</span>
+              <span class="set-badge mono">{{ p.category }}</span>
+            </div>
+            <span class="set-row-desc">{{ p.description }}</span>
+            <span class="set-privacy">{{ p.privacy_note }}</span>
+          </div>
+          <div class="set-ctrl">
+            {% if p.installed %}
+            <label class="set-check">
+              <input type="checkbox" name="{{ p.setting_key }}" value="1" {% if p.enabled %}checked{% endif %}>
+              <span>{% if p.enabled %}Enabled{% else %}Opt-in{% endif %}</span>
+            </label>
+            {% else %}
+            <span class="set-badge mono">Coming Soon</span>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      </section>
+
+      <div class="set-actions">
+        <button type="submit" class="btn">Save Settings</button>
+      </div>
+    </div>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("saved") === "1") {
+    const b = document.getElementById("set-saved-banner");
+    if (b) b.style.display = "block";
+  }
+  const input = document.getElementById("settings-filter");
+  if (input) {
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      document.querySelectorAll("[data-setting-item]").forEach((row) => {
+        const hay = (row.dataset.settingItem || "") + " " + row.textContent.toLowerCase();
+        row.style.display = !q || hay.includes(q) ? "" : "none";
+      });
+    });
+  }
+})();
+</script>
+{% endblock %}

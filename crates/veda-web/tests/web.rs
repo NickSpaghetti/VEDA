@@ -494,3 +494,61 @@ async fn binary_inspector_playground_and_session_inspection_work(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
+    app: Application,
+) -> laravel::Result<()> {
+    // 1. Settings page renders and saves preferences via redirect-after-POST.
+    app.get("/settings")
+        .await
+        .assert_ok()
+        .assert_see("Plugins &amp; Add-ons")
+        .assert_see("NHTSA vPIC Partial-VIN Enricher");
+
+    app.post("/settings")
+        .form([
+            ("auto_vehicle_from_vin", "1"),
+            ("default_register", "plain"),
+            ("default_window_mode", "wash"),
+            ("default_spec_bands", "1"),
+            ("default_map_mode", "gauge"),
+        ])
+        .await
+        .assert_redirect();
+
+    // 2. Uploading a .TC containing a valid VIN auto-creates a 2017 Ford vehicle offline.
+    let tc_with_vin =
+        veda_core::inspect::build_tc_draft(&veda_core::inspect::TcDraftSpec::starter_pii_demo());
+    app.post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_with_vin.clone(), "with_vin_1.tc"),
+        )
+        .form([("title", "VIN Auto Create 1")])
+        .await
+        .assert_created();
+
+    app.get("/vehicles")
+        .await
+        .assert_ok()
+        .assert_see("2017 Ford");
+
+    // 3. Uploading a second recording with the same VIN reuses the existing vehicle (no duplicate).
+    app.post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_with_vin, "with_vin_2.tc"),
+        )
+        .form([("title", "VIN Auto Match 2")])
+        .await
+        .assert_created();
+
+    let vehicles_html = app.get("/vehicles").await.assert_ok().text();
+    assert_eq!(
+        vehicles_html.matches("<strong>2017 Ford</strong>").count(),
+        1
+    );
+
+    Ok(())
+}

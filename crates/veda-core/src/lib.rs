@@ -83,6 +83,7 @@ pub mod tc;
 pub mod tc_sanitize;
 pub mod unit;
 pub mod validate;
+pub mod vin;
 
 #[doc(inline)]
 pub use analysis::{
