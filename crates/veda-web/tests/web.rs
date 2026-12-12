@@ -184,3 +184,66 @@ async fn data_api_v1_endpoints_honor_openapi_contract(app: Application) -> larav
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel::Result<()> {
+    // Embedded uPlot and HTMX assets are served cleanly offline.
+    app.get("/assets/uplot.min.js").await.assert_ok();
+    app.get("/assets/uplot.min.css").await.assert_ok();
+    app.get("/assets/htmx.min.js").await.assert_ok();
+
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let created = app
+        .post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .form([("title", "Workbench Chart Test")])
+        .await;
+    created.assert_created();
+    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+
+    // Read-only viewport LTTB series endpoint returns numeric lanes, minimap, and regions.
+    let series = app
+        .get(format!(
+            "/sessions/{session_id}/series?start=0&end=4&max_points=128"
+        ))
+        .await;
+    series
+        .assert_ok()
+        .assert_json_path("total_frames", 5)
+        .assert_json_path("view_start_frame", 0)
+        .assert_json_path("view_end_frame", 4);
+    let body = series.json();
+    assert!(
+        !body["lanes"].as_array().is_none_or(Vec::is_empty),
+        "expected at least one uPlot lane"
+    );
+    assert_eq!(body["timestamps_s"].as_array().map(Vec::len), Some(5));
+
+    // HTMX Hypermedia fragment endpoints for diagnostic bins and sidebar tabs.
+    app.get(format!("/sessions/{session_id}/bins?by=airflow"))
+        .await
+        .assert_ok()
+        .assert_see("Airflow bins");
+    app.get(format!("/sessions/{session_id}/bins?by=map"))
+        .await
+        .assert_ok()
+        .assert_see("MAP bins");
+    app.get(format!("/sessions/{session_id}/bins?by=rpm"))
+        .await
+        .assert_ok()
+        .assert_see("RPM bins");
+
+    app.get(format!("/sessions/{session_id}/sidebar?tab=channels"))
+        .await
+        .assert_ok()
+        .assert_see("Filter channels");
+    app.get(format!("/sessions/{session_id}/sidebar?tab=scatter"))
+        .await
+        .assert_ok()
+        .assert_see("Diagnostic Scatter");
+
+    Ok(())
+}

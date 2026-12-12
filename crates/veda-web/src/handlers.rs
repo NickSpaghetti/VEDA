@@ -5,19 +5,40 @@
 
 use std::io::Cursor;
 
-use laravel::axum::extract::Path as RoutePath;
+use laravel::axum::extract::{Path as RoutePath, Query};
 use laravel::axum::http::{HeaderValue, StatusCode, header};
 use laravel::db::{self, FromRow, Values, col};
 use laravel::http::{IntoResponse, Response, UploadedFile};
 use laravel::prelude::*;
 use laravel::view::View;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use veda_core::{
     FrameIndex, Session, SessionAnalysis, analyze_session, export_csv_string, export_json_string,
     export_mdf4, parse_csv, parse_tc,
 };
 
 use crate::blobs::{BlobStore, MAX_BLOB_BYTES};
+use crate::charts::{
+    SeriesQuery, build_chart_series, build_highlights, list_channel_summaries, select_trim_bins,
+};
+
+const UPLOT_JS: &str = include_str!("../resources/static/uplot.min.js");
+const UPLOT_CSS: &str = include_str!("../resources/static/uplot.min.css");
+const HTMX_JS: &str = include_str!("../resources/static/htmx.min.js");
+
+/// Query parameters for `GET /sessions/{id}/bins`.
+#[derive(Debug, Default, Deserialize)]
+pub struct BinsQuery {
+    /// Grouping axis: `airflow` (default), `map`, or `rpm`.
+    pub by: Option<String>,
+}
+
+/// Query parameters for `GET /sessions/{id}/sidebar`.
+#[derive(Debug, Default, Deserialize)]
+pub struct SidebarQuery {
+    /// Sidebar tab: `report` (default), `channels`, or `scatter`.
+    pub tab: Option<String>,
+}
 
 #[derive(Debug, FromRow)]
 struct VehicleRow {
@@ -99,6 +120,7 @@ struct TrimBinView {
     mean_stft: String,
     mean_ltft: String,
     mean_total: String,
+    anomaly: bool,
 }
 
 #[laravel::input]
@@ -124,6 +146,33 @@ pub struct UploadSessionInput {
 /// Health check endpoint for container orchestration.
 pub async fn health() -> &'static str {
     "ok"
+}
+
+/// Serves embedded `uPlot` 1.6.31 minified JavaScript.
+pub async fn asset_uplot_js() -> Response {
+    static_asset_response("application/javascript; charset=utf-8", UPLOT_JS)
+}
+
+/// Serves embedded `uPlot` 1.6.31 minified CSS.
+pub async fn asset_uplot_css() -> Response {
+    static_asset_response("text/css; charset=utf-8", UPLOT_CSS)
+}
+
+/// Serves embedded `htmx` 2.0.4 minified JavaScript.
+pub async fn asset_htmx_js() -> Response {
+    static_asset_response("application/javascript; charset=utf-8", HTMX_JS)
+}
+
+fn static_asset_response(content_type: &'static str, body: &'static str) -> Response {
+    let mut response = Response::new(laravel::axum::body::Body::from(body));
+    let _ = response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    let _ = response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
 }
 
 /// Versioned Data API health check (`GET /api/v1/health`).
@@ -435,12 +484,151 @@ async fn ingest_session_upload(
     }))
 }
 
-/// Renders a single diagnostic session with deterministic analysis and SHA-256 blob hashes.
+/// Renders a single diagnostic session workbench with synchronized `uPlot`
+/// multi-channel charts, deterministic findings, and HTMX diagnostic bin views.
 ///
 /// # Errors
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on query failure.
 pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<View> {
+    let (row, session, analysis) = load_session_and_analysis(id).await?;
+    let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
+    let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
+
+    let session_view = SessionDetailView {
+        id: row.id,
+        title: row.title,
+        original_filename: row.original_filename,
+        source_format: row.source_format.to_ascii_uppercase(),
+        frame_count: row.frame_count,
+        channel_count: row.channel_count,
+        duration_label: format_duration_ms(row.duration_ms),
+        raw_sha256,
+        normalized_sha256,
+    };
+
+    let highlights = build_highlights(&session, &analysis);
+    let channels = list_channel_summaries(&session);
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
+    let airflow_bins = map_trim_bins(raw_bins);
+    let summary_text = build_deterministic_summary(&analysis);
+    let baro_label = analysis
+        .koeo_map_baro
+        .as_ref()
+        .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
+
+    Ok(view(
+        "veda::sessions.show",
+        data! {
+            session => session_view,
+            analysis => analysis,
+            summary_text => summary_text,
+            baro_label => baro_label,
+            highlights => highlights,
+            channels => channels,
+            bins_mode => "airflow",
+            bins_title => bins_title,
+            bins_unit => bins_unit,
+            airflow_bins => airflow_bins,
+        },
+    ))
+}
+
+/// Returns viewport-aware LTTB downsampled numeric series JSON strictly for
+/// `uPlot` canvas rendering (`GET /sessions/{id}/series`).
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
+pub async fn sessions_series(
+    RoutePath(id): RoutePath<i64>,
+    Query(query): Query<SeriesQuery>,
+) -> laravel::Result<Response> {
+    let (_row, session, analysis) = load_session_and_analysis(id).await?;
+    let payload = build_chart_series(&session, &analysis, &query);
+    Ok(json_response(StatusCode::OK, &payload))
+}
+
+/// Returns a Hypermedia HTML fragment for diagnostic fuel-trim bins swapped via
+/// HTMX (`GET /sessions/{id}/bins?by=airflow|map|rpm`).
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
+pub async fn sessions_bins(
+    RoutePath(id): RoutePath<i64>,
+    Query(query): Query<BinsQuery>,
+) -> laravel::Result<View> {
+    let (_row, _session, analysis) = load_session_and_analysis(id).await?;
+    let mode = query.by.as_deref().unwrap_or("airflow");
+    let normalized_mode = match mode {
+        "map" => "map",
+        "rpm" => "rpm",
+        _ => "airflow",
+    };
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, normalized_mode);
+    let airflow_bins = map_trim_bins(raw_bins);
+
+    Ok(view(
+        "veda::sessions._bins",
+        data! {
+            session_id => id,
+            bins_mode => normalized_mode,
+            bins_title => bins_title,
+            bins_unit => bins_unit,
+            airflow_bins => airflow_bins,
+        },
+    ))
+}
+
+/// Returns a Hypermedia HTML fragment for the workbench left sidebar tab
+/// swapped via HTMX (`GET /sessions/{id}/sidebar?tab=report|channels|scatter`).
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
+pub async fn sessions_sidebar(
+    RoutePath(id): RoutePath<i64>,
+    Query(query): Query<SidebarQuery>,
+) -> laravel::Result<View> {
+    let (_row, session, analysis) = load_session_and_analysis(id).await?;
+    let active_tab = match query.tab.as_deref() {
+        Some("channels") => "channels",
+        Some("scatter") => "scatter",
+        _ => "report",
+    };
+
+    let highlights = build_highlights(&session, &analysis);
+    let channels = list_channel_summaries(&session);
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
+    let airflow_bins = map_trim_bins(raw_bins);
+    let summary_text = build_deterministic_summary(&analysis);
+    let baro_label = analysis
+        .koeo_map_baro
+        .as_ref()
+        .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
+
+    Ok(view(
+        "veda::sessions._sidebar",
+        data! {
+            session_id => id,
+            active_tab => active_tab,
+            analysis => analysis,
+            summary_text => summary_text,
+            baro_label => baro_label,
+            highlights => highlights,
+            channels => channels,
+            bins_mode => "airflow",
+            bins_title => bins_title,
+            bins_unit => bins_unit,
+            airflow_bins => airflow_bins,
+        },
+    ))
+}
+
+async fn load_session_and_analysis(
+    id: i64,
+) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
     let row = db::table("diagnostic_sessions")
         .select([
             "id",
@@ -460,66 +648,66 @@ pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<Vie
         .or_abort(404)?;
 
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
-    let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
     let analysis_sha256 = lookup_blob_sha256(row.analysis_blob_id).await?;
-    let analysis_bytes = BlobStore::from_env().get(&analysis_sha256)?;
+    let store = BlobStore::from_env();
+    let raw_bytes = store.get(&raw_sha256)?;
+    let session = if row.source_format.eq_ignore_ascii_case("csv") {
+        parse_csv(Cursor::new(&raw_bytes))?
+    } else {
+        parse_tc(&raw_bytes)?
+    };
+    let analysis_bytes = store.get(&analysis_sha256)?;
     let analysis: SessionAnalysis = serde_json::from_slice(&analysis_bytes)?;
 
-    let session_view = SessionDetailView {
-        id: row.id,
-        title: row.title,
-        original_filename: row.original_filename,
-        source_format: row.source_format.to_ascii_uppercase(),
-        frame_count: row.frame_count,
-        channel_count: row.channel_count,
-        duration_label: format_duration_ms(row.duration_ms),
-        raw_sha256,
-        normalized_sha256,
-    };
+    Ok((row, session, analysis))
+}
 
-    let koeo_map_baro = analysis.koeo_map_baro.as_ref().map(|p| {
-        format!(
-            "MAP {:.1} kPa vs Baro {:.1} kPa (delta {:.1} kPa, n={})",
-            p.primary_mean, p.reference_mean, p.abs_delta, p.sample_count
-        )
-    });
-    let boost_peak = analysis
-        .boost_peak
-        .as_ref()
-        .map(|p| format!("{:.1} kPa at frame {}", p.value, p.frame.as_usize()));
-    let frp_peak = analysis
-        .frp_peak
-        .as_ref()
-        .map(|p| format!("{:.0} kPa at frame {}", p.value, p.frame.as_usize()));
-    let evap_summary = analysis.evap_correlation.as_ref().and_then(|ev| {
-        ev.purge_off_mean_total
-            .map(|off| format!("{off:+.1}% (n={})", ev.purge_off_samples))
-    });
-
-    let airflow_bins: Vec<TrimBinView> = analysis
-        .trim_by_airflow
-        .iter()
+fn map_trim_bins(bins: &[veda_core::TrimBin]) -> Vec<TrimBinView> {
+    bins.iter()
         .map(|b| TrimBinView {
             label: b.label.to_string(),
             sample_count: b.sample_count,
-            mean_stft: format!("{:+.1}%", b.mean_stft),
-            mean_ltft: format!("{:+.1}%", b.mean_ltft),
+            mean_stft: format!("{:+.1}", b.mean_stft),
+            mean_ltft: format!("{:+.1}", b.mean_ltft),
             mean_total: format!("{:+.1}%", b.mean_total),
+            anomaly: b.mean_total.abs() >= 10.0,
         })
-        .collect();
+        .collect()
+}
 
-    Ok(view(
-        "veda::sessions.show",
-        data! {
-            session => session_view,
-            analysis => analysis,
-            koeo_map_baro => koeo_map_baro,
-            boost_peak => boost_peak,
-            frp_peak => frp_peak,
-            evap_summary => evap_summary,
-            airflow_bins => airflow_bins,
-        },
-    ))
+fn build_deterministic_summary(analysis: &SessionAnalysis) -> String {
+    let mut parts = Vec::new();
+    if let Some(first) = analysis.trim_by_airflow.first() {
+        parts.push(format!(
+            "Total fuel trim averages {:+.1}% in {} ({} closed-loop frames)",
+            first.mean_total, first.label, first.sample_count
+        ));
+    }
+    if let Some(last) = analysis.trim_by_airflow.last()
+        && analysis.trim_by_airflow.len() > 1
+    {
+        parts.push(format!(
+            "and shifts to {:+.1}% in {}",
+            last.mean_total, last.label
+        ));
+    }
+    if let Some(koeo) = &analysis.koeo_map_baro {
+        parts.push(format!(
+            "KOEO MAP ({:.1} kPa) tracks Baro ({:.1} kPa, delta {:.1} kPa)",
+            koeo.primary_mean, koeo.reference_mean, koeo.abs_delta
+        ));
+    }
+    if let Some(frp) = &analysis.frp_peak {
+        parts.push(format!("Peak FRP {:.0} kPa", frp.value));
+    }
+    if parts.is_empty() {
+        format!(
+            "Parsed {} frames ({} closed-loop). Select any channel lane to inspect waveforms and scrub timestamps.",
+            analysis.frame_count, analysis.closed_loop_frames
+        )
+    } else {
+        format!("{}.", parts.join(". "))
+    }
 }
 
 /// Exports a stored diagnostic session in an open standard format (`csv`, `json`, or `mf4`).

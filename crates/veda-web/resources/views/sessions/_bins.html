@@ -1,0 +1,54 @@
+<section id="bins-panel" class="wb-bins">
+  <div class="wb-bins-head">
+    <span class="wb-section-label">{{ bins_title }}</span>
+    <div class="wb-bin-switch" role="tablist" aria-label="Diagnostic bin grouping">
+      <button
+        type="button"
+        class="wb-mini-tab {% if bins_mode == 'airflow' %}is-active{% endif %}"
+        hx-get="/sessions/{{ session_id }}/bins?by=airflow"
+        hx-target="#bins-panel"
+        hx-swap="outerHTML"
+      >Airflow</button>
+      <button
+        type="button"
+        class="wb-mini-tab {% if bins_mode == 'map' %}is-active{% endif %}"
+        hx-get="/sessions/{{ session_id }}/bins?by=map"
+        hx-target="#bins-panel"
+        hx-swap="outerHTML"
+      >MAP</button>
+      <button
+        type="button"
+        class="wb-mini-tab {% if bins_mode == 'rpm' %}is-active{% endif %}"
+        hx-get="/sessions/{{ session_id }}/bins?by=rpm"
+        hx-target="#bins-panel"
+        hx-swap="outerHTML"
+      >RPM</button>
+    </div>
+  </div>
+  {% if airflow_bins %}
+  <table class="wb-bins-table">
+    <thead>
+      <tr>
+        <th>Bin</th>
+        <th class="num">n</th>
+        <th class="num">STFT</th>
+        <th class="num">LTFT</th>
+        <th class="num">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in airflow_bins %}
+      <tr>
+        <td class="mono wb-bin-label">{{ b.label }}</td>
+        <td class="mono num muted">{{ b.sample_count }}</td>
+        <td class="mono num">{{ b.mean_stft }}</td>
+        <td class="mono num">{{ b.mean_ltft }}</td>
+        <td class="mono num {% if b.anomaly %}wb-anomaly{% endif %}">{{ b.mean_total }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted wb-empty-note">No closed-loop fuel-trim channels detected in this recording.</p>
+  {% endif %}
+</section>

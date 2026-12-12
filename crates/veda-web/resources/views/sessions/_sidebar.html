@@ -1,0 +1,92 @@
+{% if active_tab == "channels" %}
+<div class="wb-channels-tab">
+  <input
+    type="search"
+    class="wb-channel-filter"
+    placeholder="Filter channels..."
+    aria-label="Filter channels"
+    oninput="window.vedaWorkbench && window.vedaWorkbench.filterChannelList(this.value)"
+  >
+  <ul class="wb-channel-list" id="wb-channel-list">
+    {% for ch in channels %}
+    <li class="wb-channel-row" data-channel-search="{{ ch.label | lower }} {{ ch.id | lower }}">
+      <label class="wb-channel-check">
+        <input
+          type="checkbox"
+          value="{{ ch.id }}"
+          {% if ch.active %}checked{% endif %}
+          onchange="window.vedaWorkbench && window.vedaWorkbench.toggleChannel('{{ ch.id }}', this.checked)"
+        >
+        <span class="wb-channel-name">{{ ch.label }}</span>
+        <span class="mono dim wb-channel-range">{{ ch.min_label }} to {{ ch.max_label }} {{ ch.unit }}</span>
+      </label>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% elif active_tab == "scatter" %}
+<div class="wb-scatter-tab">
+  <div class="wb-bins-head">
+    <span class="wb-section-label">Diagnostic Scatter</span>
+    <span class="mono dim" style="font-size:0.74rem;">Total Trim vs Airflow</span>
+  </div>
+  <div class="wb-scatter-wrap">
+    <canvas id="veda-scatter-canvas" width="280" height="240"></canvas>
+  </div>
+  <p id="veda-scatter-readout" class="mono muted" style="font-size:0.76rem;margin:0.5rem 0 0;">
+    Hover or click a point to inspect closed-loop trim distribution.
+  </p>
+</div>
+<script>
+  if (window.vedaWorkbench) { window.vedaWorkbench.renderScatter(); }
+</script>
+{% else %}
+<div class="wb-report-tab">
+  <div class="wb-summary-box">
+    <div class="wb-summary-meta">
+      <span class="wb-section-label">Summary</span>
+      <span class="mono dim">
+        CL {{ analysis.closed_loop_frames }}/{% if analysis.frame_count %}{{ analysis.frame_count }}{% else %}0{% endif %}
+        {% if baro_label %}  {{ baro_label }}{% endif %}
+      </span>
+    </div>
+    <p class="wb-summary-text">{{ summary_text }}</p>
+  </div>
+
+  <div class="wb-findings-head">
+    <span class="wb-section-label">Findings</span>
+    <span class="mono dim">{{ highlights | length }} deterministic</span>
+  </div>
+
+  <div class="wb-findings-list">
+    {% for item in highlights %}
+    <button
+      type="button"
+      class="wb-finding {% if loop.first %}is-selected{% endif %}"
+      data-start-frame="{{ item.start_frame }}"
+      data-end-frame="{{ item.end_frame }}"
+      onclick="window.vedaWorkbench && window.vedaWorkbench.selectWindow({{ item.start_frame }}, {{ item.end_frame }}, this)"
+    >
+      <div class="wb-finding-top">
+        <span class="wb-finding-title">{{ item.title }}</span>
+        <span class="mono {% if item.anomaly %}wb-anomaly{% else %}muted{% endif %}">{{ item.metric }}</span>
+      </div>
+      <p class="wb-finding-detail">{{ item.detail }}</p>
+      <span class="mono dim wb-finding-frames">{{ item.frame_caption }}</span>
+    </button>
+    {% endfor %}
+  </div>
+
+  {% include "veda::sessions._bins" %}
+
+  {% if raw_sha256 %}
+  <details class="wb-provenance">
+    <summary class="wb-section-label">Blob Provenance (SHA-256)</summary>
+    <div class="mono dim" style="font-size:0.68rem;word-break:break-all;margin-top:0.35rem;">
+      <div>Raw: {{ raw_sha256 }}</div>
+      <div>Normalized: {{ normalized_sha256 }}</div>
+    </div>
+  </details>
+  {% endif %}
+</div>
+{% endif %}

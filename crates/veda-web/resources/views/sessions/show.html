@@ -1,82 +1,1415 @@
 {% extends "veda::layout" %}
 {% block title %}{{ session.title }}{% endblock %}
-{% block content %}
-<div class="panel">
-  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;">
-    <div>
-      <h1 style="margin:0 0 0.25rem;font-size:1.3rem;">{{ session.title }}</h1>
-      <p class="muted mono" style="margin:0;font-size:0.85rem;">
-        {{ session.original_filename }} | {{ session.source_format }} | {{ session.frame_count }} frames | {{ session.channel_count }} channels | {{ session.duration_label }}
-      </p>
+{% block head_extra %}
+<link rel="stylesheet" href="/assets/uplot.min.css">
+<script src="/assets/htmx.min.js" defer></script>
+<script src="/assets/uplot.min.js" defer></script>
+<style>
+  .wb-app {
+    display: grid;
+    grid-template-rows: 44px minmax(0, 1fr) 48px;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+  }
+  .wb-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0 1rem;
+    background: var(--surface-1);
+    border-bottom: 1px solid var(--hairline);
+    min-width: 0;
+  }
+  .wb-toolbar-left {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .wb-meta-line {
+    font-size: 0.8rem;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wb-meta-file {
+    color: var(--text);
+    font-weight: 600;
+    margin-right: 0.55rem;
+  }
+  .wb-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    flex-shrink: 0;
+  }
+  .wb-status-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--c-trim);
+    margin-right: 0.35rem;
+    vertical-align: middle;
+  }
+  .wb-export-menu {
+    position: relative;
+  }
+  .wb-export-menu summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 0.32rem 0.7rem;
+    font-size: 0.8rem;
+    color: var(--text);
+    background: var(--surface-2);
+    border-radius: 4px;
+  }
+  .wb-export-menu summary::-webkit-details-marker { display: none; }
+  .wb-export-pop {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 4px);
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: 4px;
+    padding: 0.3rem;
+    min-width: 148px;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .wb-export-pop a, .wb-export-pop button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--text);
+    border: 0;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.8rem;
+    text-decoration: none;
+    cursor: pointer;
+    border-radius: 3px;
+  }
+  .wb-export-pop a:hover, .wb-export-pop button:hover {
+    background: var(--surface-active);
+  }
+  .wb-body {
+    display: grid;
+    grid-template-columns: 336px minmax(0, 1fr);
+    min-height: 0;
+  }
+  .wb-sidebar {
+    background: var(--surface-1);
+    border-right: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.65rem 0.75rem;
+    gap: 0.65rem;
+  }
+  .wb-seg-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    background: var(--bg);
+    padding: 3px;
+    border-radius: 5px;
+    gap: 3px;
+  }
+  .wb-seg-btn {
+    background: transparent;
+    color: var(--text-2);
+    border: 0;
+    border-radius: 4px;
+    padding: 0.38rem 0.4rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .wb-seg-btn.is-active {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .wb-summary-box {
+    background: var(--surface-2);
+    border-radius: 5px;
+    padding: 0.65rem 0.75rem;
+    margin-bottom: 0.7rem;
+  }
+  .wb-summary-meta, .wb-findings-head, .wb-bins-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+    font-size: 0.72rem;
+    white-space: nowrap;
+  }
+  .wb-section-label {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-2);
+    letter-spacing: 0.02em;
+  }
+  .wb-summary-text {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--text);
+    line-height: 1.45;
+  }
+  .wb-findings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-bottom: 0.75rem;
+  }
+  .wb-finding {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    color: var(--text);
+    border: 0;
+    border-radius: 5px;
+    padding: 0.55rem 0.65rem;
+    cursor: pointer;
+  }
+  .wb-finding:hover {
+    background: var(--surface-2);
+  }
+  .wb-finding.is-selected {
+    background: var(--surface-2);
+  }
+  .wb-finding-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.8rem;
+  }
+  .wb-finding-title {
+    font-weight: 600;
+  }
+  .wb-finding-detail {
+    margin: 0.2rem 0 0.25rem;
+    font-size: 0.76rem;
+    color: var(--text-2);
+    line-height: 1.38;
+  }
+  .wb-finding-frames {
+    font-size: 0.72rem;
+  }
+  .wb-anomaly {
+    color: var(--c-trim);
+    font-weight: 600;
+  }
+  .wb-bins {
+    margin-top: auto;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--hairline);
+  }
+  .wb-bin-switch {
+    display: inline-flex;
+    gap: 2px;
+    background: var(--bg);
+    padding: 2px;
+    border-radius: 4px;
+  }
+  .wb-mini-tab {
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.7rem;
+    padding: 0.18rem 0.42rem;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  .wb-mini-tab.is-active {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .wb-bins-table {
+    font-size: 0.72rem;
+    table-layout: auto;
+  }
+  .wb-bins-table th, .wb-bins-table td {
+    padding: 0.24rem 0.16rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .wb-bins-table th.num, .wb-bins-table td.num {
+    text-align: right;
+  }
+  .wb-bin-label {
+    white-space: nowrap;
+  }
+  .wb-empty-note {
+    font-size: 0.78rem;
+    margin: 0.4rem 0 0;
+  }
+  .wb-channel-filter {
+    margin-bottom: 0.55rem;
+    font-size: 0.8rem;
+  }
+  .wb-channel-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .wb-channel-check {
+    display: grid;
+    grid-template-columns: 16px 1fr;
+    gap: 0.2rem 0.5rem;
+    align-items: center;
+    padding: 0.35rem 0.45rem;
+    border-radius: 4px;
+    cursor: pointer;
+    margin: 0;
+  }
+  .wb-channel-check:hover { background: var(--surface-2); }
+  .wb-channel-check input {
+    width: 14px;
+    height: 14px;
+    margin: 0;
+  }
+  .wb-channel-name {
+    color: var(--text);
+    font-size: 0.79rem;
+    font-weight: 500;
+  }
+  .wb-channel-range {
+    grid-column: 2;
+    font-size: 0.71rem;
+  }
+  .wb-scatter-wrap {
+    background: var(--bg);
+    border: 1px solid var(--hairline);
+    border-radius: 4px;
+    padding: 0.35rem;
+  }
+  .wb-scatter-wrap canvas {
+    width: 100%;
+    height: 230px;
+    display: block;
+  }
+  .wb-charts-col {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--bg);
+  }
+  .wb-hud {
+    position: absolute;
+    z-index: 30;
+    pointer-events: none;
+    min-width: 218px;
+    max-width: 270px;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    padding: 0.45rem 0.6rem;
+    font-size: 0.74rem;
+    color: var(--text);
+    display: none;
+  }
+  .wb-hud.is-visible { display: block; }
+  .wb-hud-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding-bottom: 0.3rem;
+    margin-bottom: 0.3rem;
+    border-bottom: 1px solid var(--hairline);
+    font-size: 0.72rem;
+  }
+  .wb-hud-pin {
+    font-size: 0.64rem;
+    letter-spacing: 0.05em;
+    color: var(--accent);
+    text-transform: uppercase;
+    font-weight: 700;
+  }
+  .wb-hud-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.12rem 0;
+  }
+  .wb-hud-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    color: var(--text-2);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wb-hud-val {
+    font-weight: 600;
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .wb-ctx-menu {
+    position: fixed;
+    z-index: 60;
+    min-width: 215px;
+    background: var(--surface-2);
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    padding: 0.28rem;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .wb-ctx-menu.is-open { display: flex; }
+  .wb-ctx-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.78rem;
+    padding: 0.38rem 0.55rem;
+    border-radius: 3px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .wb-ctx-item:hover { background: var(--surface-active); }
+  .wb-ctx-kbd {
+    font-size: 0.68rem;
+    color: var(--text-2);
+  }
+  .wb-ctx-sep {
+    height: 1px;
+    background: var(--hairline);
+    margin: 0.2rem 0.35rem;
+  }
+  .wb-ruler {
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px 0 46px;
+    border-bottom: 1px solid var(--hairline);
+    font-size: 0.72rem;
+    color: var(--text-2);
+    background: var(--bg);
+  }
+  .wb-regions-track {
+    position: relative;
+    height: 26px;
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: center;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .wb-regions-label {
+    width: 46px;
+    flex-shrink: 0;
+    font-size: 0.64rem;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    padding-left: 8px;
+    text-transform: uppercase;
+  }
+  .wb-regions-bar {
+    position: relative;
+    flex: 1;
+    height: 100%;
+  }
+  .wb-region-chip {
+    position: absolute;
+    top: 3px;
+    height: 19px;
+    border: 0;
+    border-radius: 3px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 0.69rem;
+    padding: 0 6px;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+  }
+  .wb-region-chip.is-anomaly {
+    background: rgba(205, 172, 8, 0.18);
+    color: var(--c-trim);
+  }
+  .wb-lanes {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .wb-lane {
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .wb-lane-head {
+    height: 24px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px 0 46px;
+    font-size: 0.76rem;
+    background: var(--bg);
+  }
+  .wb-lane-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .wb-lane-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .wb-lane-val {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .wb-lane-stats {
+    font-size: 0.72rem;
+    color: var(--text-2);
+  }
+  .wb-lane-plot {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    position: relative;
+  }
+  .uplot .u-legend { display: none; }
+  .wb-footer {
+    display: grid;
+    grid-template-columns: 336px minmax(0, 1fr);
+    background: var(--surface-1);
+    border-top: 1px solid var(--hairline);
+    align-items: center;
+  }
+  .wb-cursor-meta {
+    padding: 0 0.85rem;
+    font-size: 0.76rem;
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    border-right: 1px solid var(--hairline);
+    height: 100%;
+    align-items: center;
+  }
+  .wb-minimap-wrap {
+    position: relative;
+    height: 100%;
+    padding: 4px 12px 4px 46px;
+    cursor: ew-resize;
+  }
+  .wb-minimap-wrap canvas {
+    width: 100%;
+    height: 38px;
+    display: block;
+  }
+  @media (max-width: 900px) {
+    .wb-app { grid-template-rows: auto auto auto; height: auto; overflow: visible; }
+    .wb-toolbar { flex-wrap: wrap; padding: 0.45rem 0.75rem; gap: 0.5rem; }
+    .wb-toolbar-left { width: 100%; }
+    .wb-toolbar-right { width: 100%; justify-content: flex-start; flex-wrap: wrap; }
+    .wb-body { grid-template-columns: 1fr; }
+    .wb-sidebar { border-right: 0; border-bottom: 1px solid var(--hairline); }
+    .wb-lane { min-height: 165px; }
+    .wb-footer { grid-template-columns: 1fr; }
+    .wb-cursor-meta { border-right: 0; border-bottom: 1px solid var(--hairline); padding: 0.45rem 0.75rem; }
+  }
+</style>
+{% endblock %}
+
+{% block shell %}
+<div class="wb-app" id="veda-workbench" data-session-id="{{ session.id }}">
+  <header class="wb-toolbar no-print">
+    <div class="wb-toolbar-left">
+      <a class="brand" href="/">VEDA</a>
+      <div class="wb-meta-line mono">
+        <span class="wb-meta-file">{{ session.original_filename }}</span>
+        <span>{{ session.frame_count }} frames</span>
+        <span> / {{ session.channel_count }} ch</span>
+        <span> / {{ session.duration_label }}</span>
+        <span> / {{ session.source_format }}</span>
+      </div>
     </div>
-    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/csv">Export CSV</a>
-      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/json">Export JSON</a>
-      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/export/mf4">Export MDF4</a>
+    <div class="wb-toolbar-right">
+      <a class="btn btn-ghost" href="/">Sessions</a>
+      <button type="button" class="btn btn-ghost" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
+      <button type="button" class="btn btn-ghost" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
+      <details class="wb-export-menu">
+        <summary>Export</summary>
+        <div class="wb-export-pop">
+          <a href="/sessions/{{ session.id }}/export/csv">Download CSV</a>
+          <a href="/sessions/{{ session.id }}/export/json">Download JSON</a>
+          <a href="/sessions/{{ session.id }}/export/mf4">Download MDF4</a>
+          <button type="button" onclick="window.print()">Print Report</button>
+        </div>
+      </details>
+      <button type="button" class="btn btn-ghost" onclick="toggleTheme()">Theme</button>
     </div>
-  </div>
-</div>
+  </header>
 
-<div class="grid-2">
-  <div class="panel">
-    <h2 style="margin:0 0 0.6rem;font-size:1rem;">Deterministic Summary</h2>
-    <table>
-      <tbody>
-        <tr><td class="muted">Closed-Loop Frames</td><td class="mono">{{ analysis.closed_loop_frames }} / {{ analysis.frame_count }}</td></tr>
-        {% if koeo_map_baro %}
-        <tr><td class="muted">Key-On MAP vs Baro</td><td class="mono">{{ koeo_map_baro }}</td></tr>
-        {% endif %}
-        {% if boost_peak %}
-        <tr><td class="muted">Peak Intake Pressure</td><td class="mono">{{ boost_peak }}</td></tr>
-        {% endif %}
-        {% if frp_peak %}
-        <tr><td class="muted">Peak Fuel Rail Pressure</td><td class="mono">{{ frp_peak }}</td></tr>
-        {% endif %}
-        {% if evap_summary %}
-        <tr><td class="muted">EVAP Purge Off Trim</td><td class="mono">{{ evap_summary }}</td></tr>
-        {% endif %}
-      </tbody>
-    </table>
+  <div class="wb-body">
+    <aside class="wb-sidebar" aria-label="Diagnostic summary and controls">
+      <div class="wb-seg-tabs" role="tablist" aria-label="Workbench sidebar tabs">
+        <button
+          type="button"
+          class="wb-seg-btn is-active"
+          data-tab="report"
+          hx-get="/sessions/{{ session.id }}/sidebar?tab=report"
+          hx-target="#sidebar-body"
+          onclick="window.vedaWorkbench && window.vedaWorkbench.setActiveSidebarTab(this)"
+        >Report</button>
+        <button
+          type="button"
+          class="wb-seg-btn"
+          data-tab="channels"
+          hx-get="/sessions/{{ session.id }}/sidebar?tab=channels"
+          hx-target="#sidebar-body"
+          onclick="window.vedaWorkbench && window.vedaWorkbench.setActiveSidebarTab(this)"
+        >Channels</button>
+        <button
+          type="button"
+          class="wb-seg-btn"
+          data-tab="scatter"
+          hx-get="/sessions/{{ session.id }}/sidebar?tab=scatter"
+          hx-target="#sidebar-body"
+          onclick="window.vedaWorkbench && window.vedaWorkbench.setActiveSidebarTab(this)"
+        >Scatter</button>
+      </div>
+
+      <div id="sidebar-body">
+        {% set session_id = session.id %}
+        {% set active_tab = "report" %}
+        {% set raw_sha256 = session.raw_sha256 %}
+        {% set normalized_sha256 = session.normalized_sha256 %}
+        {% include "veda::sessions._sidebar" %}
+      </div>
+    </aside>
+
+    <section class="wb-charts-col" id="wb-charts-col" aria-label="Synchronized multi-channel telemetry charts">
+      <div class="wb-ruler mono" id="wb-time-ruler"></div>
+      <div class="wb-regions-track">
+        <span class="wb-regions-label mono">REGIONS</span>
+        <div class="wb-regions-bar" id="wb-regions-bar"></div>
+      </div>
+      <div class="wb-lanes" id="wb-lanes"></div>
+      <div class="wb-hud" id="wb-hud" role="status" aria-live="polite"></div>
+    </section>
   </div>
 
-  <div class="panel">
-    <h2 style="margin:0 0 0.6rem;font-size:1rem;">Blob Provenance (SHA-256)</h2>
-    <table>
-      <tbody>
-        <tr><td class="muted">Raw Recording Blob</td><td class="mono" style="font-size:0.78rem;word-break:break-all;">{{ session.raw_sha256 }}</td></tr>
-        <tr><td class="muted">Normalized Columnar Blob</td><td class="mono" style="font-size:0.78rem;word-break:break-all;">{{ session.normalized_sha256 }}</td></tr>
-      </tbody>
-    </table>
+  <div class="wb-ctx-menu" id="wb-ctx-menu" role="menu" aria-label="Waveform oscilloscope options">
+    <button type="button" class="wb-ctx-item" id="wb-ctx-pin" role="menuitem">
+      <span id="wb-ctx-pin-label">Pin crosshair here</span>
+      <span class="mono wb-ctx-kbd">Click</span>
+    </button>
+    <button type="button" class="wb-ctx-item" id="wb-ctx-prev" role="menuitem">
+      <span>Step previous frame</span>
+      <span class="mono wb-ctx-kbd">Left / h</span>
+    </button>
+    <button type="button" class="wb-ctx-item" id="wb-ctx-next" role="menuitem">
+      <span>Step next frame</span>
+      <span class="mono wb-ctx-kbd">Right / l</span>
+    </button>
+    <div class="wb-ctx-sep"></div>
+    <button type="button" class="wb-ctx-item" id="wb-ctx-hud" role="menuitem">
+      <span id="wb-ctx-hud-label">Hide floating readout</span>
+      <span class="mono wb-ctx-kbd">T</span>
+    </button>
+    <button type="button" class="wb-ctx-item" id="wb-ctx-reset" role="menuitem">
+      <span>Reset zoom</span>
+      <span class="mono wb-ctx-kbd">Dbl-click</span>
+    </button>
   </div>
-</div>
 
-<div class="panel">
-  <h2 style="margin:0 0 0.6rem;font-size:1rem;">Closed-Loop Fuel Trim by Airflow (RPM * MAP)</h2>
-  {% if airflow_bins %}
-  <table>
-    <thead>
-      <tr>
-        <th>Bin</th>
-        <th>Samples</th>
-        <th>Mean STFT</th>
-        <th>Mean LTFT</th>
-        <th>Total Trim</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for b in airflow_bins %}
-      <tr>
-        <td>{{ b.label }}</td>
-        <td class="mono">{{ b.sample_count }}</td>
-        <td class="mono">{{ b.mean_stft }}</td>
-        <td class="mono">{{ b.mean_ltft }}</td>
-        <td class="mono" style="color:var(--c-trim);font-weight:600;">{{ b.mean_total }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% else %}
-  <p class="muted">No closed-loop fuel-trim channels detected in this recording.</p>
-  {% endif %}
+  <footer class="wb-footer">
+    <div class="wb-cursor-meta mono" id="wb-cursor-meta">
+      <span id="wb-cursor-frame">F0 / {{ session.frame_count }}</span>
+      <span class="muted" id="wb-cursor-detail">0.0s</span>
+    </div>
+    <div class="wb-minimap-wrap" id="wb-minimap-wrap" title="Drag to pan or scrub timeline">
+      <canvas id="wb-minimap-canvas"></canvas>
+    </div>
+  </footer>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const rootEl = document.getElementById("veda-workbench");
+  if (!rootEl) return;
+  const sessionId = rootEl.dataset.sessionId;
+  const chartsColEl = document.getElementById("wb-charts-col");
+  const lanesEl = document.getElementById("wb-lanes");
+  const hudEl = document.getElementById("wb-hud");
+  const hudToggleBtn = document.getElementById("wb-hud-toggle");
+  const ctxMenuEl = document.getElementById("wb-ctx-menu");
+  const ctxPinBtn = document.getElementById("wb-ctx-pin");
+  const ctxPinLabel = document.getElementById("wb-ctx-pin-label");
+  const ctxPrevBtn = document.getElementById("wb-ctx-prev");
+  const ctxNextBtn = document.getElementById("wb-ctx-next");
+  const ctxHudBtn = document.getElementById("wb-ctx-hud");
+  const ctxHudLabel = document.getElementById("wb-ctx-hud-label");
+  const ctxResetBtn = document.getElementById("wb-ctx-reset");
+  const rulerEl = document.getElementById("wb-time-ruler");
+  const regionsBarEl = document.getElementById("wb-regions-bar");
+  const cursorFrameEl = document.getElementById("wb-cursor-frame");
+  const cursorDetailEl = document.getElementById("wb-cursor-detail");
+  const minimapCanvas = document.getElementById("wb-minimap-canvas");
+  const minimapWrap = document.getElementById("wb-minimap-wrap");
+
+  const urlPinParam = (() => {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("pin");
+      return raw !== null && /^\d+$/.test(raw) ? Number(raw) : null;
+    } catch (_) {
+      return null;
+    }
+  })();
+
+  const state = {
+    payload: null,
+    plots: [],
+    valEls: [],
+    selectedChannels: null,
+    viewStart: null,
+    viewEnd: null,
+    selectedWindow: null,
+    sync: null,
+    fetching: false,
+    hudEnabled: true,
+    hoverIdx: null,
+    pinnedIdx: null,
+    contextIdx: null,
+    initialPinFrame: urlPinParam,
+  };
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function formatVal(val, unit) {
+    if (val === null || val === undefined || Number.isNaN(val)) return "n/a";
+    const abs = Math.abs(val);
+    let str;
+    if (unit === "%") str = (val >= 0 ? "+" : "") + val.toFixed(1) + "%";
+    else if (abs >= 1000) str = Math.round(val).toLocaleString();
+    else if (abs < 10) str = val.toFixed(3).replace(/0+$/, "").replace(/\.$/, "");
+    else str = val.toFixed(1);
+    return unit && unit !== "%" ? `${str} ${unit}` : str;
+  }
+
+  async function fetchSeries() {
+    if (state.fetching) return;
+    state.fetching = true;
+    try {
+      const params = new URLSearchParams();
+      const width = Math.max(320, lanesEl.clientWidth || 960);
+      params.set("max_points", String(Math.min(1800, Math.max(256, Math.round(width * 1.1)))));
+      if (state.viewStart !== null) params.set("start", String(state.viewStart));
+      if (state.viewEnd !== null) params.set("end", String(state.viewEnd));
+      if (state.selectedChannels && state.selectedChannels.length > 0) {
+        params.set("channels", state.selectedChannels.join(","));
+      }
+      const res = await fetch(`/sessions/${sessionId}/series?${params.toString()}`);
+      if (!res.ok) return;
+      state.payload = await res.json();
+      if (!state.selectedChannels) {
+        state.selectedChannels = state.payload.lanes.map((l) => l.id);
+      }
+      if (!state.selectedWindow) {
+        const firstFinding = document.querySelector(".wb-finding.is-selected");
+        if (firstFinding) {
+          state.selectedWindow = {
+            startFrame: Number(firstFinding.dataset.startFrame),
+            endFrame: Number(firstFinding.dataset.endFrame),
+          };
+        }
+      }
+      if (state.initialPinFrame !== null && state.payload.frames.length > 0) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < state.payload.frames.length; i++) {
+          const d = Math.abs(state.payload.frames[i] - state.initialPinFrame);
+          if (d < bestDist) { bestDist = d; bestIdx = i; }
+        }
+        state.pinnedIdx = bestIdx;
+        state.initialPinFrame = null;
+      } else {
+        state.pinnedIdx = null;
+      }
+      renderAll();
+    } finally {
+      state.fetching = false;
+    }
+  }
+
+  function destroyPlots() {
+    for (const p of state.plots) {
+      try { p.destroy(); } catch (_) {}
+    }
+    state.plots = [];
+    state.valEls = [];
+    lanesEl.innerHTML = "";
+  }
+
+  function renderRuler() {
+    const p = state.payload;
+    if (!p || p.frames.length === 0) return;
+    const ticks = 6;
+    const parts = [];
+    for (let i = 0; i < ticks; i++) {
+      const idx = Math.round((i * (p.frames.length - 1)) / (ticks - 1));
+      const f = p.frames[idx];
+      const s = p.timestamps_s[idx];
+      parts.push(`<span>F${f}  ${Math.round(s)}s</span>`);
+    }
+    rulerEl.innerHTML = parts.join("");
+  }
+
+  function renderRegions() {
+    const p = state.payload;
+    regionsBarEl.innerHTML = "";
+    if (!p || p.timestamps_s.length < 2) return;
+    const xMin = p.timestamps_s[0];
+    const xMax = p.timestamps_s[p.timestamps_s.length - 1];
+    const span = Math.max(0.001, xMax - xMin);
+    for (const r of p.regions) {
+      if (r.end_s < xMin || r.start_s > xMax) continue;
+      const leftPct = Math.max(0, ((r.start_s - xMin) / span) * 100);
+      const rightPct = Math.min(100, ((r.end_s - xMin) / span) * 100);
+      const widthPct = Math.max(4.5, rightPct - leftPct);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wb-region-chip mono" + (r.anomaly ? " is-anomaly" : "");
+      btn.style.left = `${leftPct}%`;
+      btn.style.width = `${widthPct}%`;
+      btn.textContent = r.label;
+      btn.title = `${r.label} (F${r.start_frame}-${r.end_frame})`;
+      btn.onclick = () => {
+        state.selectedWindow = { startFrame: r.start_frame, endFrame: r.end_frame };
+        for (const plot of state.plots) plot.redraw(false);
+      };
+      regionsBarEl.appendChild(btn);
+    }
+  }
+
+  function windowSeconds() {
+    const p = state.payload;
+    const w = state.selectedWindow;
+    if (!p || !w || p.frames.length === 0) return null;
+    let sTime = null;
+    let eTime = null;
+    for (let i = 0; i < p.frames.length; i++) {
+      if (sTime === null && p.frames[i] >= w.startFrame) sTime = p.timestamps_s[i];
+      if (p.frames[i] <= w.endFrame) eTime = p.timestamps_s[i];
+    }
+    if (sTime === null || eTime === null || eTime < sTime) return null;
+    return [sTime, eTime];
+  }
+
+  function updateCursorMeta(idx) {
+    const p = state.payload;
+    if (!p || idx === null || idx === undefined || idx < 0 || idx >= p.frames.length) return;
+    const f = p.frames[idx];
+    const sec = p.timestamps_s[idx];
+    const cl = p.closed_loop[idx] ? "CL" : "OL";
+    const rpm = p.rpm[idx];
+    cursorFrameEl.textContent = `F${f} / ${p.total_frames}`;
+    const rpmPart = rpm !== null && rpm !== undefined ? `  ${Math.round(rpm)} rpm` : "";
+    cursorDetailEl.textContent = `${Math.round(sec)}s  ${cl}${rpmPart}`;
+    p.lanes.forEach((lane, i) => {
+      const el = state.valEls[i];
+      if (el) el.textContent = formatVal(lane.values[idx], lane.unit);
+    });
+  }
+
+  function renderHud(idx, isPinned) {
+    const p = state.payload;
+    if (!hudEl || !state.hudEnabled || !p || idx === null || idx === undefined || idx < 0 || idx >= p.frames.length || state.plots.length === 0) {
+      if (hudEl) hudEl.classList.remove("is-visible");
+      return;
+    }
+    const f = p.frames[idx];
+    const sec = p.timestamps_s[idx];
+    const cl = p.closed_loop[idx] ? "CL" : "OL";
+    const rpm = p.rpm[idx];
+    const rpmText = rpm !== null && rpm !== undefined ? `  ${Math.round(rpm)} rpm` : "";
+    const pinBadge = isPinned ? `<span class="wb-hud-pin">Pinned</span>` : "";
+
+    const rows = p.lanes.map((lane) => {
+      const color = cssVar(lane.color_var) || cssVar("--accent");
+      const val = lane.values[idx];
+      const text = val === null || val === undefined ? "gap" : formatVal(val, lane.unit);
+      const shortLabel = lane.label.replace("Intake Manifold Absolute Pressure", "Intake MAP").replace("Equivalence Ratio (Lambda) (B1-S1)", "Lambda B1-S1");
+      return (
+        `<div class="wb-hud-row">` +
+          `<span class="wb-hud-label"><span class="wb-lane-dot" style="background:${color};"></span>${shortLabel}</span>` +
+          `<span class="mono wb-hud-val">${text}</span>` +
+        `</div>`
+      );
+    }).join("");
+
+    hudEl.innerHTML =
+      `<div class="wb-hud-head mono">` +
+        `<span>F${f}  ${sec.toFixed(1)}s  ${cl}${rpmText}</span>` +
+        pinBadge +
+      `</div>` +
+      rows;
+    hudEl.classList.add("is-visible");
+
+    // Position HUD cleanly beside the crosshair, auto-flipping left near right edge.
+    const xMin = p.timestamps_s[0];
+    const xMax = p.timestamps_s[p.timestamps_s.length - 1];
+    const span = Math.max(0.001, xMax - xMin);
+    const colW = chartsColEl.clientWidth || 900;
+    const plotLeft = 46;
+    const plotW = Math.max(100, colW - plotLeft - 12);
+    const xPosCss = plotLeft + ((p.timestamps_s[idx] - xMin) / span) * plotW;
+    const hudW = hudEl.offsetWidth || 236;
+    const preferRight = xPosCss + 14 + hudW < colW - 12;
+    const left = preferRight ? xPosCss + 14 : Math.max(plotLeft + 8, xPosCss - hudW - 14);
+    hudEl.style.left = `${Math.round(left)}px`;
+    hudEl.style.top = "82px";
+  }
+
+  function closeContextMenu() {
+    if (ctxMenuEl) ctxMenuEl.classList.remove("is-open");
+  }
+
+  function openContextMenu(clientX, clientY, idx) {
+    if (!ctxMenuEl || !state.payload) return;
+    state.contextIdx = idx;
+    const frameLabel = idx !== null && idx !== undefined && state.payload.frames[idx] !== undefined
+      ? `F${state.payload.frames[idx]}`
+      : "here";
+    ctxPinLabel.textContent = state.pinnedIdx !== null ? "Unpin crosshair" : `Pin crosshair at ${frameLabel}`;
+    ctxHudLabel.textContent = state.hudEnabled ? "Hide floating readout" : "Show floating readout";
+    ctxMenuEl.classList.add("is-open");
+    const menuW = ctxMenuEl.offsetWidth || 220;
+    const menuH = ctxMenuEl.offsetHeight || 180;
+    const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, clientX));
+    const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, clientY));
+    ctxMenuEl.style.left = `${x}px`;
+    ctxMenuEl.style.top = `${y}px`;
+  }
+
+  function setPinnedIdx(idx) {
+    const p = state.payload;
+    if (!p || p.frames.length === 0) return;
+    if (idx === null) {
+      state.pinnedIdx = null;
+      for (const plot of state.plots) plot.redraw(false);
+      renderHud(state.hoverIdx, false);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(p.frames.length - 1, idx));
+    state.pinnedIdx = clamped;
+    updateCursorMeta(clamped);
+    for (const plot of state.plots) plot.redraw(false);
+    renderHud(clamped, true);
+  }
+
+  function stepFrame(delta) {
+    const p = state.payload;
+    if (!p || p.frames.length === 0) return;
+    const base = state.pinnedIdx !== null
+      ? state.pinnedIdx
+      : (state.hoverIdx !== null ? state.hoverIdx : p.frames.length - 1);
+    setPinnedIdx(base + delta);
+  }
+
+  function renderLanes() {
+    destroyPlots();
+    const p = state.payload;
+    if (!p || !window.uPlot || p.lanes.length === 0) return;
+
+    state.sync = uPlot.sync("veda-lanes");
+    const hairline = cssVar("--hairline");
+    const text2 = cssVar("--text-2");
+    const washColor = cssVar("--wash");
+    const cursorColor = cssVar("--cursor-line");
+    const plotWidth = Math.max(320, lanesEl.clientWidth || 900);
+    const availH = lanesEl.clientHeight > 200 ? lanesEl.clientHeight : Math.max(520, window.innerHeight - 146);
+    const laneHeight = Math.max(110, Math.floor(availH / p.lanes.length) - 25);
+
+    p.lanes.forEach((lane, laneIdx) => {
+      const traceColor = cssVar(lane.color_var) || cssVar("--accent");
+      const laneBox = document.createElement("div");
+      laneBox.className = "wb-lane";
+
+      const head = document.createElement("div");
+      head.className = "wb-lane-head";
+      const valSpanId = `wb-lane-val-${laneIdx}`;
+      const rangeParts = [];
+      if (lane.min !== null) rangeParts.push(`min ${formatVal(lane.min, "")}`);
+      if (lane.max !== null) rangeParts.push(`max ${formatVal(lane.max, "")}`);
+      head.innerHTML =
+        `<span class="wb-lane-title">` +
+          `<span class="wb-lane-dot" style="background:${traceColor};"></span>` +
+          `<span>${lane.label}</span>` +
+          `<span class="mono wb-lane-val" id="${valSpanId}"></span>` +
+        `</span>` +
+        `<span class="mono wb-lane-stats">${rangeParts.join("   ")}</span>`;
+
+      const plotHost = document.createElement("div");
+      plotHost.className = "wb-lane-plot";
+      laneBox.appendChild(head);
+      laneBox.appendChild(plotHost);
+      lanesEl.appendChild(laneBox);
+
+      const valEl = head.querySelector(`#${valSpanId}`);
+      state.valEls.push(valEl);
+      const lastFinite = [...lane.values].reverse().find((v) => v !== null);
+      if (valEl) valEl.textContent = formatVal(lastFinite, lane.unit);
+
+      const opts = {
+        width: plotWidth,
+        height: laneHeight,
+        padding: [8, 12, 8, 0],
+        legend: { show: false },
+        cursor: {
+          sync: { key: state.sync.key, setSeries: false },
+          y: false,
+          drag: { x: true, y: false, uni: 50 },
+          points: { size: 6, fill: traceColor, stroke: cssVar("--bg"), width: 1.5 },
+        },
+        scales: {
+          x: { time: false },
+          y: {
+            auto: true,
+            range: (u, min, max) => {
+              let lo = min;
+              let hi = max;
+              if (lane.baseline) {
+                lo = Math.min(lo, lane.baseline.value);
+                hi = Math.max(hi, lane.baseline.value);
+              }
+              if (lo === hi) return [lo - 1, hi + 1];
+              const pad = (hi - lo) * 0.12;
+              return [lo - pad, hi + pad];
+            },
+          },
+        },
+        axes: [
+          { show: false },
+          {
+            size: 46,
+            stroke: text2,
+            font: '11px ui-monospace, "SF Mono", Menlo, monospace',
+            grid: { stroke: hairline, width: 1 },
+            ticks: { show: false },
+            splits: (u, axisIdx, min, max) => [min, (min + max) / 2, max],
+            values: (u, vals) => vals.map((v) => {
+              if (Math.abs(v) >= 1000) return `${(v / 1000).toFixed(0)}k`;
+              if (Math.abs(v) < 5) return v.toFixed(1);
+              return String(Math.round(v));
+            }),
+          },
+        ],
+        series: [
+          {},
+          {
+            label: lane.label,
+            stroke: traceColor,
+            width: 1.8,
+            spanGaps: false,
+            points: { show: false },
+          },
+        ],
+        hooks: {
+          draw: [
+            (u) => {
+              const ctx = u.ctx;
+              const { left, top, width, height } = u.bbox;
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(left, top, width, height);
+              ctx.clip();
+
+              // Selected finding neutral wash strictly inside waveform plot area.
+              const win = windowSeconds();
+              if (win) {
+                const x0 = Math.max(left, u.valToPos(win[0], "x", true));
+                const x1 = Math.min(left + width, u.valToPos(win[1], "x", true));
+                if (x1 > x0) {
+                  ctx.fillStyle = washColor;
+                  ctx.fillRect(x0, top, x1 - x0, height);
+                }
+              }
+
+              // Physical reference baseline (dashed).
+              if (lane.baseline) {
+                const yPos = u.valToPos(lane.baseline.value, "y", true);
+                if (yPos >= top && yPos <= top + height) {
+                  ctx.strokeStyle = cursorColor;
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([4, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(left, yPos);
+                  ctx.lineTo(left + width, yPos);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+
+                  ctx.fillStyle = text2;
+                  ctx.font = '11px ui-monospace, "SF Mono", Menlo, monospace';
+                  ctx.textAlign = "right";
+                  ctx.fillText(lane.baseline.label, left + width - 6, yPos - 4);
+                }
+              }
+
+              // Pinned oscilloscope crosshair line + sample dot across all lanes.
+              if (state.pinnedIdx !== null && state.pinnedIdx < p.timestamps_s.length) {
+                const px = u.valToPos(p.timestamps_s[state.pinnedIdx], "x", true);
+                if (px >= left && px <= left + width) {
+                  ctx.strokeStyle = cursorColor;
+                  ctx.lineWidth = 1.25;
+                  ctx.beginPath();
+                  ctx.moveTo(px, top);
+                  ctx.lineTo(px, top + height);
+                  ctx.stroke();
+
+                  const sampleVal = lane.values[state.pinnedIdx];
+                  if (sampleVal !== null && sampleVal !== undefined) {
+                    const py = u.valToPos(sampleVal, "y", true);
+                    ctx.fillStyle = traceColor;
+                    ctx.strokeStyle = cssVar("--bg");
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(px, py, 4, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                  }
+                }
+              }
+              ctx.restore();
+            },
+          ],
+          setCursor: [
+            (u) => {
+              const idx = u.cursor.idx;
+              if (laneIdx === 0) {
+                state.hoverIdx = idx;
+                if (state.pinnedIdx === null) {
+                  if (idx !== null && idx !== undefined) {
+                    updateCursorMeta(idx);
+                    renderHud(idx, false);
+                  } else {
+                    renderHud(null, false);
+                  }
+                }
+              }
+            },
+          ],
+          setSelect: [
+            (u) => {
+              if (u.select.width < 12) return;
+              const x0 = u.posToVal(u.select.left, "x");
+              const x1 = u.posToVal(u.select.left + u.select.width, "x");
+              u.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false);
+              zoomToSeconds(x0, x1);
+            },
+          ],
+        },
+      };
+
+      const plot = new uPlot(opts, [p.timestamps_s, lane.values], plotHost);
+      let downX = 0;
+      plotHost.addEventListener("pointerdown", (e) => {
+        if (e.button === 0) downX = e.clientX;
+      });
+      plotHost.addEventListener("pointerup", (e) => {
+        if (e.button !== 0 || Math.abs(e.clientX - downX) >= 6) return;
+        const idx = plot.cursor.idx;
+        if (idx === null || idx === undefined) return;
+        if (state.pinnedIdx === idx) setPinnedIdx(null);
+        else setPinnedIdx(idx);
+      });
+      plotHost.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const idx = plot.cursor.idx !== null && plot.cursor.idx !== undefined ? plot.cursor.idx : state.pinnedIdx;
+        openContextMenu(e.clientX, e.clientY, idx);
+      });
+      plotHost.addEventListener("dblclick", () => window.vedaWorkbench.resetZoom());
+      state.plots.push(plot);
+    });
+
+    if (state.pinnedIdx !== null) {
+      updateCursorMeta(state.pinnedIdx);
+      for (const plot of state.plots) plot.redraw(false);
+      renderHud(state.pinnedIdx, true);
+    } else if (p.frames.length > 0) {
+      updateCursorMeta(p.frames.length - 1);
+      renderHud(null, false);
+    }
+  }
+
+  function zoomToSeconds(s0, s1) {
+    const p = state.payload;
+    if (!p || p.frames.length < 2) return;
+    let startF = p.view_start_frame;
+    let endF = p.view_end_frame;
+    for (let i = 0; i < p.timestamps_s.length; i++) {
+      if (p.timestamps_s[i] >= s0) { startF = p.frames[i]; break; }
+    }
+    for (let i = p.timestamps_s.length - 1; i >= 0; i--) {
+      if (p.timestamps_s[i] <= s1) { endF = p.frames[i]; break; }
+    }
+    if (endF > startF + 2) {
+      state.viewStart = startF;
+      state.viewEnd = endF;
+      fetchSeries();
+    }
+  }
+
+  function renderMinimap() {
+    const p = state.payload;
+    if (!p || !minimapCanvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(200, minimapWrap.clientWidth - 58);
+    const h = 38;
+    minimapCanvas.width = w * dpr;
+    minimapCanvas.height = h * dpr;
+    const ctx = minimapCanvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    const xs = p.minimap_x;
+    const ys = p.minimap_y;
+    if (xs.length < 2) return;
+    const finiteY = ys.filter((v) => v !== null);
+    if (finiteY.length === 0) return;
+    const minY = Math.min(...finiteY);
+    const maxY = Math.max(...finiteY);
+    const spanY = Math.max(0.001, maxY - minY);
+    const totalDur = Math.max(0.001, p.total_duration_s);
+
+    // Draw overview trace.
+    ctx.strokeStyle = cssVar("--c-trim");
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    let penDown = false;
+    for (let i = 0; i < xs.length; i++) {
+      if (ys[i] === null) { penDown = false; continue; }
+      const px = (xs[i] / totalDur) * w;
+      const py = h - 4 - ((ys[i] - minY) / spanY) * (h - 8);
+      if (!penDown) { ctx.moveTo(px, py); penDown = true; }
+      else { ctx.lineTo(px, py); }
+    }
+    ctx.stroke();
+
+    // Active viewport brush.
+    const totalFrames = Math.max(1, p.total_frames - 1);
+    const b0 = (p.view_start_frame / totalFrames) * w;
+    const b1 = (p.view_end_frame / totalFrames) * w;
+    ctx.fillStyle = cssVar("--wash");
+    ctx.fillRect(b0, 0, Math.max(6, b1 - b0), h);
+    ctx.strokeStyle = cssVar("--accent");
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(b0 + 0.5, 0.5, Math.max(5, b1 - b0 - 1), h - 1);
+  }
+
+  function renderScatter() {
+    const canvas = document.getElementById("veda-scatter-canvas");
+    const p = state.payload;
+    if (!canvas || !p) return;
+    const sc = p.scatter;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth || 270;
+    const h = canvas.clientHeight || 230;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, w, h);
+
+    if (!sc || sc.points.length === 0) {
+      ctx.fillStyle = cssVar("--text-2");
+      ctx.font = '12px ui-sans-serif, sans-serif';
+      ctx.fillText("No closed-loop trim scatter data.", 16, h / 2);
+      return;
+    }
+
+    const pad = { l: 34, r: 10, t: 10, b: 24 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+    const xs = sc.points.map((pt) => pt.x);
+    const ys = sc.points.map((pt) => pt.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    let minY = Math.min(...ys, sc.y_baseline ?? 0);
+    let maxY = Math.max(...ys, sc.y_baseline ?? 0);
+    if (minY === maxY) { minY -= 5; maxY += 5; }
+    const spanX = Math.max(0.001, maxX - minX);
+    const spanY = Math.max(0.001, maxY - minY);
+
+    ctx.strokeStyle = cssVar("--hairline");
+    ctx.strokeRect(pad.l, pad.t, pw, ph);
+
+    if (sc.y_baseline !== null) {
+      const y0 = pad.t + ph - ((sc.y_baseline - minY) / spanY) * ph;
+      ctx.strokeStyle = cssVar("--cursor-line");
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y0);
+      ctx.lineTo(pad.l + pw, y0);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.fillStyle = cssVar("--c-trim");
+    for (const pt of sc.points) {
+      const px = pad.l + ((pt.x - minX) / spanX) * pw;
+      const py = pad.t + ph - ((pt.y - minY) / spanY) * ph;
+      ctx.beginPath();
+      ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = cssVar("--text-2");
+    ctx.font = '10px ui-monospace, "SF Mono", monospace';
+    ctx.fillText(`${maxY.toFixed(0)}%`, 4, pad.t + 9);
+    ctx.fillText(`${minY.toFixed(0)}%`, 4, pad.t + ph);
+    ctx.fillText(sc.x_label, pad.l, h - 6);
+  }
+
+  function renderAll() {
+    renderRuler();
+    renderRegions();
+    renderLanes();
+    renderMinimap();
+    renderScatter();
+  }
+
+  // Minimap click-drag brush to zoom directly on the timeline.
+  let dragStartPx = null;
+  minimapWrap.addEventListener("pointerdown", (e) => {
+    const rect = minimapCanvas.getBoundingClientRect();
+    dragStartPx = e.clientX - rect.left;
+    minimapWrap.setPointerCapture(e.pointerId);
+  });
+  minimapWrap.addEventListener("pointerup", (e) => {
+    if (dragStartPx === null || !state.payload) return;
+    const rect = minimapCanvas.getBoundingClientRect();
+    const dragEndPx = e.clientX - rect.left;
+    const w = Math.max(1, rect.width);
+    const total = Math.max(1, state.payload.total_frames - 1);
+    const a = Math.max(0, Math.min(dragStartPx, dragEndPx)) / w;
+    const b = Math.min(1, Math.max(dragStartPx, dragEndPx)) / w;
+    dragStartPx = null;
+    if (b - a < 0.02) {
+      window.vedaWorkbench.resetZoom();
+      return;
+    }
+    state.viewStart = Math.round(a * total);
+    state.viewEnd = Math.round(b * total);
+    fetchSeries();
+  });
+
+  window.vedaWorkbench = {
+    selectWindow(startFrame, endFrame, btn) {
+      document.querySelectorAll(".wb-finding").forEach((el) => el.classList.remove("is-selected"));
+      if (btn) btn.classList.add("is-selected");
+      state.selectedWindow = { startFrame, endFrame };
+      for (const plot of state.plots) plot.redraw(false);
+    },
+    resetZoom() {
+      state.viewStart = null;
+      state.viewEnd = null;
+      fetchSeries();
+    },
+    toggleChannel(id, checked) {
+      const current = new Set(state.selectedChannels || []);
+      if (checked) current.add(id);
+      else if (current.size > 1) current.delete(id);
+      state.selectedChannels = Array.from(current);
+      fetchSeries();
+    },
+    filterChannelList(term) {
+      const q = (term || "").trim().toLowerCase();
+      document.querySelectorAll("#wb-channel-list .wb-channel-row").forEach((li) => {
+        const hay = li.dataset.channelSearch || "";
+        li.style.display = !q || hay.includes(q) ? "" : "none";
+      });
+    },
+    setActiveSidebarTab(btn) {
+      document.querySelectorAll(".wb-seg-btn").forEach((el) => el.classList.remove("is-active"));
+      if (btn) btn.classList.add("is-active");
+    },
+    toggleHud() {
+      state.hudEnabled = !state.hudEnabled;
+      if (hudToggleBtn) hudToggleBtn.textContent = state.hudEnabled ? "HUD: On" : "HUD: Off";
+      const activeIdx = state.pinnedIdx !== null ? state.pinnedIdx : state.hoverIdx;
+      renderHud(activeIdx, state.pinnedIdx !== null);
+    },
+    renderScatter,
+  };
+
+  // Context menu action wiring.
+  ctxPinBtn.addEventListener("click", () => {
+    closeContextMenu();
+    if (state.pinnedIdx !== null) setPinnedIdx(null);
+    else if (state.contextIdx !== null) setPinnedIdx(state.contextIdx);
+  });
+  ctxPrevBtn.addEventListener("click", () => { closeContextMenu(); stepFrame(-1); });
+  ctxNextBtn.addEventListener("click", () => { closeContextMenu(); stepFrame(1); });
+  ctxHudBtn.addEventListener("click", () => { closeContextMenu(); window.vedaWorkbench.toggleHud(); });
+  ctxResetBtn.addEventListener("click", () => { closeContextMenu(); window.vedaWorkbench.resetZoom(); });
+  document.addEventListener("click", (e) => {
+    if (ctxMenuEl && !ctxMenuEl.contains(e.target)) closeContextMenu();
+  });
+
+  // Oscilloscope keyboard controls (ignored while typing in form inputs).
+  document.addEventListener("keydown", (e) => {
+    const tag = (e.target && e.target.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    if (e.key === "Escape") {
+      closeContextMenu();
+      if (state.pinnedIdx !== null) setPinnedIdx(null);
+    } else if (e.key === "ArrowLeft" || e.key === "h") {
+      e.preventDefault();
+      stepFrame(-1);
+    } else if (e.key === "ArrowRight" || e.key === "l") {
+      e.preventDefault();
+      stepFrame(1);
+    } else if (e.key === "t" || e.key === "T") {
+      window.vedaWorkbench.toggleHud();
+    }
+  });
+
+  window.addEventListener("veda:theme-changed", () => renderAll());
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => renderAll(), 120);
+  });
+  document.addEventListener("DOMContentLoaded", () => fetchSeries());
+})();
+</script>
 {% endblock %}
