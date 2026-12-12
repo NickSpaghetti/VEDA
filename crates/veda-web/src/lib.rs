@@ -13,6 +13,7 @@ pub mod charts;
 pub mod handlers;
 pub mod inspector;
 pub mod realtime;
+pub mod settings;
 pub mod telemetry;
 pub mod testing;
 
@@ -52,6 +53,8 @@ fn web_routes(route: &mut Router) {
         "/sessions/{id}/inspector/slice",
         inspector::session_inspector_slice,
     );
+    route.get("/settings", settings::settings_index);
+    route.post("/settings", settings::settings_update);
 }
 
 fn data_api_routes(route: &mut Router) {

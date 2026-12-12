@@ -11,6 +11,7 @@ repository.workspace = true
 mdf4-rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 
 [dev-dependencies]
 dhat.workspace = true

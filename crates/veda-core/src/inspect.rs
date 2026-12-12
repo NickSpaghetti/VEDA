@@ -260,7 +260,7 @@ impl TcDraftSpec {
     pub fn starter_pii_demo() -> Self {
         let mut draft = Self::starter_valid();
         "9891400123456789".clone_into(&mut draft.dongle_serial);
-        "1FA6P8CF5H5300123".clone_into(&mut draft.vin);
+        "1FA6P8CF1H5300123".clone_into(&mut draft.vin);
         draft
     }
 }

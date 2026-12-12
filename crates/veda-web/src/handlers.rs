@@ -445,12 +445,18 @@ async fn ingest_session_upload(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or_else(|| filename.clone(), ToOwned::to_owned);
-    let vehicle_id: Option<i64> = form
+    let explicit_vehicle_id: Option<i64> = form
         .vehicle_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .and_then(|s| s.parse::<i64>().ok());
+
+    let vehicle_id = if explicit_vehicle_id.is_some() {
+        explicit_vehicle_id
+    } else {
+        auto_match_or_create_vehicle_from_vin(&raw_bytes, source_format).await?
+    };
 
     let frame_count = i64::try_from(session.frame_count()).unwrap_or(0);
     let channel_count = i64::try_from(session.channels().len()).unwrap_or(0);
@@ -490,6 +496,82 @@ async fn ingest_session_upload(
         normalized_sha256: norm_blob.sha256,
         analysis_sha256: analysis_blob.sha256,
     }))
+}
+
+#[derive(Debug, FromRow)]
+struct VehicleIdRow {
+    id: i64,
+}
+
+async fn auto_match_or_create_vehicle_from_vin(
+    raw_bytes: &[u8],
+    source_format: &str,
+) -> laravel::Result<Option<i64>> {
+    let app_settings = crate::settings::load_settings().await?;
+    if !app_settings.auto_vehicle_from_vin {
+        return Ok(None);
+    }
+
+    let extracted = if source_format.eq_ignore_ascii_case("csv") {
+        veda_core::vin::extract_vin_from_csv(raw_bytes)
+    } else {
+        veda_core::vin::extract_vin_from_tc(raw_bytes)
+    };
+    let Some((canonical_vin, decoded)) = extracted else {
+        return Ok(None);
+    };
+
+    let hmac_key = std::env::var("APP_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| "veda-local-dev-vin-hmac-key".to_owned());
+    let fingerprint = veda_core::vin::vin_fingerprint(hmac_key.as_bytes(), &canonical_vin);
+
+    if let Some(existing) = db::table("vehicles")
+        .select(["id"])
+        .filter(col("vin_fingerprint").eq(fingerprint.as_str()))
+        .first::<VehicleIdRow>()
+        .await?
+    {
+        return Ok(Some(existing.id));
+    }
+
+    let enrichment = crate::settings::run_vin_enricher_plugins(&app_settings, &decoded);
+    let model = enrichment.as_ref().and_then(|e| e.model.clone());
+    let trim = enrichment.as_ref().and_then(|e| e.trim.clone());
+    let aspiration = enrichment.as_ref().and_then(|e| e.aspiration.clone());
+    let fuel_type = enrichment.as_ref().and_then(|e| e.fuel_type.clone());
+    let decode_source = enrichment.as_ref().map_or("offline_wmi", |e| e.source);
+
+    let display_name = match (&model, decoded.model_year, decoded.make.as_deref()) {
+        (Some(m), Some(yr), Some(mk)) => format!("{yr} {mk} {m}"),
+        (Some(m), None, Some(mk)) => format!("{mk} {m}"),
+        _ => decoded.default_display_name(),
+    };
+
+    let now = current_timestamp_string();
+    let new_id = db::table("vehicles")
+        .insert_get_id(
+            Values::new()
+                .set("name", display_name)
+                .set("make", decoded.make)
+                .set("model", model)
+                .set("year", decoded.model_year.map(i64::from))
+                .set("protocol", "obd2")
+                .set("vin_fingerprint", fingerprint)
+                .set("vin_prefix", decoded.masked_prefix)
+                .set("vin_wmi", decoded.wmi)
+                .set("trim", trim)
+                .set("aspiration", aspiration)
+                .set("fuel_type", fuel_type)
+                .set("vin_decode_source", decode_source)
+                .set("created_at", now.clone())
+                .set("updated_at", now),
+            "id",
+        )
+        .await?;
+
+    Ok(Some(new_id))
 }
 
 #[derive(Debug, FromRow)]
