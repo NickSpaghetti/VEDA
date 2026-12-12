@@ -66,4 +66,12 @@ fn extracts_vin_from_tc_and_csv_and_computes_keyed_hmac() {
     let csv = b"# VIN: 1FA6P8CF1H5300123\ntime_s,rpm\n0.0,700\n";
     let from_csv = extract_vin_from_csv(csv);
     assert!(from_csv.is_some());
+
+    // Regression: real LSX9 recordings may store string-table payload_len = 0 (runs to EOF).
+    let mut eof_tc = tc_bytes;
+    let str_off =
+        u32::from_le_bytes([eof_tc[0x0c], eof_tc[0x0d], eof_tc[0x0e], eof_tc[0x0f]]) as usize;
+    eof_tc[str_off + 8..str_off + 12].copy_from_slice(&0u32.to_le_bytes());
+    let from_eof_tc = extract_vin_from_tc(&eof_tc);
+    assert!(from_eof_tc.is_some());
 }
