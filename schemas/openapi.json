@@ -200,6 +200,93 @@
         },
         "summary": "Download a stored session in an open standard format (csv, json, or mf4)"
       }
+    },
+    "/api/v1/sessions/{id}/reports": {
+      "post": {
+        "operationId": "publishValidatedReport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "./report.schema.json"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "finding_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "report_sha256": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": "integer"
+                    },
+                    "share_token": {
+                      "minLength": 16,
+                      "type": "string"
+                    },
+                    "share_url": {
+                      "type": "string"
+                    },
+                    "urgency": {
+                      "enum": [
+                        "info",
+                        "monitor",
+                        "service_soon",
+                        "stop_driving"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "session_id",
+                    "share_token",
+                    "share_url",
+                    "urgency",
+                    "finding_count",
+                    "report_sha256"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Report passed deterministic guardrails, persisted, and broadcast to live viewers"
+          },
+          "404": {
+            "description": "Session not found"
+          },
+          "422": {
+            "description": "Report rejected by deterministic veda_core::validate guardrails"
+          }
+        },
+        "summary": "Validate an agent-authored DiagnosticReport against raw session telemetry and persist it"
+      }
     }
   }
 }
