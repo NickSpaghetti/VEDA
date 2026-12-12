@@ -12,8 +12,8 @@
       --surface-2: #24262b;
       --surface-inset: #131417;
       --text: #f2f3f5;
-      --text-2: #9498a3;
-      --text-3: #5f636e;
+      --text-2: #a4a8b3;
+      --text-3: #8b909d;
       --accent: #0a84ff;
       --accent-tint: rgba(10, 132, 255, 0.22);
       --c-ok: #26a439;
@@ -29,8 +29,8 @@
       --surface-2: #e9eaef;
       --surface-inset: #eff0f4;
       --text: #16171a;
-      --text-2: #5b5f6b;
-      --text-3: #8c909c;
+      --text-2: #4e525e;
+      --text-3: #626673;
       --accent: #0869cb;
       --accent-tint: rgba(8, 105, 203, 0.16);
       --c-ok: #26a439;
@@ -323,7 +323,7 @@
     .hb.is-pii { background: var(--c-warn-tint); color: var(--c-warn); }
     .hb.is-err { background: var(--c-err-tint); color: var(--c-err); text-decoration: wavy underline var(--c-err); }
     .hb.is-span { background: var(--surface-2); }
-    .hb.is-sel { background: var(--accent); color: #ffffff; font-weight: 600; }
+    .hb.is-sel { background: #0066cc; color: #ffffff; font-weight: 600; }
     .hex-ascii {
       display: grid;
       grid-template-columns: repeat(16, 1fr);
@@ -331,7 +331,7 @@
       color: var(--text-2);
     }
     .ha { text-align: center; border-radius: 3px; cursor: pointer; }
-    .ha.is-sel { background: var(--accent); color: #ffffff; }
+    .ha.is-sel { background: #0066cc; color: #ffffff; }
     .ha.is-pii { color: var(--c-warn); }
 
     .hex-pager {
@@ -662,10 +662,10 @@
       <div class="center-col">
         <section class="island">
           <div class="island-bar">
-            <div class="tab-row" role="tablist">
-              <button type="button" class="itab active" data-view="hex">Hex + ASCII</button>
-              <button type="button" class="itab" data-view="builder">Structured Builder</button>
-              <button type="button" class="itab" data-view="diff">Sanitizer Diff</button>
+            <div class="tab-row" role="tablist" aria-label="Inspector views">
+              <button type="button" role="tab" class="itab active" data-view="hex">Hex + ASCII</button>
+              <button type="button" role="tab" class="itab" data-view="builder">Structured Builder</button>
+              <button type="button" role="tab" class="itab" data-view="diff">Sanitizer Diff</button>
             </div>
             <div class="tab-row mono" style="font-size:11px;color:var(--text-3);">
               <span id="insp-format-label"></span>
