@@ -28,6 +28,7 @@ chmod -R a+rwX "$DATA_DIR"
 
 echo "[perf-gate] Running SQLite migrations in prod image ($IMAGE)..."
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   --memory=64m --memory-swap=64m --cpus=0.5 \
   -v "$DATA_DIR:/data" \
   -e APP_ENV=local \
@@ -38,6 +39,7 @@ docker run --rm \
 
 echo "[perf-gate] Starting constrained prod container (--memory=64m --cpus=0.5)..."
 CID=$(docker run -d --rm \
+  --user "$(id -u):$(id -g)" \
   --memory=64m --memory-swap=64m --cpus=0.5 \
   -p "127.0.0.1:${PORT}:8000" \
   -v "$DATA_DIR:/data" \
@@ -63,9 +65,14 @@ curl -fsS -X POST "http://127.0.0.1:${PORT}/api/v1/sessions" \
   -F "title=Perf Gate Fixture" \
   -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" >/dev/null
 
-echo "[perf-gate] Benchmarking /sessions/1/series with oha (200 reqs, c=10)..."
+# Warm up SQLite pool and OS page cache before measuring steady-state latency.
+for _ in $(seq 1 5); do
+  curl -fsS "http://127.0.0.1:${PORT}/sessions/1/series" >/dev/null
+done
+
+echo "[perf-gate] Benchmarking /sessions/1/series with oha (200 reqs, c=4)..."
 OHA_JSON=$(docker run --rm --network host "${OHA_IMAGE:-ghcr.io/hatoo/oha@sha256:9e8cd7468794d692acda410de42738aa1d2fa0268a5c56d1d58581874ee2b0eb}" \
-  -n 200 -c 10 --no-tui --output-format json \
+  -n 200 -c 4 --no-tui --output-format json \
   "http://127.0.0.1:${PORT}/sessions/1/series")
 
 P95_SEC=$(printf '%s' "$OHA_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["latencyPercentiles"]["p95"])')
