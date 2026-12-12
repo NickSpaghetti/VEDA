@@ -13,6 +13,9 @@ use std::sync::OnceLock;
 use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
+use veda_core::ReadingRegister;
+use veda_web::routes::{api_v1, env_keys, web};
+use veda_web::settings::{MapDisplayMode, SettingKey, WindowMode};
 
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -33,7 +36,7 @@ fn shared_test_blob_dir() -> &'static PathBuf {
 fn test_app() -> Application {
     veda_web::testing::configure()
         .with_env(
-            "VEDA_BLOB_DIR",
+            env_keys::VEDA_BLOB_DIR,
             shared_test_blob_dir().to_string_lossy().as_ref(),
         )
         .create()
@@ -41,8 +44,8 @@ fn test_app() -> Application {
 
 #[laravel::test(app = test_app)]
 async fn health_and_empty_session_library_render_html(app: Application) {
-    app.get("/health").await.assert_ok().assert_see("ok");
-    app.get("/")
+    app.get(web::HEALTH).await.assert_ok().assert_see("ok");
+    app.get(web::HOME)
         .await
         .assert_ok()
         .assert_see("Diagnostic Sessions")
@@ -51,7 +54,7 @@ async fn health_and_empty_session_library_render_html(app: Application) {
 
 #[laravel::test(app = test_app)]
 async fn vehicle_creation_uses_redirect_after_post_and_persists(app: Application) {
-    app.post("/vehicles")
+    app.post(web::VEHICLES)
         .form([
             ("name", "Track Car"),
             ("year", "2020"),
@@ -60,9 +63,9 @@ async fn vehicle_creation_uses_redirect_after_post_and_persists(app: Application
             ("protocol", "obd2"),
         ])
         .await
-        .assert_redirect_to("/vehicles");
+        .assert_redirect_to(web::VEHICLES);
 
-    app.get("/vehicles")
+    app.get(web::VEHICLES)
         .await
         .assert_ok()
         .assert_see("Track Car")
@@ -500,19 +503,28 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
     app: Application,
 ) -> laravel::Result<()> {
     // 1. Settings page renders and saves preferences via redirect-after-POST.
-    app.get("/settings")
+    app.get(web::SETTINGS)
         .await
         .assert_ok()
         .assert_see("Plugins &amp; Add-ons")
         .assert_see("NHTSA vPIC Partial-VIN Enricher");
 
-    app.post("/settings")
+    app.post(web::SETTINGS)
         .form([
-            ("auto_vehicle_from_vin", "1"),
-            ("default_register", "plain"),
-            ("default_window_mode", "wash"),
-            ("default_spec_bands", "1"),
-            ("default_map_mode", "gauge"),
+            (SettingKey::AutoVehicleFromVin.as_str(), "1"),
+            (
+                SettingKey::DefaultRegister.as_str(),
+                ReadingRegister::Plain.as_str(),
+            ),
+            (
+                SettingKey::DefaultWindowMode.as_str(),
+                WindowMode::Wash.as_str(),
+            ),
+            (SettingKey::DefaultSpecBands.as_str(), "1"),
+            (
+                SettingKey::DefaultMapMode.as_str(),
+                MapDisplayMode::Gauge.as_str(),
+            ),
         ])
         .await
         .assert_redirect();
@@ -520,7 +532,7 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
     // 2. Uploading a .TC containing a valid VIN auto-creates a 2017 Ford vehicle offline.
     let tc_with_vin =
         veda_core::inspect::build_tc_draft(&veda_core::inspect::TcDraftSpec::starter_pii_demo());
-    app.post("/api/v1/sessions")
+    app.post(api_v1::SESSIONS)
         .attach(
             "recording",
             Attachment::from_data(tc_with_vin.clone(), "with_vin_1.tc"),
@@ -529,13 +541,13 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
         .await
         .assert_created();
 
-    app.get("/vehicles")
+    app.get(web::VEHICLES)
         .await
         .assert_ok()
         .assert_see("2017 Ford");
 
     // 3. Uploading a second recording with the same VIN reuses the existing vehicle (no duplicate).
-    app.post("/api/v1/sessions")
+    app.post(api_v1::SESSIONS)
         .attach(
             "recording",
             Attachment::from_data(tc_with_vin, "with_vin_2.tc"),
@@ -544,7 +556,7 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
         .await
         .assert_created();
 
-    let vehicles_html = app.get("/vehicles").await.assert_ok().text();
+    let vehicles_html = app.get(web::VEHICLES).await.assert_ok().text();
     assert_eq!(
         vehicles_html.matches("<strong>2017 Ford</strong>").count(),
         1

@@ -14,7 +14,10 @@ pub fn configure() -> ApplicationBuilder {
     crate::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_envs([
-            ("APP_ENV", "testing"),
+            (
+                crate::routes::env_keys::APP_ENV,
+                crate::routes::env_keys::APP_ENV_TESTING,
+            ),
             ("APP_DEBUG", "true"),
             ("DB_CONNECTION", "sqlite"),
             ("DATABASE_URL", "sqlite::memory:"),

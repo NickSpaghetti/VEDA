@@ -13,20 +13,158 @@ use laravel::http::{IntoResponse, Redirect, Response};
 use laravel::prelude::*;
 use laravel::view::View;
 use serde::{Deserialize, Serialize};
+use veda_core::ReadingRegister;
 use veda_core::vin::DecodedVin;
 
-/// Setting key: automatically detect & create vehicles from embedded VINs (offline).
-pub const KEY_AUTO_VEHICLE_FROM_VIN: &str = "auto_vehicle_from_vin";
-/// Setting key: opt-in NHTSA vPIC partial-VIN enrichment plugin (off by default).
-pub const KEY_PLUGIN_NHTSA_VPIC: &str = "plugin_nhtsa_vpic";
-/// Setting key: default reading register (`plain` or `technical`).
-pub const KEY_DEFAULT_REGISTER: &str = "default_register";
-/// Setting key: default finding window highlight (`brackets`, `wash`, or `off`).
-pub const KEY_DEFAULT_WINDOW_MODE: &str = "default_window_mode";
-/// Setting key: default spec bands visibility (`1` or `0`).
-pub const KEY_DEFAULT_SPEC_BANDS: &str = "default_spec_bands";
-/// Setting key: default MAP pressure display (`abs` or `gauge`).
-pub const KEY_DEFAULT_MAP_MODE: &str = "default_map_mode";
+use crate::routes::{env_keys, views, web};
+use crate::schema::app_settings;
+
+const BOOL_TRUE: &str = "1";
+const BOOL_FALSE: &str = "0";
+
+/// Typed application setting keys persisted in `app_settings`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SettingKey {
+    /// Automatically detect & create vehicles from embedded VINs (offline).
+    AutoVehicleFromVin,
+    /// Opt-in NHTSA vPIC partial-VIN enrichment plugin (off by default).
+    PluginNhtsaVpic,
+    /// Opt-in community OEM DTC pack loader (off by default).
+    PluginOemDtcPacks,
+    /// Default reading register (`plain` or `technical`).
+    DefaultRegister,
+    /// Default finding window highlight (`brackets`, `wash`, or `off`).
+    DefaultWindowMode,
+    /// Default spec bands visibility (`1` or `0`).
+    DefaultSpecBands,
+    /// Default MAP pressure display (`abs` or `gauge`).
+    DefaultMapMode,
+}
+
+impl SettingKey {
+    /// Canonical database key string stored in `app_settings.key`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AutoVehicleFromVin => "auto_vehicle_from_vin",
+            Self::PluginNhtsaVpic => "plugin_nhtsa_vpic",
+            Self::PluginOemDtcPacks => "plugin_oem_dtc_packs",
+            Self::DefaultRegister => "default_register",
+            Self::DefaultWindowMode => "default_window_mode",
+            Self::DefaultSpecBands => "default_spec_bands",
+            Self::DefaultMapMode => "default_map_mode",
+        }
+    }
+}
+
+/// Finding window highlight mode on the waveform workbench.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowMode {
+    /// Crisp top/bottom brackets (default).
+    #[default]
+    Brackets,
+    /// Subtle translucent background wash.
+    Wash,
+    /// Window highlights hidden.
+    Off,
+}
+
+impl WindowMode {
+    /// Canonical wire string (`"brackets"`, `"wash"`, or `"off"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Brackets => "brackets",
+            Self::Wash => "wash",
+            Self::Off => "off",
+        }
+    }
+
+    /// Parses a wire string into a [`WindowMode`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "brackets" => Some(Self::Brackets),
+            "wash" => Some(Self::Wash),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
+/// Manifold pressure display mode on the waveform workbench.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapDisplayMode {
+    /// Absolute manifold pressure (`kPa` / `psia`).
+    #[default]
+    Abs,
+    /// Barometric-referenced gauge pressure (`psi` boost / vacuum).
+    Gauge,
+}
+
+impl MapDisplayMode {
+    /// Canonical wire string (`"abs"` or `"gauge"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Abs => "abs",
+            Self::Gauge => "gauge",
+        }
+    }
+
+    /// Parses a wire string into a [`MapDisplayMode`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "abs" => Some(Self::Abs),
+            "gauge" => Some(Self::Gauge),
+            _ => None,
+        }
+    }
+}
+
+/// Provenance of decoded vehicle VIN metadata stored in `vehicles.vin_decode_source`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VinDecodeSource {
+    /// Decoded strictly offline via ISO 3779 WMI and model-year tables.
+    #[default]
+    OfflineWmi,
+    /// Enriched via the opt-in NHTSA vPIC partial-VIN plugin.
+    NhtsaVpic,
+}
+
+impl VinDecodeSource {
+    /// Canonical wire string stored in `vehicles.vin_decode_source`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OfflineWmi => "offline_wmi",
+            Self::NhtsaVpic => "nhtsa_vpic",
+        }
+    }
+}
+
+/// Stable identifier for built-in opt-in plugins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginId {
+    /// NHTSA vPIC partial-VIN enricher.
+    NhtsaVpic,
+    /// Community OEM DTC pack loader.
+    OemDtcPacks,
+}
+
+impl PluginId {
+    /// Canonical plugin identifier string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NhtsaVpic => "nhtsa_vpic",
+            Self::OemDtcPacks => "oem_dtc_packs",
+        }
+    }
+}
 
 /// Metadata describing an optional plugin/add-on shown in `/settings`.
 #[derive(Debug, Clone, Serialize)]
@@ -35,7 +173,7 @@ pub struct PluginDescriptor {
     pub id: &'static str,
     /// Display name.
     pub name: &'static str,
-    /// Category (`"VIN Enrichment"`, `"DTC Packs"`, etc.).
+    /// Category (`"VIN Enrichment"`, `"Diagnostic Packs"`, etc.).
     pub category: &'static str,
     /// Plain-language summary of what the plugin does.
     pub description: &'static str,
@@ -61,7 +199,7 @@ pub struct VinEnrichment {
     /// Primary fuel type (`"gasoline"`, `"diesel"`, `"hybrid"`, `"electric"`).
     pub fuel_type: Option<String>,
     /// Provenance tag stored in `vehicles.vin_decode_source`.
-    pub source: &'static str,
+    pub source: VinDecodeSource,
 }
 
 /// Boundary trait for optional, community-extensible VIN enrichment plugins.
@@ -71,7 +209,7 @@ pub struct VinEnrichment {
 /// personally identifying serial numbers never leave VEDA's core ingest boundary.
 pub trait VinEnricherPlugin: Send + Sync {
     /// Unique plugin identifier.
-    fn id(&self) -> &'static str;
+    fn id(&self) -> PluginId;
 
     /// Optionally enriches a vehicle using only its non-PII [`DecodedVin`] metadata.
     fn enrich(&self, decoded: &DecodedVin) -> Option<VinEnrichment>;
@@ -83,13 +221,15 @@ pub trait VinEnricherPlugin: Send + Sync {
 pub struct NhtsaVpicPlugin;
 
 impl VinEnricherPlugin for NhtsaVpicPlugin {
-    fn id(&self) -> &'static str {
-        "nhtsa_vpic"
+    fn id(&self) -> PluginId {
+        PluginId::NhtsaVpic
     }
 
     fn enrich(&self, decoded: &DecodedVin) -> Option<VinEnrichment> {
         // Never make outbound network requests during automated tests.
-        if env::var("APP_ENV").is_ok_and(|v| v.eq_ignore_ascii_case("testing")) {
+        if env::var(env_keys::APP_ENV)
+            .is_ok_and(|v| v.eq_ignore_ascii_case(env_keys::APP_ENV_TESTING))
+        {
             return None;
         }
         // Kept deliberately zero-dependency & non-blocking: uses `std::process::Command`
@@ -137,7 +277,7 @@ impl VinEnricherPlugin for NhtsaVpicPlugin {
             trim,
             aspiration: turbo,
             fuel_type,
-            source: "nhtsa_vpic",
+            source: VinDecodeSource::NhtsaVpic,
         })
     }
 }
@@ -156,13 +296,13 @@ pub struct AppSettingsView {
     /// Opt-in NHTSA vPIC partial-VIN plugin enabled.
     pub plugin_nhtsa_vpic: bool,
     /// Default reading register (`plain` or `technical`).
-    pub default_register: String,
+    pub default_register: ReadingRegister,
     /// Default finding window mode (`brackets`, `wash`, or `off`).
-    pub default_window_mode: String,
+    pub default_window_mode: WindowMode,
     /// Default spec bands visibility.
     pub default_spec_bands: bool,
     /// Default MAP display (`abs` or `gauge`).
-    pub default_map_mode: String,
+    pub default_map_mode: MapDisplayMode,
 }
 
 /// Form payload for `POST /settings`.
@@ -182,34 +322,48 @@ pub struct SettingsForm {
     pub default_map_mode: Option<String>,
 }
 
+const fn encode_bool(value: bool) -> &'static str {
+    if value { BOOL_TRUE } else { BOOL_FALSE }
+}
+
+fn form_checked(value: Option<&str>) -> bool {
+    value == Some(BOOL_TRUE)
+}
+
 /// Loads all persisted settings with safe, privacy-first defaults.
 ///
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if the database query fails.
 pub async fn load_settings() -> laravel::Result<AppSettingsView> {
-    let rows = db::table("app_settings")
-        .select(["key", "value"])
+    let rows = db::table(app_settings::TABLE)
+        .select([app_settings::KEY, app_settings::VALUE])
         .get::<SettingRow>()
         .await?;
     let map: BTreeMap<String, String> = rows.into_iter().map(|r| (r.key, r.value)).collect();
 
     Ok(AppSettingsView {
-        auto_vehicle_from_vin: map.get(KEY_AUTO_VEHICLE_FROM_VIN).is_none_or(|v| v == "1"),
-        plugin_nhtsa_vpic: map.get(KEY_PLUGIN_NHTSA_VPIC).is_some_and(|v| v == "1"),
+        auto_vehicle_from_vin: map
+            .get(SettingKey::AutoVehicleFromVin.as_str())
+            .is_none_or(|v| v == BOOL_TRUE),
+        plugin_nhtsa_vpic: map
+            .get(SettingKey::PluginNhtsaVpic.as_str())
+            .is_some_and(|v| v == BOOL_TRUE),
         default_register: map
-            .get(KEY_DEFAULT_REGISTER)
-            .cloned()
-            .unwrap_or_else(|| "technical".to_owned()),
+            .get(SettingKey::DefaultRegister.as_str())
+            .and_then(|v| ReadingRegister::parse(v))
+            .unwrap_or(ReadingRegister::Technical),
         default_window_mode: map
-            .get(KEY_DEFAULT_WINDOW_MODE)
-            .cloned()
-            .unwrap_or_else(|| "brackets".to_owned()),
-        default_spec_bands: map.get(KEY_DEFAULT_SPEC_BANDS).is_none_or(|v| v == "1"),
+            .get(SettingKey::DefaultWindowMode.as_str())
+            .and_then(|v| WindowMode::parse(v))
+            .unwrap_or_default(),
+        default_spec_bands: map
+            .get(SettingKey::DefaultSpecBands.as_str())
+            .is_none_or(|v| v == BOOL_TRUE),
         default_map_mode: map
-            .get(KEY_DEFAULT_MAP_MODE)
-            .cloned()
-            .unwrap_or_else(|| "abs".to_owned()),
+            .get(SettingKey::DefaultMapMode.as_str())
+            .and_then(|v| MapDisplayMode::parse(v))
+            .unwrap_or_default(),
     })
 }
 
@@ -218,21 +372,26 @@ pub async fn load_settings() -> laravel::Result<AppSettingsView> {
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if the database write fails.
-pub async fn upsert_setting(key: &str, value: &str) -> laravel::Result<()> {
-    let existing = db::table("app_settings")
-        .select(["key", "value"])
-        .filter(col("key").eq(key))
+pub async fn upsert_setting(key: SettingKey, value: &str) -> laravel::Result<()> {
+    let key_str = key.as_str();
+    let existing = db::table(app_settings::TABLE)
+        .select([app_settings::KEY, app_settings::VALUE])
+        .filter(col(app_settings::KEY).eq(key_str))
         .first::<SettingRow>()
         .await?;
 
     if existing.is_some() {
-        db::table("app_settings")
-            .filter(col("key").eq(key))
-            .update(Values::new().set("value", value))
+        db::table(app_settings::TABLE)
+            .filter(col(app_settings::KEY).eq(key_str))
+            .update(Values::new().set(app_settings::VALUE, value))
             .await?;
     } else {
-        db::table("app_settings")
-            .insert(Values::new().set("key", key).set("value", value))
+        db::table(app_settings::TABLE)
+            .insert(
+                Values::new()
+                    .set(app_settings::KEY, key_str)
+                    .set(app_settings::VALUE, value),
+            )
             .await?;
     }
     Ok(())
@@ -260,29 +419,29 @@ pub async fn settings_index() -> laravel::Result<View> {
     let settings = load_settings().await?;
     let plugins = vec![
         PluginDescriptor {
-            id: "nhtsa_vpic",
+            id: PluginId::NhtsaVpic.as_str(),
             name: "NHTSA vPIC Partial-VIN Enricher",
             category: "VIN Enrichment",
             description: "Enriches auto-detected vehicles with exact Model, Trim, Turbo/NA Aspiration, and Fuel Type from the US government public-domain vPIC API.",
             privacy_note: "Opt-in network call to vpic.nhtsa.dot.gov. Sends only the masked 11-character prefix (check digit and 6-digit serial number are stripped before leaving your machine).",
-            setting_key: KEY_PLUGIN_NHTSA_VPIC,
+            setting_key: SettingKey::PluginNhtsaVpic.as_str(),
             enabled: settings.plugin_nhtsa_vpic,
             installed: true,
         },
         PluginDescriptor {
-            id: "oem_dtc_packs",
+            id: PluginId::OemDtcPacks.as_str(),
             name: "Community OEM DTC Packs (P1xxx / B1xxx / C1xxx / U1xxx)",
             category: "Diagnostic Packs",
             description: "Import community CSV or JSON OEM fault-code packs keyed by Make and VIN WMI without bundling proprietary manuals in VEDA core.",
             privacy_note: "100% local and offline. Packs stay on your machine.",
-            setting_key: "plugin_oem_dtc_packs",
+            setting_key: SettingKey::PluginOemDtcPacks.as_str(),
             enabled: false,
             installed: false,
         },
     ];
 
     Ok(view(
-        "veda::settings.index",
+        views::SETTINGS_INDEX,
         data! {
             settings => settings,
             plugins => plugins,
@@ -296,41 +455,31 @@ pub async fn settings_index() -> laravel::Result<View> {
 ///
 /// Returns a [`laravel::Error`] if database persistence fails.
 pub async fn settings_update(Form(form): Form<SettingsForm>) -> laravel::Result<Response> {
-    let auto_vin = if form.auto_vehicle_from_vin.as_deref() == Some("1") {
-        "1"
-    } else {
-        "0"
-    };
-    let vpic = if form.plugin_nhtsa_vpic.as_deref() == Some("1") {
-        "1"
-    } else {
-        "0"
-    };
-    let register = match form.default_register.as_deref() {
-        Some("plain") => "plain",
-        _ => "technical",
-    };
-    let window_mode = match form.default_window_mode.as_deref() {
-        Some("wash") => "wash",
-        Some("off") => "off",
-        _ => "brackets",
-    };
-    let spec_bands = if form.default_spec_bands.as_deref() == Some("1") {
-        "1"
-    } else {
-        "0"
-    };
-    let map_mode = match form.default_map_mode.as_deref() {
-        Some("gauge") => "gauge",
-        _ => "abs",
-    };
+    let auto_vin = encode_bool(form_checked(form.auto_vehicle_from_vin.as_deref()));
+    let vpic = encode_bool(form_checked(form.plugin_nhtsa_vpic.as_deref()));
+    let register = form
+        .default_register
+        .as_deref()
+        .and_then(ReadingRegister::parse)
+        .unwrap_or(ReadingRegister::Technical);
+    let window_mode = form
+        .default_window_mode
+        .as_deref()
+        .and_then(WindowMode::parse)
+        .unwrap_or_default();
+    let spec_bands = encode_bool(form_checked(form.default_spec_bands.as_deref()));
+    let map_mode = form
+        .default_map_mode
+        .as_deref()
+        .and_then(MapDisplayMode::parse)
+        .unwrap_or_default();
 
-    upsert_setting(KEY_AUTO_VEHICLE_FROM_VIN, auto_vin).await?;
-    upsert_setting(KEY_PLUGIN_NHTSA_VPIC, vpic).await?;
-    upsert_setting(KEY_DEFAULT_REGISTER, register).await?;
-    upsert_setting(KEY_DEFAULT_WINDOW_MODE, window_mode).await?;
-    upsert_setting(KEY_DEFAULT_SPEC_BANDS, spec_bands).await?;
-    upsert_setting(KEY_DEFAULT_MAP_MODE, map_mode).await?;
+    upsert_setting(SettingKey::AutoVehicleFromVin, auto_vin).await?;
+    upsert_setting(SettingKey::PluginNhtsaVpic, vpic).await?;
+    upsert_setting(SettingKey::DefaultRegister, register.as_str()).await?;
+    upsert_setting(SettingKey::DefaultWindowMode, window_mode.as_str()).await?;
+    upsert_setting(SettingKey::DefaultSpecBands, spec_bands).await?;
+    upsert_setting(SettingKey::DefaultMapMode, map_mode.as_str()).await?;
 
-    Ok(Redirect::to("/settings?saved=1").into_response())
+    Ok(Redirect::to(web::SETTINGS_SAVED).into_response())
 }

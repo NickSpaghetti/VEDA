@@ -2,7 +2,9 @@
 //! `.TC`/`.CSV` extraction, and keyed HMAC-SHA256 fingerprinting.
 
 use veda_core::inspect::{TcDraftSpec, build_tc_draft};
-use veda_core::vin::{decode_vin, extract_vin_from_csv, extract_vin_from_tc, vin_fingerprint};
+use veda_core::vin::{
+    VinRegion, decode_vin, extract_vin_from_csv, extract_vin_from_tc, vin_fingerprint,
+};
 
 #[test]
 fn decodes_valid_north_american_vin_and_masks_serial() {
@@ -13,7 +15,8 @@ fn decodes_valid_north_american_vin_and_masks_serial() {
         assert_eq!(d.wmi, "1FA");
         assert_eq!(d.make.as_deref(), Some("Ford"));
         assert_eq!(d.model_year, Some(2017));
-        assert_eq!(d.region, "United States");
+        assert_eq!(d.region, VinRegion::UnitedStates);
+        assert_eq!(d.region.as_str(), "United States");
         assert!(d.check_digit_valid);
         assert_eq!(d.masked_prefix, "1FA6P8CF*H5");
         assert_eq!(d.default_display_name(), "2017 Ford");
@@ -39,7 +42,8 @@ fn accepts_european_vin_with_z_fill_characters() {
     assert!(decoded.is_some());
     if let Some(d) = decoded {
         assert_eq!(d.make.as_deref(), Some("Volkswagen"));
-        assert_eq!(d.region, "Germany");
+        assert_eq!(d.region, VinRegion::Germany);
+        assert_eq!(d.region.as_str(), "Germany");
         assert_eq!(d.model_year, Some(1980));
     }
 }

@@ -87,7 +87,7 @@ pub mod vin;
 
 #[doc(inline)]
 pub use analysis::{
-    CanonicalChannel, EvapTrimSplit, PeakReading, SensorParity, SessionAnalysis, TrimBin,
+    BinAxis, CanonicalChannel, EvapTrimSplit, PeakReading, SensorParity, SessionAnalysis, TrimBin,
     analyze_session, is_closed_loop_frame, resolve_canonical_channel,
 };
 #[doc(inline)]
@@ -116,10 +116,13 @@ pub use lttb::{DownsampledPoint, downsample_channel, downsample_lttb};
 #[doc(inline)]
 pub use report::{
     AggregateMetric, DiagnosticReport, DualRegisterText, EvidenceAnchor, Finding, FindingCategory,
-    REPORT_SCHEMA_VERSION, ReportContractError, Urgency, parse_report_json, report_to_json,
+    REPORT_SCHEMA_VERSION, ReadingRegister, ReportContractError, Urgency, parse_report_json,
+    report_to_json,
 };
 #[doc(inline)]
-pub use session::{PointMeasurement, Session, SessionMetadata, SourceFormat, VehicleProtocol};
+pub use session::{
+    ExportFormat, PointMeasurement, Session, SessionMetadata, SourceFormat, VehicleProtocol,
+};
 #[doc(inline)]
 pub use tc::{TcParseError, parse_tc};
 #[doc(inline)]

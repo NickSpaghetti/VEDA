@@ -4,13 +4,78 @@
 //! All parsing and validation uses explicit byte scanning with zero `unsafe`
 //! code and zero regular expressions.
 
+use core::fmt;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const BLOCK_HEADER_MIN_LEN: usize = 16;
-const BLOCK_TYPE_STRING_TABLE: u16 = 2;
+use crate::tc::{BLOCK_HEADER_MIN_LEN, BLOCK_TYPE_STRING_TABLE};
 
 const VIN_WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
+
+/// Geographic manufacturing region derived from ISO 3779 VIN position 1.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VinRegion {
+    /// United States (`1`, `4`, `5`, `7`).
+    UnitedStates,
+    /// Canada (`2`).
+    Canada,
+    /// Mexico (`3`).
+    Mexico,
+    /// Japan (`J`).
+    Japan,
+    /// South Korea (`K`).
+    SouthKorea,
+    /// China (`L`).
+    China,
+    /// United Kingdom (`S`).
+    UnitedKingdom,
+    /// Germany (`W`).
+    Germany,
+    /// France or Spain (`V`).
+    FranceOrSpain,
+    /// Sweden or Finland (`Y`).
+    SwedenOrFinland,
+    /// Italy (`Z`).
+    Italy,
+    /// Australia (`6`).
+    Australia,
+    /// South America (`8`, `9`).
+    SouthAmerica,
+    /// Other international manufacturing region.
+    #[default]
+    International,
+}
+
+impl VinRegion {
+    /// Returns a human-readable display name for this manufacturing region.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnitedStates => "United States",
+            Self::Canada => "Canada",
+            Self::Mexico => "Mexico",
+            Self::Japan => "Japan",
+            Self::SouthKorea => "South Korea",
+            Self::China => "China",
+            Self::UnitedKingdom => "United Kingdom",
+            Self::Germany => "Germany",
+            Self::FranceOrSpain => "France / Spain",
+            Self::SwedenOrFinland => "Sweden / Finland",
+            Self::Italy => "Italy",
+            Self::Australia => "Australia",
+            Self::SouthAmerica => "South America",
+            Self::International => "International",
+        }
+    }
+}
+
+impl fmt::Display for VinRegion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// Decoded offline metadata from a valid 17-character ISO 3779 VIN.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,7 +90,7 @@ pub struct DecodedVin {
     /// Decoded model year (1980..=2039), if valid.
     pub model_year: Option<u16>,
     /// Geographic manufacturing region derived from position 1.
-    pub region: &'static str,
+    pub region: VinRegion,
     /// Whether the North American weighted modulo-11 check digit at position 9 passed.
     pub check_digit_valid: bool,
 }
@@ -337,22 +402,22 @@ const fn decode_model_year(pos7: u8, pos10: u8) -> Option<u16> {
     Some(base + offset)
 }
 
-const fn lookup_region(pos1: u8) -> &'static str {
+const fn lookup_region(pos1: u8) -> VinRegion {
     match pos1 {
-        b'1' | b'4' | b'5' | b'7' => "United States",
-        b'2' => "Canada",
-        b'3' => "Mexico",
-        b'J' => "Japan",
-        b'K' => "South Korea",
-        b'L' => "China",
-        b'S' => "United Kingdom",
-        b'W' => "Germany",
-        b'V' => "France / Spain",
-        b'Y' => "Sweden / Finland",
-        b'Z' => "Italy",
-        b'6' => "Australia",
-        b'8' | b'9' => "South America",
-        _ => "International",
+        b'1' | b'4' | b'5' | b'7' => VinRegion::UnitedStates,
+        b'2' => VinRegion::Canada,
+        b'3' => VinRegion::Mexico,
+        b'J' => VinRegion::Japan,
+        b'K' => VinRegion::SouthKorea,
+        b'L' => VinRegion::China,
+        b'S' => VinRegion::UnitedKingdom,
+        b'W' => VinRegion::Germany,
+        b'V' => VinRegion::FranceOrSpain,
+        b'Y' => VinRegion::SwedenOrFinland,
+        b'Z' => VinRegion::Italy,
+        b'6' => VinRegion::Australia,
+        b'8' | b'9' => VinRegion::SouthAmerica,
+        _ => VinRegion::International,
     }
 }
 

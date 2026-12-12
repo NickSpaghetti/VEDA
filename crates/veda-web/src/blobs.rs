@@ -94,7 +94,7 @@ impl BlobStore {
     /// Resolves the default blob storage root from `VEDA_BLOB_DIR` or `storage/app/blobs`.
     #[must_use]
     pub fn from_env() -> Self {
-        let dir = std::env::var_os("VEDA_BLOB_DIR")
+        let dir = std::env::var_os(crate::routes::env_keys::VEDA_BLOB_DIR)
             .filter(|v| !v.is_empty())
             .map_or_else(|| PathBuf::from("storage/app/blobs"), PathBuf::from);
         Self::new(dir)

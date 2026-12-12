@@ -151,14 +151,83 @@ pub enum Urgency {
     StopDriving,
 }
 
+impl Urgency {
+    /// Returns the canonical `snake_case` wire string for this urgency level.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Monitor => "monitor",
+            Self::ServiceSoon => "service_soon",
+            Self::StopDriving => "stop_driving",
+        }
+    }
+
+    /// Returns a human-readable display label for UI badges and reports.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Info => "Info",
+            Self::Monitor => "Monitor",
+            Self::ServiceSoon => "Service soon",
+            Self::StopDriving => "Stop driving",
+        }
+    }
+
+    /// Parses a canonical wire string into an [`Urgency`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "info" => Some(Self::Info),
+            "monitor" => Some(Self::Monitor),
+            "service_soon" => Some(Self::ServiceSoon),
+            "stop_driving" => Some(Self::StopDriving),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for Urgency {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Active reading register for dual-register diagnostic reports.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingRegister {
+    /// Beginner-first owner explanation with zero jargon or abbreviations.
+    #[default]
+    Plain,
+    /// Shop-technician register with units and test terminology.
+    Technical,
+}
+
+impl ReadingRegister {
+    /// Returns the canonical wire string (`"plain"` or `"technical"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Info => f.write_str("info"),
-            Self::Monitor => f.write_str("monitor"),
-            Self::ServiceSoon => f.write_str("service_soon"),
-            Self::StopDriving => f.write_str("stop_driving"),
+            Self::Plain => "plain",
+            Self::Technical => "technical",
         }
+    }
+
+    /// Parses a wire string into a [`ReadingRegister`].
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "plain" | "plain_english" => Some(Self::Plain),
+            "technical" | "tech" => Some(Self::Technical),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for ReadingRegister {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

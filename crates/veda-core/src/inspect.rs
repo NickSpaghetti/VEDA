@@ -143,6 +143,19 @@ pub struct BinaryDiagnostic {
     pub quick_fix: Option<QuickFix>,
 }
 
+/// Validation status for a [`RegionSummary`] in the Binary Inspector.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionStatus {
+    /// Region parsed cleanly with no warnings or errors.
+    #[default]
+    Ok,
+    /// Region contains warnings (such as PII or non-fatal anomalies).
+    Warn,
+    /// Region contains structural or parse errors.
+    Error,
+}
+
 /// Quick-jump region entry for the Inspector left sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegionSummary {
@@ -154,8 +167,8 @@ pub struct RegionSummary {
     pub start: usize,
     /// Exclusive end byte offset.
     pub end: usize,
-    /// Status indicator: `"ok"`, `"warn"`, or `"error"`.
-    pub status: String,
+    /// Status indicator (`ok`, `warn`, or `error`).
+    pub status: RegionStatus,
 }
 
 /// One byte-range difference produced by running the in-place `.TC` sanitizer.
@@ -538,7 +551,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
     // 1. File Header
     let header_end = bytes.len().min(TC_HEADER_LEN);
     let mut header_children = Vec::new();
-    let mut header_status = "ok";
+    let mut header_status = RegionStatus::Ok;
 
     if bytes.len() >= 4 {
         let magic = String::from_utf8_lossy(&bytes[0..4]).into_owned();
@@ -570,7 +583,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             children: Vec::new(),
         });
         if !in_bounds {
-            header_status = "error";
+            header_status = RegionStatus::Error;
             diagnostics.push(BinaryDiagnostic {
                 severity: DiagnosticSeverity::Error,
                 code: "TC_GROUP_OFFSET_OOB".to_owned(),
@@ -602,7 +615,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             children: Vec::new(),
         });
         if !in_bounds {
-            header_status = "error";
+            header_status = RegionStatus::Error;
             diagnostics.push(BinaryDiagnostic {
                 severity: DiagnosticSeverity::Error,
                 code: "TC_STRING_OFFSET_OOB".to_owned(),
@@ -638,8 +651,8 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             children: Vec::new(),
         });
         if unsanitized {
-            if header_status == "ok" {
-                header_status = "warn";
+            if header_status == RegionStatus::Ok {
+                header_status = RegionStatus::Warn;
             }
             let scrubbed: Vec<u8> = serial_slice
                 .iter()
@@ -659,7 +672,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             });
         }
     } else {
-        header_status = "error";
+        header_status = RegionStatus::Error;
         diagnostics.push(BinaryDiagnostic {
             severity: DiagnosticSeverity::Error,
             code: "TC_HEADER_TRUNCATED".to_owned(),
@@ -687,7 +700,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
         label: "File Header".to_owned(),
         start: 0,
         end: header_end,
-        status: header_status.to_owned(),
+        status: header_status,
     });
 
     // 2. String Table Block (type 0x0002)
@@ -702,11 +715,11 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             .saturating_add(hdr_len)
             .saturating_add(payload_len)
             .min(bytes.len());
-        let mut status = "ok";
+        let mut status = RegionStatus::Ok;
         let mut children = Vec::new();
 
         if block_type != TC_BLOCK_STRING_TABLE {
-            status = "error";
+            status = RegionStatus::Error;
             diagnostics.push(BinaryDiagnostic {
                 severity: DiagnosticSeverity::Error,
                 code: "TC_BAD_STRING_BLOCK_TYPE".to_owned(),
@@ -728,7 +741,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             while pos + 2 <= block_end && idx < count {
                 let rec_len = usize::from(read_u16_opt(bytes, pos).unwrap_or(0));
                 if rec_len < 2 || pos + rec_len > block_end {
-                    status = "error";
+                    status = RegionStatus::Error;
                     diagnostics.push(BinaryDiagnostic {
                         severity: DiagnosticSeverity::Error,
                         code: "TC_INVALID_STRING_RECORD".to_owned(),
@@ -746,8 +759,8 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                 let text = String::from_utf8_lossy(text_slice).into_owned();
                 let is_vin = is_unsanitized_vin_bytes(text_slice);
                 if is_vin {
-                    if status == "ok" {
-                        status = "warn";
+                    if status == RegionStatus::Ok {
+                        status = RegionStatus::Warn;
                     }
                     diagnostics.push(BinaryDiagnostic {
                         severity: DiagnosticSeverity::Warning,
@@ -800,7 +813,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
             label: "String Table".to_owned(),
             start: off,
             end: block_end,
-            status: status.to_owned(),
+            status,
         });
     }
 
@@ -857,10 +870,10 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                 .saturating_add(pid_hdr)
                 .saturating_add(pid_payload_len)
                 .min(bytes.len());
-            let mut pid_status = "ok";
+            let mut pid_status = RegionStatus::Ok;
 
             if pid_type != TC_BLOCK_PID_DEFS {
-                pid_status = "error";
+                pid_status = RegionStatus::Error;
                 diagnostics.push(BinaryDiagnostic {
                     severity: DiagnosticSeverity::Error,
                     code: "TC_BAD_PID_BLOCK_TYPE".to_owned(),
@@ -893,7 +906,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                 label: "Channel Table".to_owned(),
                 start: pid_off,
                 end: pid_end,
-                status: pid_status.to_owned(),
+                status: pid_status,
             });
 
             if next_off > 0 && next_off + TC_BLOCK_HEADER_LEN <= bytes.len() {
@@ -907,10 +920,10 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                     .min(bytes.len());
                 let payload_len = fr_end.saturating_sub(next_off + fr_hdr);
                 let frame_count = payload_len.checked_div(fr_stride).unwrap_or(0);
-                let mut fr_status = "ok";
+                let mut fr_status = RegionStatus::Ok;
 
                 if fr_type != TC_BLOCK_FRAMES {
-                    fr_status = "error";
+                    fr_status = RegionStatus::Error;
                     diagnostics.push(BinaryDiagnostic {
                         severity: DiagnosticSeverity::Error,
                         code: "TC_BAD_FRAME_BLOCK_TYPE".to_owned(),
@@ -927,7 +940,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                         }),
                     });
                 } else if fr_stride == 0 || !payload_len.is_multiple_of(fr_stride) {
-                    fr_status = "error";
+                    fr_status = RegionStatus::Error;
                     diagnostics.push(BinaryDiagnostic {
                         severity: DiagnosticSeverity::Error,
                         code: "TC_UNALIGNED_FRAMES".to_owned(),
@@ -954,7 +967,7 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
                     label: "Frame Data".to_owned(),
                     start: next_off,
                     end: fr_end,
-                    status: fr_status.to_owned(),
+                    status: fr_status,
                 });
             } else if group_end > pid_end {
                 diagnostics.push(BinaryDiagnostic {
@@ -1017,10 +1030,10 @@ fn inspect_mdf4(bytes: &[u8]) -> InspectionReport {
     // 1. 64-byte Identification Block (IDBLOCK)
     let id_end = bytes.len().min(MDF4_ID_LEN);
     let mut id_children = Vec::new();
-    let mut id_status = "ok";
+    let mut id_status = RegionStatus::Ok;
 
     if bytes.len() < MDF4_ID_LEN {
-        id_status = "error";
+        id_status = RegionStatus::Error;
         diagnostics.push(BinaryDiagnostic {
             severity: DiagnosticSeverity::Error,
             code: "MDF4_ID_TRUNCATED".to_owned(),
@@ -1092,7 +1105,7 @@ fn inspect_mdf4(bytes: &[u8]) -> InspectionReport {
         label: "ID Block".to_owned(),
         start: 0,
         end: id_end,
-        status: id_status.to_owned(),
+        status: id_status,
     });
 
     // 2. Walk 8-byte-aligned MDF4 blocks starting at offset 0x40.
@@ -1151,7 +1164,7 @@ fn inspect_mdf4(bytes: &[u8]) -> InspectionReport {
                 label: tag,
                 start: pos,
                 end: pos + block_len,
-                status: "ok".to_owned(),
+                status: RegionStatus::Ok,
             });
         }
 
@@ -1217,7 +1230,7 @@ fn inspect_unknown(bytes: &[u8]) -> InspectionReport {
             label: "Raw Bytes".to_owned(),
             start: 0,
             end: bytes.len(),
-            status: "error".to_owned(),
+            status: RegionStatus::Error,
         }],
         diagnostics,
         sanitizer_diff: Vec::new(),
