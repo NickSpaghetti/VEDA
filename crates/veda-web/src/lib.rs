@@ -11,6 +11,7 @@
 pub mod blobs;
 pub mod charts;
 pub mod handlers;
+pub mod realtime;
 pub mod testing;
 
 use laravel::Application;
@@ -37,11 +38,15 @@ fn web_routes(route: &mut Router) {
     route.get("/sessions/{id}/bins", handlers::sessions_bins);
     route.get("/sessions/{id}/sidebar", handlers::sessions_sidebar);
     route.get("/sessions/{id}/export/{format}", handlers::sessions_export);
+    route.get("/reports/{token}", handlers::reports_show);
+    route.get("/reports/{token}/sidebar", handlers::reports_sidebar);
+    route.get("/ws/sessions/{id}/reports", handlers::ws_session_reports);
 }
 
 fn data_api_routes(route: &mut Router) {
     route.get("/v1/health", handlers::api_v1_health);
     route.post("/v1/sessions", handlers::api_v1_sessions_store);
+    route.post("/v1/sessions/{id}/reports", handlers::api_v1_reports_store);
     route.get(
         "/v1/sessions/{id}/analysis",
         handlers::api_v1_sessions_analysis,

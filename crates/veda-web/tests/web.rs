@@ -247,3 +247,175 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end guardrail, persistence, share link, HTMX register toggle, and broadcast verification"
+)]
+async fn validated_reports_share_links_register_toggle_and_live_broadcast(
+    app: Application,
+) -> laravel::Result<()> {
+    use veda_core::{
+        AggregateMetric, DiagnosticReport, DualRegisterText, EvidenceAnchor, Finding,
+        FindingCategory, REPORT_SCHEMA_VERSION, Urgency, parse_tc, report_to_json,
+    };
+
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let session = parse_tc(&tc_bytes)?;
+    let created = app
+        .post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .form([("title", "Validated Report Fixture")])
+        .await;
+    created.assert_created();
+    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+
+    // Find a real numeric channel and its first finite sample from the fixture so our valid report passes guardrails.
+    let mut anchor_channel = String::new();
+    let mut anchor_frame = 0usize;
+    let mut anchor_val = 0.0_f64;
+    let mut anchor_unit = String::new();
+    'outer: for ch in session.channels() {
+        if let veda_core::ChannelValues::Numeric(vals) = ch.values() {
+            for (idx, opt) in vals.iter().enumerate() {
+                if let Some(v) = opt
+                    && v.is_finite()
+                {
+                    anchor_channel = ch.label().to_owned();
+                    anchor_frame = idx;
+                    anchor_val = f64::from(*v);
+                    anchor_unit = ch.unit().to_string();
+                    break 'outer;
+                }
+            }
+        }
+    }
+    assert!(
+        !anchor_channel.is_empty(),
+        "expected a finite numeric channel"
+    );
+
+    // 1. Hallucinated report is strictly rejected at the persistence boundary (422) and never stored.
+    let bad_report = DiagnosticReport {
+        schema_version: REPORT_SCHEMA_VERSION.into(),
+        session_id: format!("session_{session_id}").into(),
+        urgency: Urgency::ServiceSoon,
+        overview: DualRegisterText::new(
+            "Plain English summary with wrong number.",
+            "Shop Tech summary with wrong number.",
+        ),
+        findings: vec![Finding {
+            id: "f_bad".into(),
+            category: FindingCategory::Observed,
+            title: DualRegisterText::new("Bad reading", "Hallucinated spike"),
+            detail: DualRegisterText::new("Wrong value.", "Wrong value."),
+            evidence: vec![EvidenceAnchor::FrameRange {
+                channel: anchor_channel.clone().into(),
+                start_frame: anchor_frame,
+                end_frame: anchor_frame,
+                metric: AggregateMetric::Mean,
+                value: anchor_val + 999.0,
+                unit: anchor_unit.clone().into(),
+            }],
+        }],
+    };
+    let bad_json = report_to_json(&bad_report)?;
+    app.post(format!("/api/v1/sessions/{session_id}/reports"))
+        .body(bad_json)
+        .header("content-type", "application/json")
+        .await
+        .assert_unprocessable()
+        .assert_json_path("valid", false);
+    assert_eq!(db::table("diagnostic_reports").count().await?, 0);
+
+    // 2. Valid evidence-backed report passes guardrails, persists, and emits live WebSocket broadcast.
+    let mut ws_rx = veda_web::realtime::subscribe_report_updates();
+    let good_report = DiagnosticReport {
+        schema_version: REPORT_SCHEMA_VERSION.into(),
+        session_id: format!("session_{session_id}").into(),
+        urgency: Urgency::ServiceSoon,
+        overview: DualRegisterText::new(
+            "Your engine air and fuel sensors were checked with no hidden guesswork.",
+            "Verified baseline sample on frame zero within guardrail tolerance.",
+        ),
+        findings: vec![Finding {
+            id: "f_verified".into(),
+            category: FindingCategory::Observed,
+            title: DualRegisterText::new(
+                "Engine sensor checked at idle",
+                "Verified baseline sensor anchor",
+            ),
+            detail: DualRegisterText::new(
+                "The measured value matches the recorded drive log.",
+                "Frame zero mean matches raw telemetry channel within tolerance.",
+            ),
+            evidence: vec![EvidenceAnchor::FrameRange {
+                channel: anchor_channel.into(),
+                start_frame: anchor_frame,
+                end_frame: anchor_frame,
+                metric: AggregateMetric::Mean,
+                value: anchor_val,
+                unit: anchor_unit.into(),
+            }],
+        }],
+    };
+    let good_json = report_to_json(&good_report)?;
+    let published = app
+        .post(format!("/api/v1/sessions/{session_id}/reports"))
+        .body(good_json)
+        .header("content-type", "application/json")
+        .await;
+    published
+        .assert_created()
+        .assert_json_path("urgency", "service_soon")
+        .assert_json_path("finding_count", 1);
+
+    let pub_body = published.json();
+    let share_token = pub_body["share_token"].as_str().unwrap_or("");
+    assert_ne!(share_token, "");
+
+    // Live broadcast event was emitted for WebSocket subscribers.
+    let event = ws_rx.try_recv().ok();
+    assert!(
+        event
+            .as_ref()
+            .is_some_and(|e| e.session_id == session_id && e.share_token == share_token),
+        "expected live report broadcast event"
+    );
+
+    // 3. Read-only share link defaults to Shop Tech and shows Guardrails pass + Copy link.
+    app.get(format!("/reports/{share_token}"))
+        .await
+        .assert_ok()
+        .assert_see("Guardrails pass")
+        .assert_see("Service soon")
+        .assert_see("Copy link")
+        .assert_see("Verified baseline sensor anchor");
+
+    // 4. HTMX register toggle swaps cleanly to Plain English and back to Shop Tech.
+    app.get(format!(
+        "/reports/{share_token}/sidebar?tab=report&register=plain"
+    ))
+    .await
+    .assert_ok()
+    .assert_see("Engine sensor checked at idle")
+    .assert_see("Your engine air and fuel sensors were checked");
+
+    app.get(format!(
+        "/reports/{share_token}/sidebar?tab=report&register=technical"
+    ))
+    .await
+    .assert_ok()
+    .assert_see("Verified baseline sensor anchor");
+
+    // 5. Unknown share token returns 404.
+    app.get("/reports/nonexistent-token-0000")
+        .await
+        .assert_not_found();
+
+    Ok(())
+}

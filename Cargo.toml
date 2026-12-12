@@ -16,7 +16,7 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 
 [workspace.dependencies]
 veda-core = { path = "crates/veda-core" }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
 clap = { version = "4", features = ["derive"] }
 laravel-rust = { version = "0.3.0", default-features = false, features = ["minijinja", "database-sqlite", "database-postgres"] }
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
@@ -24,7 +24,7 @@ opentui = "0.9.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "macros", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 dhat = "0.3"

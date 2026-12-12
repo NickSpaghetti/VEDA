@@ -9,10 +9,12 @@ description = "Laravel Rust hypermedia web application for VEDA vehicle telemetr
 
 [dependencies]
 veda-core.workspace = true
+axum.workspace = true
 laravel-rust.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

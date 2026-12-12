@@ -485,6 +485,60 @@ pub fn openapi_spec_json() -> Value {
                         "404": { "description": "Session or format not found" }
                     }
                 }
+            },
+            "/api/v1/sessions/{id}/reports": {
+                "post": {
+                    "operationId": "publishValidatedReport",
+                    "summary": "Validate an agent-authored DiagnosticReport against raw session telemetry and persist it",
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "in": "path",
+                            "required": true,
+                            "schema": { "type": "integer", "minimum": 1 }
+                        }
+                    ],
+                    "requestBody": {
+                        "required": true,
+                        "content": {
+                            "application/json": {
+                                "schema": { "$ref": "./report.schema.json" }
+                            }
+                        }
+                    },
+                    "responses": {
+                        "201": {
+                            "description": "Report passed deterministic guardrails, persisted, and broadcast to live viewers",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "required": [
+                                            "id",
+                                            "session_id",
+                                            "share_token",
+                                            "share_url",
+                                            "urgency",
+                                            "finding_count",
+                                            "report_sha256"
+                                        ],
+                                        "properties": {
+                                            "id": { "type": "integer" },
+                                            "session_id": { "type": "integer" },
+                                            "share_token": { "type": "string", "minLength": 16 },
+                                            "share_url": { "type": "string" },
+                                            "urgency": { "type": "string", "enum": ["info", "monitor", "service_soon", "stop_driving"] },
+                                            "finding_count": { "type": "integer", "minimum": 0 },
+                                            "report_sha256": { "type": "string", "minLength": 64, "maxLength": 64 }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "404": { "description": "Session not found" },
+                        "422": { "description": "Report rejected by deterministic veda_core::validate guardrails" }
+                    }
+                }
             }
         }
     })

@@ -4,7 +4,9 @@
 //! keeping the UI strictly hypermedia-driven with no general-purpose JSON CRUD API.
 
 use std::io::Cursor;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use laravel::axum::extract::{Path as RoutePath, Query};
 use laravel::axum::http::{HeaderValue, StatusCode, header};
 use laravel::db::{self, FromRow, Values, col};
@@ -12,15 +14,19 @@ use laravel::http::{IntoResponse, Response, UploadedFile};
 use laravel::prelude::*;
 use laravel::view::View;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use veda_core::{
-    FrameIndex, Session, SessionAnalysis, analyze_session, export_csv_string, export_json_string,
-    export_mdf4, parse_csv, parse_tc,
+    DiagnosticReport, EvidenceAnchor, FindingCategory, FrameIndex, Session, SessionAnalysis,
+    Urgency, ValidationOptions, analyze_session, export_csv_string, export_json_string,
+    export_mdf4, parse_csv, parse_tc, report_to_json, validate_report_json,
 };
 
 use crate::blobs::{BlobStore, MAX_BLOB_BYTES};
 use crate::charts::{
-    SeriesQuery, build_chart_series, build_highlights, list_channel_summaries, select_trim_bins,
+    HighlightView, SeriesQuery, build_chart_series, build_highlights, list_channel_summaries,
+    select_trim_bins,
 };
+use crate::realtime::{ReportPublishedEvent, publish_report_update, subscribe_report_updates};
 
 const UPLOT_JS: &str = include_str!("../resources/static/uplot.min.js");
 const UPLOT_CSS: &str = include_str!("../resources/static/uplot.min.css");
@@ -33,11 +39,13 @@ pub struct BinsQuery {
     pub by: Option<String>,
 }
 
-/// Query parameters for `GET /sessions/{id}/sidebar`.
+/// Query parameters for `GET /sessions/{id}/sidebar` and `GET /reports/{token}/sidebar`.
 #[derive(Debug, Default, Deserialize)]
 pub struct SidebarQuery {
     /// Sidebar tab: `report` (default), `channels`, or `scatter`.
     pub tab: Option<String>,
+    /// Register mode: `plain` (Plain English) or `technical` (Shop Tech).
+    pub register: Option<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -484,13 +492,233 @@ async fn ingest_session_upload(
     }))
 }
 
+#[derive(Debug, FromRow)]
+struct ReportRow {
+    session_id: i64,
+    report_blob_id: i64,
+    share_token: String,
+    urgency: String,
+    default_register: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PublishedReportResponse {
+    id: i64,
+    session_id: i64,
+    share_token: String,
+    share_url: String,
+    urgency: String,
+    finding_count: i64,
+    report_sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ReportMetaView {
+    share_token: String,
+    share_url: String,
+    urgency_code: String,
+    urgency_label: String,
+    finding_count: usize,
+    guardrails_passed: bool,
+}
+
+/// Validates an agent-authored [`DiagnosticReport`] against the session's raw
+/// telemetry via `veda_core::validate_report_json`, persists it as an immutable
+/// SHA-256 blob, generates a read-only share token, and broadcasts a live
+/// WebSocket refresh (`POST /api/v1/sessions/{id}/reports`).
+///
+/// Unvalidated reports are strictly rejected with `422 Unprocessable Entity`
+/// and are never persisted.
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
+pub async fn api_v1_reports_store(
+    RoutePath(id): RoutePath<i64>,
+    body: String,
+) -> laravel::Result<Response> {
+    let (_row, session, _analysis) = load_session_and_analysis(id).await?;
+    let outcome = validate_report_json(&session, &body, ValidationOptions::default());
+
+    if !outcome.valid {
+        return Ok(json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &serde_json::json!({
+                "valid": false,
+                "violations": outcome.violations,
+            }),
+        ));
+    }
+
+    let report: DiagnosticReport = serde_json::from_str(&body)?;
+    let canonical_json = report_to_json(&report)?;
+    let blob = BlobStore::from_env().put(canonical_json.as_bytes())?;
+    let report_blob_id =
+        upsert_blob_record(&blob.sha256, blob.byte_size, &blob.relative_path).await?;
+
+    let share_token = generate_share_token(id, &blob.sha256);
+    let urgency_code = urgency_to_code(report.urgency).to_owned();
+    let urgency_label = urgency_to_label(report.urgency).to_owned();
+    let finding_count = i64::try_from(report.findings.len()).unwrap_or(0);
+    let now = current_timestamp_string();
+
+    let values = Values::new()
+        .set("session_id", id)
+        .set("report_blob_id", report_blob_id)
+        .set("share_token", share_token.clone())
+        .set("schema_version", report.schema_version.to_string())
+        .set("urgency", urgency_code.clone())
+        .set("finding_count", finding_count)
+        .set("default_register", "technical")
+        .set("created_at", now.clone())
+        .set("updated_at", now);
+
+    let report_id = db::table("diagnostic_reports")
+        .insert_get_id(values, "id")
+        .await?;
+
+    let share_url = format!("/reports/{share_token}");
+    publish_report_update(ReportPublishedEvent {
+        session_id: id,
+        share_token: share_token.clone(),
+        urgency_label,
+        urgency_code: urgency_code.clone(),
+    });
+
+    Ok(json_response(
+        StatusCode::CREATED,
+        &PublishedReportResponse {
+            id: report_id,
+            session_id: id,
+            share_token,
+            share_url,
+            urgency: urgency_code,
+            finding_count,
+            report_sha256: blob.sha256,
+        },
+    ))
+}
+
+/// Renders a read-only shareable shop report workbench (`/reports/{token}`).
+///
+/// Defaults to the **Shop Tech** (`technical`) register while keeping the
+/// one-click **Plain English** / **Shop Tech** HTMX toggle available. Zero
+/// login or installation is required for technicians.
+///
+/// # Errors
+///
+/// Returns `404` if the share token does not exist or a [`laravel::Error`] on query failure.
+pub async fn reports_show(
+    RoutePath(token): RoutePath<String>,
+    Query(query): Query<SidebarQuery>,
+) -> laravel::Result<View> {
+    let report_row = db::table("diagnostic_reports")
+        .select([
+            "session_id",
+            "report_blob_id",
+            "share_token",
+            "urgency",
+            "default_register",
+        ])
+        .filter(col("share_token").eq(token))
+        .first::<ReportRow>()
+        .await?
+        .or_abort(404)?;
+
+    let register = normalize_register(query.register.as_deref(), &report_row.default_register);
+    render_workbench_view(report_row.session_id, Some(report_row), register, true).await
+}
+
+/// Returns a Hypermedia HTML fragment for the shareable report sidebar swapped
+/// via HTMX (`GET /reports/{token}/sidebar?tab=...&register=plain|technical`).
+///
+/// # Errors
+///
+/// Returns `404` if the share token does not exist or a [`laravel::Error`] on query failure.
+pub async fn reports_sidebar(
+    RoutePath(token): RoutePath<String>,
+    Query(query): Query<SidebarQuery>,
+) -> laravel::Result<View> {
+    let report_row = db::table("diagnostic_reports")
+        .select([
+            "session_id",
+            "report_blob_id",
+            "share_token",
+            "urgency",
+            "default_register",
+        ])
+        .filter(col("share_token").eq(token))
+        .first::<ReportRow>()
+        .await?
+        .or_abort(404)?;
+
+    let register = normalize_register(query.register.as_deref(), &report_row.default_register);
+    render_sidebar_fragment(
+        report_row.session_id,
+        Some(report_row),
+        query.tab.as_deref(),
+        register,
+    )
+    .await
+}
+
+/// Live WebSocket endpoint pushing real-time refresh events whenever an agent
+/// validates and publishes a report for `session_id` (`GET /ws/sessions/{id}/reports`).
+pub async fn ws_session_reports(
+    RoutePath(id): RoutePath<i64>,
+    ws: WebSocketUpgrade,
+) -> axum::response::Response {
+    ws.on_upgrade(move |socket| handle_report_ws(socket, id))
+}
+
+async fn handle_report_ws(mut socket: WebSocket, session_id: i64) {
+    let mut rx = subscribe_report_updates();
+    while let Ok(event) = rx.recv().await {
+        if event.session_id != session_id {
+            continue;
+        }
+        let payload = serde_json::json!({
+            "event": "report_published",
+            "session_id": event.session_id,
+            "share_token": event.share_token,
+            "share_url": format!("/reports/{}", event.share_token),
+            "urgency_code": event.urgency_code,
+            "urgency_label": event.urgency_label,
+        });
+        if socket
+            .send(Message::Text(payload.to_string().into()))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
 /// Renders a single diagnostic session workbench with synchronized `uPlot`
 /// multi-channel charts, deterministic findings, and HTMX diagnostic bin views.
 ///
 /// # Errors
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on query failure.
-pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<View> {
+pub async fn sessions_show(
+    RoutePath(id): RoutePath<i64>,
+    Query(query): Query<SidebarQuery>,
+) -> laravel::Result<View> {
+    let latest_report = load_latest_report_row(id).await?;
+    let default_reg = latest_report
+        .as_ref()
+        .map_or("technical", |r| r.default_register.as_str());
+    let register = normalize_register(query.register.as_deref(), default_reg);
+    render_workbench_view(id, latest_report, register, false).await
+}
+
+async fn render_workbench_view(
+    id: i64,
+    report_row: Option<ReportRow>,
+    register: &'static str,
+    is_shared_link: bool,
+) -> laravel::Result<View> {
     let (row, session, analysis) = load_session_and_analysis(id).await?;
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
@@ -507,15 +735,25 @@ pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<Vie
         normalized_sha256,
     };
 
-    let highlights = build_highlights(&session, &analysis);
+    let (summary_text, highlights, report_meta) =
+        project_report_or_deterministic(&session, &analysis, report_row.as_ref(), register).await?;
     let channels = list_channel_summaries(&session);
     let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
     let airflow_bins = map_trim_bins(raw_bins);
-    let summary_text = build_deterministic_summary(&analysis);
     let baro_label = analysis
         .koeo_map_baro
         .as_ref()
         .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
+
+    let sidebar_base_url = if let Some(ref r) = report_row {
+        if is_shared_link {
+            format!("/reports/{}/sidebar", r.share_token)
+        } else {
+            format!("/sessions/{id}/sidebar")
+        }
+    } else {
+        format!("/sessions/{id}/sidebar")
+    };
 
     Ok(view(
         "veda::sessions.show",
@@ -530,6 +768,10 @@ pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<Vie
             bins_title => bins_title,
             bins_unit => bins_unit,
             airflow_bins => airflow_bins,
+            register => register,
+            is_shared_link => is_shared_link,
+            report_meta => report_meta,
+            sidebar_base_url => sidebar_base_url,
         },
     ))
 }
@@ -582,7 +824,7 @@ pub async fn sessions_bins(
 }
 
 /// Returns a Hypermedia HTML fragment for the workbench left sidebar tab
-/// swapped via HTMX (`GET /sessions/{id}/sidebar?tab=report|channels|scatter`).
+/// swapped via HTMX (`GET /sessions/{id}/sidebar?tab=report|channels|scatter&register=plain|technical`).
 ///
 /// # Errors
 ///
@@ -591,18 +833,32 @@ pub async fn sessions_sidebar(
     RoutePath(id): RoutePath<i64>,
     Query(query): Query<SidebarQuery>,
 ) -> laravel::Result<View> {
+    let latest_report = load_latest_report_row(id).await?;
+    let default_reg = latest_report
+        .as_ref()
+        .map_or("technical", |r| r.default_register.as_str());
+    let register = normalize_register(query.register.as_deref(), default_reg);
+    render_sidebar_fragment(id, latest_report, query.tab.as_deref(), register).await
+}
+
+async fn render_sidebar_fragment(
+    id: i64,
+    report_row: Option<ReportRow>,
+    tab: Option<&str>,
+    register: &'static str,
+) -> laravel::Result<View> {
     let (_row, session, analysis) = load_session_and_analysis(id).await?;
-    let active_tab = match query.tab.as_deref() {
+    let active_tab = match tab {
         Some("channels") => "channels",
         Some("scatter") => "scatter",
         _ => "report",
     };
 
-    let highlights = build_highlights(&session, &analysis);
+    let (summary_text, highlights, report_meta) =
+        project_report_or_deterministic(&session, &analysis, report_row.as_ref(), register).await?;
     let channels = list_channel_summaries(&session);
     let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, "airflow");
     let airflow_bins = map_trim_bins(raw_bins);
-    let summary_text = build_deterministic_summary(&analysis);
     let baro_label = analysis
         .koeo_map_baro
         .as_ref()
@@ -622,8 +878,203 @@ pub async fn sessions_sidebar(
             bins_title => bins_title,
             bins_unit => bins_unit,
             airflow_bins => airflow_bins,
+            register => register,
+            report_meta => report_meta,
         },
     ))
+}
+
+async fn load_latest_report_row(session_id: i64) -> laravel::Result<Option<ReportRow>> {
+    db::table("diagnostic_reports")
+        .select([
+            "session_id",
+            "report_blob_id",
+            "share_token",
+            "urgency",
+            "default_register",
+        ])
+        .filter(col("session_id").eq(session_id))
+        .order_by(col("id").desc())
+        .first::<ReportRow>()
+        .await
+}
+
+async fn project_report_or_deterministic(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    report_row: Option<&ReportRow>,
+    register: &str,
+) -> laravel::Result<(String, Vec<HighlightView>, Option<ReportMetaView>)> {
+    let Some(row) = report_row else {
+        return Ok((
+            build_deterministic_summary(analysis),
+            build_highlights(session, analysis),
+            None,
+        ));
+    };
+
+    let blob_sha = lookup_blob_sha256(row.report_blob_id).await?;
+    let blob_bytes = BlobStore::from_env().get(&blob_sha)?;
+    let report: DiagnosticReport = serde_json::from_slice(&blob_bytes)?;
+    let is_plain = register == "plain";
+    let summary_text = if is_plain {
+        report.overview.plain_english.to_string()
+    } else {
+        report.overview.technical.to_string()
+    };
+
+    let last_frame = session.frame_count().saturating_sub(1);
+    let highlights: Vec<HighlightView> = report
+        .findings
+        .iter()
+        .map(|f| {
+            let title = if is_plain {
+                f.title.plain_english.to_string()
+            } else {
+                f.title.technical.to_string()
+            };
+            let detail = if is_plain {
+                f.detail.plain_english.to_string()
+            } else {
+                f.detail.technical.to_string()
+            };
+            let (start_frame, end_frame, metric, frame_caption) =
+                summarize_finding_evidence(&f.evidence, f.category, last_frame);
+            HighlightView {
+                title,
+                detail,
+                metric,
+                frame_caption,
+                start_frame,
+                end_frame,
+                anomaly: matches!(f.category, FindingCategory::Observed),
+            }
+        })
+        .collect();
+
+    let meta = ReportMetaView {
+        share_token: row.share_token.clone(),
+        share_url: format!("/reports/{}", row.share_token),
+        urgency_code: row.urgency.clone(),
+        urgency_label: urgency_code_to_label(&row.urgency).to_owned(),
+        finding_count: report.findings.len(),
+        guardrails_passed: true,
+    };
+
+    Ok((summary_text, highlights, Some(meta)))
+}
+
+fn summarize_finding_evidence(
+    evidence: &[EvidenceAnchor],
+    category: FindingCategory,
+    last_frame: usize,
+) -> (usize, usize, String, String) {
+    if let Some(anchor) = evidence.first() {
+        match anchor {
+            EvidenceAnchor::FrameRange {
+                start_frame,
+                end_frame,
+                value,
+                unit,
+                ..
+            } => {
+                let s = (*start_frame).min(last_frame);
+                let e = (*end_frame).min(last_frame);
+                let metric = if matches!(category, FindingCategory::RuledOut) {
+                    "OK".to_owned()
+                } else if unit.as_ref() == "%" {
+                    format!("{value:+.1}%")
+                } else {
+                    format!("{value:.1} {unit}")
+                };
+                return (s, e, metric, format!("F{s}-{e}  verified"));
+            }
+            EvidenceAnchor::FilteredAggregate {
+                sample_count,
+                value,
+                unit,
+                ..
+            } => {
+                let metric = if unit.as_ref() == "%" {
+                    format!("{value:+.1}%")
+                } else {
+                    format!("{value:.1} {unit}")
+                };
+                return (
+                    0,
+                    last_frame,
+                    metric,
+                    format!("{sample_count} samples  verified"),
+                );
+            }
+            EvidenceAnchor::PointMeasurement { value, unit, label } => {
+                return (
+                    0,
+                    last_frame,
+                    format!("{value:.1} {unit}"),
+                    format!("{label}  verified"),
+                );
+            }
+        }
+    }
+    let badge = match category {
+        FindingCategory::RuledOut => "OK",
+        FindingCategory::NextCheck => "Check",
+        FindingCategory::Limitation => "Note",
+        FindingCategory::Observed => "Flag",
+    };
+    (0, last_frame, badge.to_owned(), "verified".to_owned())
+}
+
+fn generate_share_token(session_id: i64, report_sha256: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0_u128, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(session_id.to_le_bytes());
+    hasher.update(report_sha256.as_bytes());
+    hasher.update(nanos.to_le_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for b in &digest[..16] {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    hex
+}
+
+fn normalize_register(requested: Option<&str>, fallback: &str) -> &'static str {
+    match requested.unwrap_or(fallback) {
+        "plain" => "plain",
+        _ => "technical",
+    }
+}
+
+fn urgency_to_code(u: Urgency) -> &'static str {
+    match u {
+        Urgency::Info => "info",
+        Urgency::Monitor => "monitor",
+        Urgency::ServiceSoon => "service_soon",
+        Urgency::StopDriving => "stop_driving",
+    }
+}
+
+fn urgency_to_label(u: Urgency) -> &'static str {
+    match u {
+        Urgency::Info => "Info",
+        Urgency::Monitor => "Monitor",
+        Urgency::ServiceSoon => "Service soon",
+        Urgency::StopDriving => "Stop driving",
+    }
+}
+
+fn urgency_code_to_label(code: &str) -> &'static str {
+    match code {
+        "info" => "Info",
+        "service_soon" => "Service soon",
+        "stop_driving" => "Stop driving",
+        _ => "Monitor",
+    }
 }
 
 async fn load_session_and_analysis(

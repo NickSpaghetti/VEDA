@@ -55,7 +55,9 @@
 
   <div class="wb-findings-head">
     <span class="wb-section-label">Findings</span>
-    <span class="mono dim">{{ highlights | length }} deterministic</span>
+    <span class="mono dim">
+      {{ highlights | length }} {% if report_meta %}verified{% else %}deterministic{% endif %}
+    </span>
   </div>
 
   <div class="wb-findings-list">
