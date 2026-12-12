@@ -133,6 +133,40 @@ pub struct HighlightView {
     pub anomaly: bool,
 }
 
+/// Barometric-aware induction classification for a telemetry session.
+#[derive(Debug, Clone, Serialize)]
+pub struct InductionSummary {
+    /// `"forced_induction"`, `"naturally_aspirated"`, or `"unverified"`.
+    pub classification: &'static str,
+    /// Human-readable status chip label.
+    pub label: String,
+    /// Ambient barometric pressure reference in kPa.
+    pub baro_kpa: f64,
+    /// Reference provenance: `"live_baro"`, `"koeo_map"`, or `"estimated"`.
+    pub baro_source: &'static str,
+    /// Peak gauge pressure (`MAP - Baro`) in kPa when MAP is available.
+    pub peak_gauge_kpa: Option<f64>,
+}
+
+/// One quick-select diagnostic sensor preset for the Sidebar `Channels` tab.
+#[derive(Debug, Clone, Serialize)]
+pub struct DiagnosticPreset {
+    /// Stable preset identifier.
+    pub id: &'static str,
+    /// Plain-language preset name.
+    pub name: &'static str,
+    /// Short fault focus description.
+    pub description: &'static str,
+    /// Exact channel IDs matched in this session.
+    pub channel_ids: Vec<String>,
+    /// Number of matched channels in this session.
+    pub matched_count: usize,
+    /// Target channel slots in this preset.
+    pub target_count: usize,
+    /// `true` when at least 2 channels matched in this session.
+    pub available: bool,
+}
+
 /// Read-only JSON payload served to `uPlot` by `GET /sessions/{id}/series`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChartSeriesPayload {
@@ -162,6 +196,10 @@ pub struct ChartSeriesPayload {
     pub regions: Vec<DriveRegion>,
     /// Diagnostic scatter payload.
     pub scatter: ScatterPayload,
+    /// Barometric-aware induction classification (`forced_induction`, `naturally_aspirated`, `unverified`).
+    pub induction: InductionSummary,
+    /// Quick-select diagnostic channel presets matched against this session.
+    pub presets: Vec<DiagnosticPreset>,
 }
 
 /// Builds the viewport-aware LTTB [`ChartSeriesPayload`] for `uPlot`.
@@ -206,6 +244,14 @@ pub fn build_chart_series(
                 y_baseline: Some(0.0),
                 points: Vec::new(),
             },
+            induction: InductionSummary {
+                classification: "unverified",
+                label: "Induction: Unverified".to_owned(),
+                baro_kpa: 101.3,
+                baro_source: "estimated",
+                peak_gauge_kpa: None,
+            },
+            presets: Vec::new(),
         };
     }
 
@@ -248,12 +294,8 @@ pub fn build_chart_series(
         .map(|&idx| cl_flags.get(idx).copied().unwrap_or(false))
         .collect();
 
-    let baro_kpa = analysis
-        .koeo_map_baro
-        .as_ref()
-        .map(|p| p.reference_mean)
-        .or_else(|| mean_of_series(&find_channel_series(session, &["baro", "barometric"])))
-        .unwrap_or(101.0);
+    let induction = classify_induction(session, analysis);
+    let baro_kpa = induction.baro_kpa;
 
     let palette = ["--c-trim", "--c-map", "--c-lam", "--c-frp", "--accent"];
     let mut lanes = Vec::with_capacity(selected_ids.len());
@@ -289,8 +331,9 @@ pub fn build_chart_series(
         .map(|&idx| primary_series.get(idx).copied().flatten())
         .collect();
 
-    let regions = detect_drive_regions(session, analysis, baro_kpa);
+    let regions = detect_drive_regions(session, analysis, &induction);
     let scatter = build_scatter_payload(session, &cl_flags);
+    let presets = list_diagnostic_presets(session, &induction);
 
     ChartSeriesPayload {
         total_frames,
@@ -306,6 +349,8 @@ pub fn build_chart_series(
         minimap_y,
         regions,
         scatter,
+        induction,
+        presets,
     }
 }
 
@@ -366,11 +411,8 @@ pub fn build_highlights(
     let is_plain = register == "plain";
     let mut items = Vec::new();
     let last_frame = session.frame_count().saturating_sub(1);
-    let baro_kpa = analysis
-        .koeo_map_baro
-        .as_ref()
-        .map_or(101.0, |p| p.reference_mean);
-    let regions = detect_drive_regions(session, analysis, baro_kpa);
+    let induction = classify_induction(session, analysis);
+    let regions = detect_drive_regions(session, analysis, &induction);
 
     if let Some(idle_bin) = analysis.trim_by_airflow.first() {
         let anomaly = idle_bin.mean_total.abs() >= 10.0;
@@ -427,10 +469,13 @@ pub fn build_highlights(
 
     if let Some(boost) = &analysis.boost_peak {
         let peak_f = boost.frame.as_usize();
-        let boost_region = regions.iter().find(|r| r.label == "Boost").map_or(
-            (peak_f.saturating_sub(10), (peak_f + 10).min(last_frame)),
-            |r| (r.start_frame, r.end_frame),
-        );
+        let boost_region = regions
+            .iter()
+            .find(|r| r.label.starts_with("Boost") || r.label.starts_with("High Load"))
+            .map_or(
+                (peak_f.saturating_sub(10), (peak_f + 10).min(last_frame)),
+                |r| (r.start_frame, r.end_frame),
+            );
         let detail = if is_plain {
             match (boost.lambda_at_peak, boost.frp_at_peak) {
                 (Some(lam), Some(frp)) => format!(
@@ -933,15 +978,373 @@ fn describe_lane(
     }
 }
 
+/// Classifies forced induction vs. naturally aspirated high load relative to local barometric pressure.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential barometric reference resolution and sustained boost vs NA WOT classification"
+)]
+pub fn classify_induction(session: &Session, analysis: &SessionAnalysis) -> InductionSummary {
+    let n = session.frame_count();
+    let live_baro = find_channel_series(session, &["baro", "barometric"]);
+    let live_baro_mean = mean_of_series(&live_baro);
+    let (baro_kpa, baro_source) = if let Some(b) = live_baro_mean
+        && (60.0..=108.0).contains(&b)
+    {
+        (b, "live_baro")
+    } else if let Some(koeo) = &analysis.koeo_map_baro
+        && (60.0..=108.0).contains(&koeo.reference_mean)
+    {
+        (koeo.reference_mean, "koeo_map")
+    } else {
+        (101.3, "estimated")
+    };
+
+    let map = find_channel_series(
+        session,
+        &[
+            "map",
+            "intake_map",
+            "intake map",
+            "manifold absolute pressure",
+        ],
+    );
+    let rpm = find_channel_series(
+        session,
+        &["rpm", "engine rpm", "engine_rpm", "engine speed"],
+    );
+    let throttle = find_channel_series(
+        session,
+        &[
+            "throttle position",
+            "absolute throttle",
+            "relative throttle",
+            "tps",
+        ],
+    );
+    let load = find_channel_series(
+        session,
+        &["calculated load", "absolute load", "engine load"],
+    );
+
+    let has_dedicated_boost = find_channel_id(
+        session,
+        &[
+            "boost pressure",
+            "target boost",
+            "wastegate",
+            "wgdc",
+            "turbo",
+            "supercharger",
+        ],
+    )
+    .is_some();
+
+    let boost_delta_thresh = match baro_source {
+        "live_baro" => 8.0,
+        "koeo_map" => 10.0,
+        _ => 11.0,
+    };
+
+    let mut peak_gauge: Option<f64> = None;
+    let mut max_ratio = 0.0_f64;
+    let mut boost_streak = 0usize;
+    let mut confirmed_boost = has_dedicated_boost;
+    let mut na_high_load_seen = false;
+
+    for i in 0..n {
+        let Some(m) = map.get(i).copied().flatten() else {
+            boost_streak = 0;
+            continue;
+        };
+        let r = rpm.get(i).copied().flatten().unwrap_or(0.0);
+        if r <= 0.0 {
+            boost_streak = 0;
+            continue;
+        }
+        let b = live_baro
+            .get(i)
+            .copied()
+            .flatten()
+            .filter(|v| (60.0..=108.0).contains(v))
+            .unwrap_or(baro_kpa);
+        let gauge = m - b;
+        peak_gauge = Some(peak_gauge.map_or(gauge, |p| p.max(gauge)));
+        if b > 0.0 {
+            max_ratio = max_ratio.max(m / b);
+        }
+
+        let is_boost_sample = if baro_source == "estimated" {
+            m >= 112.0 && r > 1_200.0
+        } else {
+            gauge >= boost_delta_thresh && r > 1_200.0
+        };
+        if is_boost_sample {
+            boost_streak += 1;
+            if boost_streak >= 2 {
+                confirmed_boost = true;
+            }
+        } else {
+            boost_streak = 0;
+        }
+
+        let high_demand = throttle
+            .get(i)
+            .copied()
+            .flatten()
+            .is_some_and(|t| t >= 70.0)
+            || load.get(i).copied().flatten().is_some_and(|l| l >= 75.0);
+        if b > 0.0 && (m / b) >= 0.88 && high_demand {
+            na_high_load_seen = true;
+        }
+    }
+
+    if confirmed_boost {
+        let psi = peak_gauge.unwrap_or(0.0) * 0.145_037_7;
+        return InductionSummary {
+            classification: "forced_induction",
+            label: if psi > 0.5 {
+                format!("Forced Induction (Peak +{psi:.1} psi)")
+            } else {
+                "Forced Induction".to_owned()
+            },
+            baro_kpa,
+            baro_source,
+            peak_gauge_kpa: peak_gauge,
+        };
+    }
+
+    if na_high_load_seen {
+        let pct = (max_ratio * 100.0).min(100.0);
+        return InductionSummary {
+            classification: "naturally_aspirated",
+            label: format!("Naturally Aspirated (Peak {pct:.0}% Baro @ WOT)"),
+            baro_kpa,
+            baro_source,
+            peak_gauge_kpa: peak_gauge,
+        };
+    }
+
+    InductionSummary {
+        classification: "unverified",
+        label: "Induction: Light Load Only".to_owned(),
+        baro_kpa,
+        baro_source,
+        peak_gauge_kpa: peak_gauge,
+    }
+}
+
+/// Builds the 10 researched quick-select diagnostic channel presets matched against `session`.
+#[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative table of 10 standard OBD-II diagnostic channel presets with fallback resolution"
+)]
+pub fn list_diagnostic_presets(
+    session: &Session,
+    induction: &InductionSummary,
+) -> Vec<DiagnosticPreset> {
+    let resolve_slots = |slots: &[&[&str]]| -> (Vec<String>, usize) {
+        let mut ids = Vec::new();
+        for candidates in slots {
+            let found = if candidates.contains(&"total_trim") && has_synthetic_total_trim(session) {
+                Some("total_trim".to_owned())
+            } else {
+                find_channel_id(session, candidates)
+            };
+            if let Some(id) = found
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        let matched = ids.len();
+        (ids, matched)
+    };
+
+    let make = |id: &'static str,
+                name: &'static str,
+                description: &'static str,
+                slots: &[&[&str]]|
+     -> DiagnosticPreset {
+        let (channel_ids, matched_count) = resolve_slots(slots);
+        DiagnosticPreset {
+            id,
+            name,
+            description,
+            available: matched_count >= 2,
+            matched_count,
+            target_count: slots.len(),
+            channel_ids,
+        }
+    };
+
+    let mut presets = vec![
+        make(
+            "vacuum_leak",
+            "Vacuum / Intake Air Leak",
+            "Unmetered air, lean idle, high fuel trims",
+            &[
+                &["total_trim", "stft", "short term fuel trim"],
+                &["ltft", "long term fuel trim"],
+                &["rpm", "engine rpm", "engine speed"],
+                &["maf", "mass air flow", "map", "manifold absolute pressure"],
+                &["calculated load", "absolute load", "throttle position"],
+            ],
+        ),
+        make(
+            "misfire_ignition",
+            "Misfire & Ignition",
+            "Rough idle, hesitation, timing pull or knock",
+            &[
+                &["rpm", "engine rpm", "engine speed"],
+                &["timing advance", "ignition timing", "spark advance"],
+                &["calculated load", "absolute load"],
+                &["total_trim", "stft", "short term fuel trim"],
+                &["misfire", "knock retard", "ignition correction"],
+            ],
+        ),
+        make(
+            "fuel_delivery",
+            "Fuel Delivery & Rail Pressure",
+            "Weak pump, HPFP sag, clogged filter",
+            &[
+                &["fuel rail", "frp", "fuel pressure"],
+                &["total_trim", "stft", "short term fuel trim"],
+                &["commanded equivalence", "commanded lambda", "lambda"],
+                &["rpm", "engine rpm", "engine speed"],
+                &["calculated load", "absolute load"],
+            ],
+        ),
+        make(
+            "turbo_boost",
+            "Turbo / Boost Control",
+            "Boost leak, stuck wastegate, heatsoak",
+            &[
+                &["map", "manifold absolute pressure", "intake map"],
+                &["baro", "barometric"],
+                &[
+                    "boost pressure",
+                    "wastegate",
+                    "wgdc",
+                    "turbo",
+                    "absolute load",
+                ],
+                &["intake air temperature", "iat", "charge air"],
+                &["rpm", "engine rpm", "engine speed"],
+            ],
+        ),
+        make(
+            "na_breathing",
+            "NA High-Load / Breathing (WOT)",
+            "Restricted intake, clogged cat, weak MAF",
+            &[
+                &["map", "manifold absolute pressure", "intake map"],
+                &["baro", "barometric"],
+                &["maf", "mass air flow", "timing advance"],
+                &[
+                    "throttle position",
+                    "absolute throttle",
+                    "relative throttle",
+                ],
+                &["rpm", "engine rpm", "engine speed"],
+                &["absolute load", "calculated load"],
+            ],
+        ),
+        make(
+            "o2_catalyst",
+            "Air-Fuel, O2 & Catalyst",
+            "P0420/P0430, lazy O2 sensor, mixture fault",
+            &[
+                &["lambda", "equivalence ratio", "o2 sensor 1"],
+                &["sensor 2", "b1-s2", "b1s2", "o2 voltage"],
+                &["commanded equivalence", "commanded lambda"],
+                &["catalyst temperature", "cat temp"],
+                &["stft", "short term fuel trim", "total_trim"],
+            ],
+        ),
+        make(
+            "cooling_thermostat",
+            "Cooling & Thermostat",
+            "Stuck thermostat, overheating, fan fault",
+            &[
+                &["coolant temperature", "ect"],
+                &["oil temperature", "ambient air temperature"],
+                &["intake air temperature", "iat"],
+                &["vehicle speed", "speed"],
+                &["rpm", "engine rpm", "engine speed"],
+            ],
+        ),
+        make(
+            "throttle_pedal",
+            "Throttle & Pedal Correlation",
+            "Limp mode, P2101/P2135, sticky ETC",
+            &[
+                &["accelerator pedal position d", "pedal position d", "app1"],
+                &["accelerator pedal position e", "pedal position e", "app2"],
+                &["absolute throttle position", "throttle position"],
+                &["absolute throttle position b", "relative throttle"],
+                &["commanded throttle actuator", "commanded throttle"],
+            ],
+        ),
+        make(
+            "charging_electrical",
+            "Charging & Electrical",
+            "Failing alternator, weak battery, voltage drops",
+            &[
+                &[
+                    "control module voltage",
+                    "battery voltage",
+                    "vbat",
+                    "voltage",
+                ],
+                &["rpm", "engine rpm", "engine speed"],
+                &["vehicle speed", "speed"],
+                &["coolant temperature", "ect"],
+            ],
+        ),
+        make(
+            "exhaust_egr",
+            "Exhaust Backpressure & EGR",
+            "Plugged cat/DPF, stuck EGR valve",
+            &[
+                &["commanded egr", "egr"],
+                &["egr error", "egr position"],
+                &["exhaust pressure", "dpf", "backpressure"],
+                &["map", "manifold absolute pressure"],
+                &["rpm", "engine rpm", "engine speed"],
+            ],
+        ),
+    ];
+
+    // Contextually prioritize Turbo vs NA preset without hiding either.
+    if induction.classification == "naturally_aspirated"
+        && let (Some(ti), Some(ni)) = (
+            presets.iter().position(|p| p.id == "turbo_boost"),
+            presets.iter().position(|p| p.id == "na_breathing"),
+        )
+        && ti < ni
+    {
+        presets.swap(ti, ni);
+    }
+
+    presets
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential KOEO, barometric boost/NA WOT, and contiguous idle window detection"
+)]
 fn detect_drive_regions(
     session: &Session,
     analysis: &SessionAnalysis,
-    baro_kpa: f64,
+    induction: &InductionSummary,
 ) -> Vec<DriveRegion> {
     let n = session.frame_count();
     if n == 0 {
         return Vec::new();
     }
+    let baro_kpa = induction.baro_kpa;
     let mut regions = Vec::new();
 
     if let Some(koeo) = &analysis.koeo_map_baro {
@@ -950,7 +1353,9 @@ fn detect_drive_regions(
         regions.push(make_region(session, "KOEO", s, e, false));
     }
 
-    if let Some(boost) = &analysis.boost_peak {
+    if let Some(boost) = &analysis.boost_peak
+        && induction.classification != "unverified"
+    {
         let map = find_channel_series(
             session,
             &[
@@ -961,7 +1366,12 @@ fn detect_drive_regions(
             ],
         );
         let peak = boost.frame.as_usize().min(n - 1);
-        let threshold = baro_kpa + 12.0;
+        let is_boost = induction.classification == "forced_induction";
+        let threshold = if is_boost {
+            baro_kpa + 8.0
+        } else {
+            baro_kpa * 0.88
+        };
         let mut s = peak;
         while s > 0
             && map
@@ -982,7 +1392,14 @@ fn detect_drive_regions(
         {
             e += 1;
         }
-        regions.push(make_region(session, "Boost", s, e, false));
+        let label = if is_boost {
+            let psi = ((boost.value - baro_kpa).max(0.0)) * 0.145_037_7;
+            format!("Boost (+{psi:.1} psi)")
+        } else {
+            let pct = ((boost.value / baro_kpa.max(1.0)) * 100.0).min(100.0);
+            format!("High Load / WOT ({pct:.0}% Baro)")
+        };
+        regions.push(make_region(session, &label, s, e, false));
     }
 
     // Longest contiguous idle window (RPM 400..1100 and MAP < 45 kPa).

@@ -221,6 +221,8 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
         "expected at least one uPlot lane"
     );
     assert_eq!(body["timestamps_s"].as_array().map(Vec::len), Some(5));
+    assert_eq!(body["presets"].as_array().map(Vec::len), Some(10));
+    assert!(body["induction"]["classification"].is_string());
 
     // HTMX Hypermedia fragment endpoints for diagnostic bins and sidebar tabs.
     app.get(format!("/sessions/{session_id}/bins?by=airflow"))
