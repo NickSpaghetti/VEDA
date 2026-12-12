@@ -358,7 +358,12 @@ pub fn list_channel_summaries(session: &Session) -> Vec<ChannelSummaryView> {
     clippy::too_many_lines,
     reason = "linear assembly of deterministic highlights from SessionAnalysis fields"
 )]
-pub fn build_highlights(session: &Session, analysis: &SessionAnalysis) -> Vec<HighlightView> {
+pub fn build_highlights(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    register: &str,
+) -> Vec<HighlightView> {
+    let is_plain = register == "plain";
     let mut items = Vec::new();
     let last_frame = session.frame_count().saturating_sub(1);
     let baro_kpa = analysis
@@ -373,24 +378,47 @@ pub fn build_highlights(session: &Session, analysis: &SessionAnalysis) -> Vec<Hi
             .iter()
             .find(|r| r.label.starts_with("Idle"))
             .map_or((0, last_frame), |r| (r.start_frame, r.end_frame));
-        let title = if idle_bin.mean_total >= 10.0 {
+        let title = if is_plain {
+            if idle_bin.mean_total >= 10.0 {
+                "Extra fuel added at idle"
+            } else if idle_bin.mean_total <= -10.0 {
+                "Fuel reduced at idle"
+            } else {
+                "Idle fuel balance is normal"
+            }
+        } else if idle_bin.mean_total >= 10.0 {
             "Idle vacuum lean"
         } else if idle_bin.mean_total <= -10.0 {
             "Idle vacuum rich"
         } else {
             "Idle fuel trim baseline"
         };
-        items.push(HighlightView {
-            title: title.to_owned(),
-            detail: format!(
+        let detail = if is_plain {
+            format!(
+                "Long-term fuel correction is {:+.1}% and short-term fuel correction is {:+.1}% across {} closed-loop samples (normal is within plus or minus 5%).",
+                idle_bin.mean_ltft, idle_bin.mean_stft, idle_bin.sample_count
+            )
+        } else {
+            format!(
                 "LTFT {:+.1}%, STFT {:+.1}% across {} closed-loop frames in {}.",
                 idle_bin.mean_ltft, idle_bin.mean_stft, idle_bin.sample_count, idle_bin.label
-            ),
+            )
+        };
+        items.push(HighlightView {
+            title: title.to_owned(),
+            detail,
             metric: format!("{:+.1}%", idle_bin.mean_total),
-            frame_caption: format!(
-                "F{}-{}  {} CL frames",
-                idle_region.0, idle_region.1, idle_bin.sample_count
-            ),
+            frame_caption: if is_plain {
+                format!(
+                    "Frames {}-{}  {} samples",
+                    idle_region.0, idle_region.1, idle_bin.sample_count
+                )
+            } else {
+                format!(
+                    "F{}-{}  {} CL frames",
+                    idle_region.0, idle_region.1, idle_bin.sample_count
+                )
+            },
             start_frame: idle_region.0,
             end_frame: idle_region.1,
             anomaly,
@@ -403,24 +431,55 @@ pub fn build_highlights(session: &Session, analysis: &SessionAnalysis) -> Vec<Hi
             (peak_f.saturating_sub(10), (peak_f + 10).min(last_frame)),
             |r| (r.start_frame, r.end_frame),
         );
-        let detail = match (boost.lambda_at_peak, boost.frp_at_peak) {
-            (Some(lam), Some(frp)) => {
-                format!(
-                    "Peak {:.1} kPa MAP with Lambda {:.3} and FRP {:.0} kPa.",
+        let detail = if is_plain {
+            match (boost.lambda_at_peak, boost.frp_at_peak) {
+                (Some(lam), Some(frp)) => format!(
+                    "Highest intake pressure reached {:.1} kilopascals with air-fuel balance at {:.3} and fuel rail pressure at {:.0} kilopascals.",
                     boost.value, lam, frp
-                )
+                ),
+                (Some(lam), None) => format!(
+                    "Highest intake pressure reached {:.1} kilopascals with air-fuel balance at {:.3}.",
+                    boost.value, lam
+                ),
+                _ => format!(
+                    "Highest intake manifold pressure reached {:.1} kilopascals.",
+                    boost.value
+                ),
             }
-            (Some(lam), None) => format!("Peak {:.1} kPa MAP with Lambda {:.3}.", boost.value, lam),
-            _ => format!(
-                "Peak intake manifold pressure reached {:.1} kPa.",
-                boost.value
-            ),
+        } else {
+            match (boost.lambda_at_peak, boost.frp_at_peak) {
+                (Some(lam), Some(frp)) => {
+                    format!(
+                        "Peak {:.1} kPa MAP with Lambda {:.3} and FRP {:.0} kPa.",
+                        boost.value, lam, frp
+                    )
+                }
+                (Some(lam), None) => {
+                    format!("Peak {:.1} kPa MAP with Lambda {:.3}.", boost.value, lam)
+                }
+                _ => format!(
+                    "Peak intake manifold pressure reached {:.1} kPa.",
+                    boost.value
+                ),
+            }
         };
         items.push(HighlightView {
-            title: "Peak load / boost".to_owned(),
+            title: if is_plain {
+                "Highest acceleration pressure"
+            } else {
+                "Peak load / boost"
+            }
+            .to_owned(),
             detail,
             metric: format!("{:.0} kPa", boost.value),
-            frame_caption: format!("F{}-{}  peak F{peak_f}", boost_region.0, boost_region.1),
+            frame_caption: if is_plain {
+                format!(
+                    "Frames {}-{}  peak at frame {peak_f}",
+                    boost_region.0, boost_region.1
+                )
+            } else {
+                format!("F{}-{}  peak F{peak_f}", boost_region.0, boost_region.1)
+            },
             start_frame: boost_region.0,
             end_frame: boost_region.1,
             anomaly: false,
@@ -430,26 +489,47 @@ pub fn build_highlights(session: &Session, analysis: &SessionAnalysis) -> Vec<Hi
     if let Some(koeo) = &analysis.koeo_map_baro {
         let anomaly = koeo.abs_delta > 4.0;
         items.push(HighlightView {
-            title: if anomaly {
+            title: if is_plain {
+                if anomaly {
+                    "Key-on pressure sensor mismatch"
+                } else {
+                    "Key-on pressure sensor check passed"
+                }
+            } else if anomaly {
                 "KOEO MAP sensor offset"
             } else {
                 "MAP sensor parity verified"
             }
             .to_owned(),
-            detail: format!(
-                "Key-on MAP {:.1} kPa vs Baro {:.1} kPa (delta {:.1} kPa, n={}).",
-                koeo.primary_mean, koeo.reference_mean, koeo.abs_delta, koeo.sample_count
-            ),
+            detail: if is_plain {
+                format!(
+                    "With the key on and engine off, intake pressure ({:.1} kilopascals) compared to outside air pressure ({:.1} kilopascals) differed by {:.1} kilopascals across {} samples.",
+                    koeo.primary_mean, koeo.reference_mean, koeo.abs_delta, koeo.sample_count
+                )
+            } else {
+                format!(
+                    "Key-on MAP {:.1} kPa vs Baro {:.1} kPa (delta {:.1} kPa, n={}).",
+                    koeo.primary_mean, koeo.reference_mean, koeo.abs_delta, koeo.sample_count
+                )
+            },
             metric: if anomaly {
                 format!("{:.1} kPa", koeo.abs_delta)
             } else {
                 "OK".to_owned()
             },
-            frame_caption: format!(
-                "F{}-{}  KOEO",
-                koeo.start_frame.as_usize(),
-                koeo.end_frame.as_usize()
-            ),
+            frame_caption: if is_plain {
+                format!(
+                    "Frames {}-{}  before cranking",
+                    koeo.start_frame.as_usize(),
+                    koeo.end_frame.as_usize()
+                )
+            } else {
+                format!(
+                    "F{}-{}  KOEO",
+                    koeo.start_frame.as_usize(),
+                    koeo.end_frame.as_usize()
+                )
+            },
             start_frame: koeo.start_frame.as_usize(),
             end_frame: koeo.end_frame.as_usize(),
             anomaly,
@@ -459,17 +539,37 @@ pub fn build_highlights(session: &Session, analysis: &SessionAnalysis) -> Vec<Hi
     if let Some(frp) = &analysis.frp_peak {
         let peak_f = frp.frame.as_usize();
         items.push(HighlightView {
-            title: "Fuel rail pressure peak".to_owned(),
-            detail: format!(
-                "Maximum fuel rail pressure {:.0} kPa observed at frame F{peak_f}.",
-                frp.value
-            ),
+            title: if is_plain {
+                "Highest fuel pressure"
+            } else {
+                "Fuel rail pressure peak"
+            }
+            .to_owned(),
+            detail: if is_plain {
+                format!(
+                    "Fuel rail pressure reached {:.0} kilopascals at frame {peak_f}.",
+                    frp.value
+                )
+            } else {
+                format!(
+                    "Maximum fuel rail pressure {:.0} kPa observed at frame F{peak_f}.",
+                    frp.value
+                )
+            },
             metric: format!("{:.0} kPa", frp.value),
-            frame_caption: format!(
-                "F{}-{}  peak F{peak_f}",
-                peak_f.saturating_sub(8),
-                (peak_f + 8).min(last_frame)
-            ),
+            frame_caption: if is_plain {
+                format!(
+                    "Frames {}-{}  peak at frame {peak_f}",
+                    peak_f.saturating_sub(8),
+                    (peak_f + 8).min(last_frame)
+                )
+            } else {
+                format!(
+                    "F{}-{}  peak F{peak_f}",
+                    peak_f.saturating_sub(8),
+                    (peak_f + 8).min(last_frame)
+                )
+            },
             start_frame: peak_f.saturating_sub(8),
             end_frame: (peak_f + 8).min(last_frame),
             anomaly: false,
@@ -519,14 +619,15 @@ fn has_synthetic_total_trim(session: &Session) -> bool {
 
 fn resolve_lane_ids(session: &Session, requested: Option<&str>) -> Vec<String> {
     if let Some(raw) = requested {
-        let chosen: Vec<String> = raw
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .filter(|s| *s == "total_trim" || session.channel_by_str(s).is_some())
-            .take(6)
-            .map(ToOwned::to_owned)
-            .collect();
+        let sep = if raw.contains('|') { '|' } else { ',' };
+        let mut chosen = Vec::new();
+        for s in raw.split(sep).map(str::trim).filter(|s| !s.is_empty()) {
+            if (s == "total_trim" || session.channel_by_str(s).is_some())
+                && !chosen.iter().any(|existing| existing == s)
+            {
+                chosen.push(s.to_owned());
+            }
+        }
         if !chosen.is_empty() {
             return chosen;
         }

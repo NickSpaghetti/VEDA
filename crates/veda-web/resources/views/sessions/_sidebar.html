@@ -7,6 +7,20 @@
     aria-label="Filter channels"
     oninput="window.vedaWorkbench && window.vedaWorkbench.filterChannelList(this.value)"
   >
+  <div style="display:flex;gap:0.4rem;margin:0.4rem 0 0.5rem;">
+    <button
+      type="button"
+      class="wb-seg-btn"
+      style="flex:1;background:var(--surface-2);color:var(--text);"
+      onclick="window.vedaWorkbench && window.vedaWorkbench.selectAllChannels()"
+    >Select All</button>
+    <button
+      type="button"
+      class="wb-seg-btn"
+      style="flex:1;background:var(--surface-2);color:var(--text-2);"
+      onclick="window.vedaWorkbench && window.vedaWorkbench.resetDefaultChannels()"
+    >Defaults</button>
+  </div>
   <ul class="wb-channel-list" id="wb-channel-list">
     {% for ch in channels %}
     <li class="wb-channel-row" data-channel-search="{{ ch.label | lower }} {{ ch.id | lower }}">

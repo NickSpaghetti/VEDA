@@ -161,6 +161,7 @@
     display: grid;
     grid-template-columns: 336px minmax(0, 1fr);
     min-height: 0;
+    overflow: hidden;
   }
   .wb-sidebar {
     background: var(--surface-1);
@@ -363,6 +364,8 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    overflow: hidden;
     background: var(--bg);
   }
   .wb-hud {
@@ -380,6 +383,19 @@
     display: none;
   }
   .wb-hud.is-visible { display: block; }
+  .wb-hud.is-pinned { pointer-events: auto; }
+  .wb-hud-unpin {
+    border: 0;
+    background: var(--surface-1);
+    color: var(--text);
+    font-size: 0.68rem;
+    font-weight: 600;
+    padding: 0.14rem 0.42rem;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .wb-hud-unpin:hover { background: var(--surface-active); }
   .wb-hud-head {
     display: flex;
     justify-content: space-between;
@@ -515,13 +531,14 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    overflow-y: auto;
   }
   .wb-lane {
     border-bottom: 1px solid var(--hairline);
     display: flex;
     flex-direction: column;
-    flex: 1 1 0;
-    min-height: 0;
+    flex: 1 0 136px;
+    min-height: 136px;
   }
   .wb-lane-head {
     height: 24px;
@@ -559,6 +576,8 @@
     position: relative;
   }
   .uplot .u-legend { display: none; }
+  .wb-lane .u-cursor-pt { opacity: 0; }
+  .wb-lane:hover .u-cursor-pt { opacity: 1; }
   .wb-footer {
     display: grid;
     grid-template-columns: 336px minmax(0, 1fr);
@@ -802,7 +821,9 @@
     fetching: false,
     hudEnabled: true,
     hoverIdx: null,
+    hoverLaneIdx: 0,
     pinnedIdx: null,
+    pinnedLaneIdx: null,
     contextIdx: null,
     initialPinFrame: urlPinParam,
   };
@@ -832,7 +853,7 @@
       if (state.viewStart !== null) params.set("start", String(state.viewStart));
       if (state.viewEnd !== null) params.set("end", String(state.viewEnd));
       if (state.selectedChannels && state.selectedChannels.length > 0) {
-        params.set("channels", state.selectedChannels.join(","));
+        params.set("channels", state.selectedChannels.join("|"));
       }
       const res = await fetch(`/sessions/${sessionId}/series?${params.toString()}`);
       if (!res.ok) return;
@@ -958,7 +979,9 @@
     const cl = p.closed_loop[idx] ? "CL" : "OL";
     const rpm = p.rpm[idx];
     const rpmText = rpm !== null && rpm !== undefined ? `  ${Math.round(rpm)} rpm` : "";
-    const pinBadge = isPinned ? `<span class="wb-hud-pin">Pinned</span>` : "";
+    const pinBadge = isPinned
+      ? `<button type="button" class="wb-hud-unpin" onclick="window.vedaWorkbench && window.vedaWorkbench.unpin()" title="Dismiss pin (Esc)">Unpin &times;</button>`
+      : "";
 
     const rows = p.lanes.map((lane) => {
       const color = cssVar(lane.color_var) || cssVar("--accent");
@@ -980,6 +1003,7 @@
       `</div>` +
       rows;
     hudEl.classList.add("is-visible");
+    hudEl.classList.toggle("is-pinned", Boolean(isPinned));
 
     // Position HUD cleanly beside the crosshair, auto-flipping left near right edge.
     const xMin = p.timestamps_s[0];
@@ -993,7 +1017,18 @@
     const preferRight = xPosCss + 14 + hudW < colW - 12;
     const left = preferRight ? xPosCss + 14 : Math.max(plotLeft + 8, xPosCss - hudW - 14);
     hudEl.style.left = `${Math.round(left)}px`;
-    hudEl.style.top = "82px";
+    const activeLaneIdx = isPinned ? (state.pinnedLaneIdx ?? 0) : (state.hoverLaneIdx ?? 0);
+    const laneEls = lanesEl.querySelectorAll(".wb-lane");
+    const targetLane = laneEls[activeLaneIdx] || laneEls[0];
+    let topPx = 82;
+    if (targetLane) {
+      const colRect = chartsColEl.getBoundingClientRect();
+      const laneRect = targetLane.getBoundingClientRect();
+      const hudH = hudEl.offsetHeight || 120;
+      const rawTop = laneRect.top - colRect.top + 28;
+      topPx = Math.max(60, Math.min(Math.max(60, colRect.height - hudH - 10), rawTop));
+    }
+    hudEl.style.top = `${Math.round(topPx)}px`;
   }
 
   function closeContextMenu() {
@@ -1017,17 +1052,20 @@
     ctxMenuEl.style.top = `${y}px`;
   }
 
-  function setPinnedIdx(idx) {
+  function setPinnedIdx(idx, laneIdx = null) {
     const p = state.payload;
     if (!p || p.frames.length === 0) return;
     if (idx === null) {
       state.pinnedIdx = null;
+      state.pinnedLaneIdx = null;
       for (const plot of state.plots) plot.redraw(false);
       renderHud(state.hoverIdx, false);
       return;
     }
     const clamped = Math.max(0, Math.min(p.frames.length - 1, idx));
     state.pinnedIdx = clamped;
+    if (laneIdx !== null) state.pinnedLaneIdx = laneIdx;
+    else if (state.pinnedLaneIdx === null) state.pinnedLaneIdx = 0;
     updateCursorMeta(clamped);
     for (const plot of state.plots) plot.redraw(false);
     renderHud(clamped, true);
@@ -1060,6 +1098,9 @@
       const traceColor = cssVar(lane.color_var) || cssVar("--accent");
       const laneBox = document.createElement("div");
       laneBox.className = "wb-lane";
+      laneBox.addEventListener("pointerenter", () => {
+        state.hoverLaneIdx = laneIdx;
+      });
 
       const head = document.createElement("div");
       head.className = "wb-lane-head";
@@ -1095,7 +1136,7 @@
           sync: { key: state.sync.key, setSeries: false },
           y: false,
           drag: { x: true, y: false, uni: 50 },
-          points: { size: 6, fill: traceColor, stroke: cssVar("--bg"), width: 1.5 },
+          points: { size: 12, width: 3.5, fill: traceColor, stroke: cssVar("--cursor-ring") },
         },
         scales: {
           x: { time: false },
@@ -1193,13 +1234,17 @@
                   ctx.stroke();
 
                   const sampleVal = lane.values[state.pinnedIdx];
-                  if (sampleVal !== null && sampleVal !== undefined) {
+                  if (
+                    sampleVal !== null &&
+                    sampleVal !== undefined &&
+                    (state.pinnedLaneIdx === null || state.pinnedLaneIdx === laneIdx)
+                  ) {
                     const py = u.valToPos(sampleVal, "y", true);
                     ctx.fillStyle = traceColor;
-                    ctx.strokeStyle = cssVar("--bg");
-                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = cssVar("--cursor-ring");
+                    ctx.lineWidth = 3.5;
                     ctx.beginPath();
-                    ctx.arc(px, py, 4, 0, Math.PI * 2);
+                    ctx.arc(px, py, 4.25, 0, Math.PI * 2);
                     ctx.fill();
                     ctx.stroke();
                   }
@@ -1245,8 +1290,15 @@
         if (e.button !== 0 || Math.abs(e.clientX - downX) >= 6) return;
         const idx = plot.cursor.idx;
         if (idx === null || idx === undefined) return;
-        if (state.pinnedIdx === idx) setPinnedIdx(null);
-        else setPinnedIdx(idx);
+        if (state.pinnedIdx !== null && state.pinnedLaneIdx === laneIdx) {
+          const pinX = plot.valToPos(p.timestamps_s[state.pinnedIdx], "x");
+          const curX = plot.valToPos(p.timestamps_s[idx], "x");
+          if (state.pinnedIdx === idx || Math.abs(pinX - curX) <= 14) {
+            setPinnedIdx(null);
+            return;
+          }
+        }
+        setPinnedIdx(idx, laneIdx);
       });
       plotHost.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -1332,8 +1384,9 @@
     ctx.strokeRect(b0 + 0.5, 0.5, Math.max(5, b1 - b0 - 1), h - 1);
   }
 
-  function renderScatter() {
+  function renderScatter(activePoint = null) {
     const canvas = document.getElementById("veda-scatter-canvas");
+    const readout = document.getElementById("veda-scatter-readout");
     const p = state.payload;
     if (!canvas || !p) return;
     const sc = p.scatter;
@@ -1380,13 +1433,27 @@
       ctx.setLineDash([]);
     }
 
+    const plotted = sc.points.map((pt) => ({
+      pt,
+      px: pad.l + ((pt.x - minX) / spanX) * pw,
+      py: pad.t + ph - ((pt.y - minY) / spanY) * ph,
+    }));
+
     ctx.fillStyle = cssVar("--c-trim");
-    for (const pt of sc.points) {
-      const px = pad.l + ((pt.x - minX) / spanX) * pw;
-      const py = pad.t + ph - ((pt.y - minY) / spanY) * ph;
+    for (const item of plotted) {
       ctx.beginPath();
-      ctx.arc(px, py, 2.3, 0, Math.PI * 2);
+      ctx.arc(item.px, item.py, 2.3, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    if (activePoint) {
+      ctx.fillStyle = cssVar("--c-trim");
+      ctx.strokeStyle = cssVar("--cursor-ring");
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(activePoint.px, activePoint.py, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
 
     ctx.fillStyle = cssVar("--text-2");
@@ -1394,7 +1461,76 @@
     ctx.fillText(`${maxY.toFixed(0)}%`, 4, pad.t + 9);
     ctx.fillText(`${minY.toFixed(0)}%`, 4, pad.t + ph);
     ctx.fillText(sc.x_label, pad.l, h - 6);
+
+    canvas._vedaPlotted = plotted;
+    if (!canvas.dataset.boundScatter) {
+      canvas.dataset.boundScatter = "1";
+      const findNearest = (evt) => {
+        const list = canvas._vedaPlotted || [];
+        if (list.length === 0) return null;
+        const rect = canvas.getBoundingClientRect();
+        const mx = evt.clientX - rect.left;
+        const my = evt.clientY - rect.top;
+        let best = null;
+        let bestDist = 20 * 20;
+        for (const item of list) {
+          const dx = item.px - mx;
+          const dy = item.py - my;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestDist) {
+            bestDist = d2;
+            best = item;
+          }
+        }
+        return best;
+      };
+      canvas.addEventListener("pointermove", (evt) => {
+        const hit = findNearest(evt);
+        renderScatter(hit);
+        if (readout) {
+          if (hit) {
+            const sign = hit.pt.y >= 0 ? "+" : "";
+            readout.textContent = `Frame F${hit.pt.frame}  Airflow ${hit.pt.x.toFixed(1)}  Trim ${sign}${hit.pt.y.toFixed(1)}%`;
+          } else {
+            readout.textContent = "Hover or click a point to inspect closed-loop trim distribution.";
+          }
+        }
+      });
+      canvas.addEventListener("pointerleave", () => {
+        renderScatter(null);
+        if (readout) {
+          readout.textContent = "Hover or click a point to inspect closed-loop trim distribution.";
+        }
+      });
+      canvas.addEventListener("click", (evt) => {
+        const hit = findNearest(evt);
+        if (!hit || !state.payload) return;
+        const f = hit.pt.frame;
+        const total = Math.max(0, state.payload.total_frames - 1);
+        const start = Math.max(0, f - 40);
+        const end = Math.min(total, f + 40);
+        state.selectedWindow = { startFrame: start, endFrame: end };
+        state.viewStart = start;
+        state.viewEnd = end;
+        fetchSeries();
+      });
+    }
   }
+
+  document.body.addEventListener("htmx:afterSwap", (evt) => {
+    if (evt.detail && evt.detail.target && evt.detail.target.id === "sidebar-body") {
+      if (document.getElementById("veda-scatter-canvas")) {
+        requestAnimationFrame(() => renderScatter());
+      }
+      const chList = document.getElementById("wb-channel-list");
+      if (chList && state.selectedChannels) {
+        const active = new Set(state.selectedChannels);
+        chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+          cb.checked = active.has(cb.value);
+        });
+      }
+    }
+  });
 
   function renderAll() {
     renderRuler();
@@ -1448,6 +1584,37 @@
       state.selectedChannels = Array.from(current);
       fetchSeries();
     },
+    selectAllChannels() {
+      const chList = document.getElementById("wb-channel-list");
+      if (!chList) return;
+      const visibleIds = [];
+      chList.querySelectorAll(".wb-channel-row").forEach((li) => {
+        if (li.style.display === "none") return;
+        const cb = li.querySelector('input[type="checkbox"]');
+        if (cb) {
+          cb.checked = true;
+          visibleIds.push(cb.value);
+        }
+      });
+      if (visibleIds.length > 0) {
+        const merged = new Set(state.selectedChannels || []);
+        for (const id of visibleIds) merged.add(id);
+        state.selectedChannels = Array.from(merged);
+        fetchSeries();
+      }
+    },
+    resetDefaultChannels() {
+      state.selectedChannels = null;
+      fetchSeries().then(() => {
+        const chList = document.getElementById("wb-channel-list");
+        if (chList && state.selectedChannels) {
+          const active = new Set(state.selectedChannels);
+          chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            cb.checked = active.has(cb.value);
+          });
+        }
+      });
+    },
     filterChannelList(term) {
       const q = (term || "").trim().toLowerCase();
       document.querySelectorAll("#wb-channel-list .wb-channel-row").forEach((li) => {
@@ -1487,6 +1654,9 @@
         btn.textContent = "Copied";
         setTimeout(() => { btn.textContent = orig; }, 1600);
       }
+    },
+    unpin() {
+      setPinnedIdx(null);
     },
     renderScatter,
   };
