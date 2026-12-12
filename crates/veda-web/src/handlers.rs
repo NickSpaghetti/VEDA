@@ -70,7 +70,7 @@ struct SessionDetailRow {
     duration_ms: i64,
     raw_blob_id: i64,
     normalized_blob_id: i64,
-    analysis_summary_json: String,
+    analysis_blob_id: i64,
 }
 
 #[derive(Debug, FromRow)]
@@ -260,16 +260,16 @@ pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::
         .next()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
 
-    let (source_format, raw_kind, session) = if is_csv {
+    let (source_format, session) = if is_csv {
         match parse_csv(Cursor::new(&raw_bytes)) {
-            Ok(s) => ("csv", "raw_csv", s),
+            Ok(s) => ("csv", s),
             Err(err) => {
                 return render_upload_error(&format!("Could not parse CSV recording: {err}")).await;
             }
         }
     } else {
         match parse_tc(&raw_bytes) {
-            Ok(s) => ("tc", "raw_tc", s),
+            Ok(s) => ("tc", s),
             Err(err) => {
                 return render_upload_error(&format!("Could not parse .TC recording: {err}")).await;
             }
@@ -283,19 +283,24 @@ pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::
     let store = BlobStore::from_env();
     let raw_blob = store.put(&raw_bytes)?;
     let norm_blob = store.put(normalized_json.as_bytes())?;
+    let analysis_blob = store.put(analysis_json.as_bytes())?;
 
     let raw_blob_id = upsert_blob_record(
         &raw_blob.sha256,
-        raw_kind,
         raw_blob.byte_size,
         &raw_blob.relative_path,
     )
     .await?;
     let normalized_blob_id = upsert_blob_record(
         &norm_blob.sha256,
-        "normalized_json",
         norm_blob.byte_size,
         &norm_blob.relative_path,
+    )
+    .await?;
+    let analysis_blob_id = upsert_blob_record(
+        &analysis_blob.sha256,
+        analysis_blob.byte_size,
+        &analysis_blob.relative_path,
     )
     .await?;
 
@@ -332,7 +337,7 @@ pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::
         .set("duration_ms", duration_ms)
         .set("raw_blob_id", raw_blob_id)
         .set("normalized_blob_id", normalized_blob_id)
-        .set("analysis_summary_json", analysis_json)
+        .set("analysis_blob_id", analysis_blob_id)
         .set("created_at", now.clone())
         .set("updated_at", now);
 
@@ -360,7 +365,7 @@ pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<Vie
             "duration_ms",
             "raw_blob_id",
             "normalized_blob_id",
-            "analysis_summary_json",
+            "analysis_blob_id",
         ])
         .filter(col("id").eq(id))
         .first::<SessionDetailRow>()
@@ -369,7 +374,9 @@ pub async fn sessions_show(RoutePath(id): RoutePath<i64>) -> laravel::Result<Vie
 
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
-    let analysis: SessionAnalysis = serde_json::from_str(&row.analysis_summary_json)?;
+    let analysis_sha256 = lookup_blob_sha256(row.analysis_blob_id).await?;
+    let analysis_bytes = BlobStore::from_env().get(&analysis_sha256)?;
+    let analysis: SessionAnalysis = serde_json::from_slice(&analysis_bytes)?;
 
     let session_view = SessionDetailView {
         id: row.id,
@@ -447,7 +454,7 @@ pub async fn sessions_export(
             "duration_ms",
             "raw_blob_id",
             "normalized_blob_id",
-            "analysis_summary_json",
+            "analysis_blob_id",
         ])
         .filter(col("id").eq(id))
         .first::<SessionDetailRow>()
@@ -528,7 +535,6 @@ async fn load_vehicle_views() -> laravel::Result<Vec<VehicleView>> {
 
 async fn upsert_blob_record(
     sha256: &str,
-    kind: &str,
     byte_size: u64,
     storage_path: &str,
 ) -> laravel::Result<i64> {
@@ -544,7 +550,6 @@ async fn upsert_blob_record(
     let now = current_timestamp_string();
     let values = Values::new()
         .set("sha256", sha256)
-        .set("kind", kind)
         .set("byte_size", i64::try_from(byte_size).unwrap_or(i64::MAX))
         .set("storage_path", storage_path)
         .set("created_at", now.clone())

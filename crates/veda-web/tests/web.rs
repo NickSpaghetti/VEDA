@@ -103,7 +103,7 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         .assert_redirect_to("/sessions/2");
 
     let blob_count = db::table("telemetry_blobs").count().await?;
-    assert_eq!(blob_count, 2);
+    assert_eq!(blob_count, 3);
 
     // Upload OBD-II CSV fixture as well.
     let csv_bytes = fs::read(fixtures_dir().join("sample_obd2.csv"))?;

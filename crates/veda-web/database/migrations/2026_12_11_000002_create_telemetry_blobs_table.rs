@@ -15,7 +15,6 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .create("telemetry_blobs", |table| {
             table.id();
             table.string("sha256").unique();
-            table.string("kind");
             table.big_integer("byte_size");
             table.string("storage_path");
             table.timestamps();

@@ -31,7 +31,10 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 .foreign_id("normalized_blob_id")
                 .references("telemetry_blobs")
                 .restrict_on_delete();
-            table.text("analysis_summary_json");
+            table
+                .foreign_id("analysis_blob_id")
+                .references("telemetry_blobs")
+                .restrict_on_delete();
             table.timestamps();
 
             table.index(["vehicle_id", "created_at"]);
