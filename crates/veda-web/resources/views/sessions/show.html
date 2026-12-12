@@ -7,32 +7,63 @@
 <style>
   .wb-app {
     display: grid;
-    grid-template-rows: 44px minmax(0, 1fr) 48px;
+    grid-template-rows: 46px minmax(0, 1fr) 24px;
     height: 100vh;
     overflow: hidden;
-    background: var(--bg);
+    background: var(--canvas);
     color: var(--text);
+    padding: 0 10px 6px;
+    gap: 8px;
   }
   .wb-toolbar {
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0 1rem;
-    background: var(--surface-1);
-    border-bottom: 1px solid var(--hairline);
+    gap: 0.75rem;
+    padding: 0 4px;
+    background: transparent;
     min-width: 0;
   }
   .wb-toolbar-left {
     display: flex;
     align-items: center;
-    gap: 0.9rem;
+    gap: 0.65rem;
     min-width: 0;
     overflow: hidden;
   }
-  .wb-meta-line {
-    font-size: 0.8rem;
+  .wb-toolbar-center {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .wb-mode-seg {
+    display: inline-flex;
+    background: var(--island-muted);
+    padding: 3px;
+    border-radius: 9px;
+    gap: 2px;
+  }
+  .wb-mode-seg a {
     color: var(--text-2);
+    text-decoration: none;
+    font-size: 0.76rem;
+    font-weight: 500;
+    padding: 4px 12px;
+    border-radius: 6px;
+  }
+  .wb-mode-seg a.is-active {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .wb-meta-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    color: var(--text-2);
+    background: var(--island-muted);
+    padding: 4px 10px;
+    border-radius: 8px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -40,12 +71,12 @@
   .wb-meta-file {
     color: var(--text);
     font-weight: 600;
-    margin-right: 0.55rem;
   }
   .wb-toolbar-right {
     display: flex;
     align-items: center;
-    gap: 0.55rem;
+    justify-content: flex-end;
+    gap: 0.45rem;
     flex-shrink: 0;
   }
   .wb-status-dot {
@@ -159,20 +190,162 @@
   }
   .wb-body {
     display: grid;
-    grid-template-columns: 336px minmax(0, 1fr);
+    grid-template-columns: 304px minmax(0, 1fr);
+    gap: 10px;
     min-height: 0;
     overflow: hidden;
   }
   .wb-sidebar {
-    background: var(--surface-1);
-    border-right: 1px solid var(--hairline);
+    background: var(--island-muted);
+    border-radius: 12px;
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow-y: auto;
-    padding: 0.65rem 0.75rem;
-    gap: 0.65rem;
+    padding: 0.7rem 0.75rem;
+    gap: 0.7rem;
   }
+  .wb-right-col {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 10px;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .wb-context-island {
+    background: var(--island);
+    border-radius: 12px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .wb-story-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .wb-story-label {
+    font-size: 0.66rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  .wb-story-track {
+    flex: 1;
+    display: flex;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+  }
+  .wb-chapter {
+    flex: 1 1 0;
+    min-width: 104px;
+    border: 0;
+    padding: 5px 10px;
+    border-radius: 7px;
+    background: var(--surface-inset);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: var(--text-2);
+    cursor: pointer;
+  }
+  .wb-chapter:hover { background: var(--surface-2); color: var(--text); }
+  .wb-chapter.is-active { background: var(--surface-2); color: var(--text); font-weight: 500; }
+  .wb-chapter.is-warn .wb-chap-state { color: var(--c-trim); font-weight: 600; }
+  .wb-meters {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .wb-meter {
+    background: var(--surface-inset);
+    border-radius: 9px;
+    padding: 8px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .wb-m-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .wb-m-label { font-size: 0.7rem; color: var(--text-2); }
+  .wb-m-state { font-size: 0.66rem; color: var(--text-3); }
+  .wb-m-state.is-flag { color: var(--c-trim); font-weight: 600; }
+  .wb-m-val { font-size: 0.98rem; font-weight: 600; color: var(--text); }
+  .wb-m-val.is-flag { color: var(--c-trim); }
+  .wb-spec-bar {
+    position: relative;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--surface-2);
+    margin-top: 1px;
+  }
+  .wb-spec-ok {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.16);
+  }
+  [data-theme="light"] .wb-spec-ok { background: rgba(0, 0, 0, 0.14); }
+  .wb-spec-dot {
+    position: absolute;
+    top: 50%;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    background: var(--text-2);
+  }
+  .wb-spec-dot.is-flag { background: var(--c-trim); }
+  .wb-spec-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.6rem;
+    color: var(--text-3);
+  }
+  .wb-island-bar {
+    height: 38px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    gap: 8px;
+  }
+  .wb-itab {
+    border: 0;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 0.71rem;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 6px;
+    cursor: pointer;
+    text-decoration: none;
+  }
+  .wb-itab:hover { background: var(--surface-inset); color: var(--text); }
+  .wb-itab.is-active { background: var(--surface-2); color: var(--text); }
+  .wb-statusbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 6px;
+    font-size: 0.72rem;
+    color: var(--text-3);
+  }
+  .wb-sb-g { display: flex; align-items: center; gap: 14px; }
+  .wb-sb-v { color: var(--text-2); font-weight: 500; }
   .wb-seg-tabs {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -366,7 +539,8 @@
     min-width: 0;
     min-height: 0;
     overflow: hidden;
-    background: var(--bg);
+    background: var(--island);
+    border-radius: 12px;
   }
   .wb-hud {
     position: absolute;
@@ -534,11 +708,10 @@
     overflow-y: auto;
   }
   .wb-lane {
-    border-bottom: 1px solid var(--hairline);
     display: flex;
     flex-direction: column;
-    flex: 1 0 136px;
-    min-height: 136px;
+    flex: 1 0 124px;
+    min-height: 124px;
   }
   .wb-lane-head {
     height: 24px;
@@ -547,8 +720,8 @@
     align-items: center;
     justify-content: space-between;
     padding: 0 12px 0 46px;
-    font-size: 0.76rem;
-    background: var(--bg);
+    font-size: 0.74rem;
+    background: transparent;
   }
   .wb-lane-title {
     display: inline-flex;
@@ -632,29 +805,36 @@
   <div id="wb-live-announcer" class="wb-sr-only" aria-live="polite"></div>
   <header class="wb-toolbar no-print">
     <div class="wb-toolbar-left">
-      <a class="brand" href="/">VEDA</a>
+      <a class="brand" href="/">
+        <span class="brand-mark">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        </span>
+        VEDA
+      </a>
       <div class="wb-meta-line mono">
         <span class="wb-meta-file">{{ session.original_filename }}</span>
         <span>{{ session.frame_count }} frames</span>
-        <span> / {{ session.channel_count }} ch</span>
-        <span> / {{ session.duration_label }}</span>
+        <span>{{ session.channel_count }} ch</span>
         {% if report_meta %}
-        <span> / Guardrails pass</span>
-        {% else %}
-        <span> / {{ session.source_format }}</span>
+        <span>Guardrails pass</span>
         {% endif %}
       </div>
     </div>
+
+    <div class="wb-toolbar-center">
+      <div class="wb-mode-seg" role="navigation" aria-label="Workspace switcher">
+        <a href="/sessions/{{ session.id }}" class="is-active">Charts</a>
+        <a href="/sessions/{{ session.id }}/inspector">Inspector</a>
+      </div>
+    </div>
+
     <div class="wb-toolbar-right">
       {% if report_meta %}
       <span class="wb-urgency" id="wb-urgency-badge">
         <span class="wb-status-dot is-{{ report_meta.urgency_code }}" id="wb-urgency-dot"></span>
         <span id="wb-urgency-label">{{ report_meta.urgency_label }}</span>
       </span>
-      {% else %}
-      <a class="btn btn-ghost" href="/">Sessions</a>
       {% endif %}
-      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/inspector">Inspector</a>
       <div class="wb-register-seg" role="group" aria-label="Report reading register">
         <button
           type="button"
@@ -673,8 +853,6 @@
           onclick="window.vedaWorkbench && window.vedaWorkbench.setRegister('technical', this)"
         >Shop Tech</button>
       </div>
-      <button type="button" class="btn btn-ghost" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
-      <button type="button" class="btn btn-ghost" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
       <details class="wb-export-menu">
         <summary>Export</summary>
         <div class="wb-export-pop">
@@ -684,7 +862,7 @@
           <button type="button" onclick="window.print()">Print Report</button>
         </div>
       </details>
-      <button type="button" class="btn btn-ghost" onclick="toggleTheme()">Theme</button>
+      <button type="button" class="wb-itab" onclick="toggleTheme()">Theme</button>
       {% if report_meta %}
       <button type="button" class="wb-copy-btn" id="wb-copy-link" onclick="window.vedaWorkbench && window.vedaWorkbench.copyShareLink(this)">Copy link</button>
       {% endif %}
@@ -729,15 +907,86 @@
       </div>
     </aside>
 
-    <section class="wb-charts-col" id="wb-charts-col" aria-label="Synchronized multi-channel telemetry charts">
-      <div class="wb-ruler mono" id="wb-time-ruler"></div>
-      <div class="wb-regions-track">
-        <span class="wb-regions-label mono">REGIONS</span>
-        <div class="wb-regions-bar" id="wb-regions-bar"></div>
-      </div>
-      <div class="wb-lanes" id="wb-lanes"></div>
-      <div class="wb-hud" id="wb-hud" role="status" aria-live="polite"></div>
-    </section>
+    <div class="wb-right-col">
+      <!-- Self-Explanatory Context Strip Island (Drive Story + 4 Quiet Spec Meters) -->
+      <section class="wb-context-island no-print" aria-label="Drive story and live cursor vitals">
+        <div class="wb-story-row">
+          <span class="wb-story-label">Drive Story</span>
+          <div class="wb-story-track" id="wb-story-track"></div>
+        </div>
+        <div class="wb-meters" id="wb-meters">
+          <div class="wb-meter">
+            <div class="wb-m-top"><span class="wb-m-label">Fuel Trim</span><span class="wb-m-state" id="m-trim-state">In Spec</span></div>
+            <div class="wb-m-val mono" id="m-trim-val">--</div>
+            <div class="wb-spec-bar">
+              <div class="wb-spec-ok" style="left:33%;width:34%;"></div>
+              <div class="wb-spec-dot" id="m-trim-dot" style="left:50%;"></div>
+            </div>
+            <div class="wb-spec-scale mono"><span>-15%</span><span>Normal -5..+5%</span><span>+18%</span></div>
+          </div>
+          <div class="wb-meter">
+            <div class="wb-m-top"><span class="wb-m-label">Intake Vacuum</span><span class="wb-m-state" id="m-map-state">In Spec</span></div>
+            <div class="wb-m-val mono" id="m-map-val">--</div>
+            <div class="wb-spec-bar">
+              <div class="wb-spec-ok" style="left:16%;width:24%;"></div>
+              <div class="wb-spec-dot" id="m-map-dot" style="left:28%;"></div>
+            </div>
+            <div class="wb-spec-scale mono"><span>20</span><span>Idle 26..38</span><span>105+</span></div>
+          </div>
+          <div class="wb-meter">
+            <div class="wb-m-top"><span class="wb-m-label">Engine Speed</span><span class="wb-m-state" id="m-rpm-state">Engine</span></div>
+            <div class="wb-m-val mono" id="m-rpm-val">--</div>
+            <div class="wb-spec-bar">
+              <div class="wb-spec-ok" style="left:10%;width:16%;"></div>
+              <div class="wb-spec-dot" id="m-rpm-dot" style="left:15%;"></div>
+            </div>
+            <div class="wb-spec-scale mono"><span>0</span><span>Idle 650..750</span><span>5k</span></div>
+          </div>
+          <div class="wb-meter">
+            <div class="wb-m-top"><span class="wb-m-label">Air-Fuel Balance</span><span class="wb-m-state" id="m-lam-state">On Target</span></div>
+            <div class="wb-m-val mono" id="m-lam-val">--</div>
+            <div class="wb-spec-bar">
+              <div class="wb-spec-ok" style="left:40%;width:20%;"></div>
+              <div class="wb-spec-dot" id="m-lam-dot" style="left:50%;"></div>
+            </div>
+            <div class="wb-spec-scale mono"><span>0.80</span><span>Stoich 1.00</span><span>1.20</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Main Matte Synchronized Waveform Island -->
+      <section class="wb-charts-col" id="wb-charts-col" aria-label="Synchronized multi-channel telemetry charts">
+        <div class="wb-island-bar no-print">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-weight:600;font-size:0.78rem;">Synchronized Channels</span>
+            <span class="mono" style="font-size:0.7rem;color:var(--text-3);">Shaded band = Normal spec</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;" class="mono">
+            <button type="button" class="wb-itab is-active" id="wb-spec-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleSpecBands()">Spec Bands: ON</button>
+            <button type="button" class="wb-itab" id="wb-win-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.cycleWindowMode()">Window: Brackets</button>
+            <button type="button" class="wb-itab" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
+            <button type="button" class="wb-itab" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
+            <a class="wb-itab" href="/sessions/{{ session.id }}/inspector">Inspect Raw Bytes</a>
+          </div>
+        </div>
+        <div class="wb-ruler mono" id="wb-time-ruler"></div>
+        <div class="wb-regions-track">
+          <span class="wb-regions-label mono">REGIONS</span>
+          <div class="wb-regions-bar" id="wb-regions-bar"></div>
+        </div>
+        <div class="wb-lanes" id="wb-lanes"></div>
+        <div class="wb-hud" id="wb-hud" role="status" aria-live="polite"></div>
+        <div class="wb-footer no-print" style="height:40px;flex-shrink:0;background:var(--island-muted);border-top:0;">
+          <div class="wb-cursor-meta mono" id="wb-cursor-meta" style="border-right:0;">
+            <span id="wb-cursor-frame">F0 / {{ session.frame_count }}</span>
+            <span class="muted" id="wb-cursor-detail">0.0s</span>
+          </div>
+          <div class="wb-minimap-wrap" id="wb-minimap-wrap" title="Drag to pan or scrub timeline">
+            <canvas id="wb-minimap-canvas"></canvas>
+          </div>
+        </div>
+      </section>
+    </div>
   </div>
 
   <div class="wb-ctx-menu" id="wb-ctx-menu" role="menu" aria-label="Waveform oscilloscope options">
@@ -764,13 +1013,14 @@
     </button>
   </div>
 
-  <footer class="wb-footer">
-    <div class="wb-cursor-meta mono" id="wb-cursor-meta">
-      <span id="wb-cursor-frame">F0 / {{ session.frame_count }}</span>
-      <span class="muted" id="wb-cursor-detail">0.0s</span>
+  <footer class="wb-statusbar mono no-print">
+    <div class="wb-sb-g">
+      <span>Duration <span class="wb-sb-v">{{ session.duration_label }}</span></span>
+      <span>Format <span class="wb-sb-v">{{ session.source_format }}</span></span>
     </div>
-    <div class="wb-minimap-wrap" id="wb-minimap-wrap" title="Drag to pan or scrub timeline">
-      <canvas id="wb-minimap-canvas"></canvas>
+    <div class="wb-sb-g">
+      <span>Content-Addressed SHA-256</span>
+      <span>{% if report_meta %}Guardrail Verified{% else %}Deterministic Analysis{% endif %}</span>
     </div>
   </footer>
 </div>
@@ -821,6 +1071,8 @@
     sync: null,
     fetching: false,
     hudEnabled: true,
+    specBands: true,
+    windowMode: "brackets",
     hoverIdx: null,
     hoverLaneIdx: 0,
     pinnedIdx: null,
@@ -953,6 +1205,107 @@
     return [sTime, eTime];
   }
 
+  function updateCursorMeters(idx) {
+    const p = state.payload;
+    if (!p || idx === null || idx === undefined || idx < 0 || idx >= p.frames.length) return;
+    const clampPct = (v, lo, hi) => Math.max(4, Math.min(96, ((v - lo) / (hi - lo)) * 100));
+
+    const trimLane = p.lanes.find((l) => l.id === "total_trim" || (l.unit === "%" && l.label.toLowerCase().includes("trim")));
+    const mapLane = p.lanes.find((l) => l.unit === "kPa" && (l.label.toLowerCase().includes("map") || l.label.toLowerCase().includes("manifold")));
+    const lamLane = p.lanes.find((l) => l.label.toLowerCase().includes("lambda") || l.label.toLowerCase().includes("equivalence"));
+
+    const trimVal = trimLane ? trimLane.values[idx] : null;
+    const trimEl = document.getElementById("m-trim-val");
+    const trimState = document.getElementById("m-trim-state");
+    const trimDot = document.getElementById("m-trim-dot");
+    if (trimEl && trimState && trimDot) {
+      if (trimVal !== null && trimVal !== undefined) {
+        const flag = Math.abs(trimVal) >= 10;
+        trimEl.textContent = `${trimVal >= 0 ? "+" : ""}${trimVal.toFixed(1)}%`;
+        trimEl.classList.toggle("is-flag", flag);
+        trimState.textContent = trimVal >= 10 ? "Running Lean" : trimVal <= -10 ? "Running Rich" : "In Spec";
+        trimState.classList.toggle("is-flag", flag);
+        trimDot.classList.toggle("is-flag", flag);
+        trimDot.style.left = `${clampPct(trimVal, -15, 18)}%`;
+      } else {
+        trimEl.textContent = "--";
+        trimEl.classList.remove("is-flag");
+        trimState.textContent = "No Sample";
+        trimState.classList.remove("is-flag");
+        trimDot.classList.remove("is-flag");
+      }
+    }
+
+    const mapVal = mapLane ? mapLane.values[idx] : null;
+    const mapEl = document.getElementById("m-map-val");
+    const mapState = document.getElementById("m-map-state");
+    const mapDot = document.getElementById("m-map-dot");
+    if (mapEl && mapState && mapDot) {
+      if (mapVal !== null && mapVal !== undefined) {
+        mapEl.textContent = `${mapVal.toFixed(1)} kPa`;
+        mapState.textContent = mapVal > 106 ? "Positive Boost" : mapVal <= 42 ? "Idle Vacuum" : "Under Load";
+        mapDot.style.left = `${clampPct(mapVal, 20, 105)}%`;
+      } else {
+        mapEl.textContent = "--";
+      }
+    }
+
+    const rpmVal = p.rpm ? p.rpm[idx] : null;
+    const rpmEl = document.getElementById("m-rpm-val");
+    const rpmState = document.getElementById("m-rpm-state");
+    const rpmDot = document.getElementById("m-rpm-dot");
+    if (rpmEl && rpmState && rpmDot) {
+      if (rpmVal !== null && rpmVal !== undefined) {
+        rpmEl.textContent = `${Math.round(rpmVal)} rpm`;
+        rpmState.textContent = rpmVal < 50 ? "Key On" : rpmVal <= 950 ? "Steady Idle" : "Driving";
+        rpmDot.style.left = `${clampPct(rpmVal, 0, 5000)}%`;
+      } else {
+        rpmEl.textContent = "--";
+      }
+    }
+
+    const lamVal = lamLane ? lamLane.values[idx] : null;
+    const lamEl = document.getElementById("m-lam-val");
+    const lamState = document.getElementById("m-lam-state");
+    const lamDot = document.getElementById("m-lam-dot");
+    if (lamEl && lamState && lamDot) {
+      if (lamVal !== null && lamVal !== undefined) {
+        lamEl.textContent = `${lamVal.toFixed(2)} λ`;
+        lamState.textContent = Math.abs(lamVal - 1.0) <= 0.05 ? "On Target" : lamVal > 1.05 ? "Lean" : "Rich";
+        lamDot.style.left = `${clampPct(lamVal, 0.8, 1.2)}%`;
+      } else {
+        lamEl.textContent = "--";
+      }
+    }
+  }
+
+  function renderDriveStory() {
+    const track = document.getElementById("wb-story-track");
+    const p = state.payload;
+    if (!track || !p) return;
+    track.innerHTML = "";
+    const regions = p.regions || [];
+    if (regions.length === 0) {
+      track.innerHTML = `<div class="wb-chapter is-active"><span>Full Recording</span><span class="mono wb-chap-state">${p.total_frames} frames</span></div>`;
+      return;
+    }
+    regions.forEach((reg, idx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "wb-chapter" + (reg.anomaly ? " is-warn is-active" : idx === 0 && !regions.some((r) => r.anomaly) ? " is-active" : "");
+      const dot = reg.anomaly ? `<span class="wb-status-dot is-monitor" style="margin-right:5px;"></span>` : "";
+      const stateText = reg.anomaly ? "Flagged" : "Normal";
+      btn.innerHTML = `<span style="display:inline-flex;align-items:center;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${dot}${reg.label}</span><span class="mono wb-chap-state">${stateText}</span>`;
+      btn.addEventListener("click", () => {
+        track.querySelectorAll(".wb-chapter").forEach((c) => c.classList.remove("is-active"));
+        btn.classList.add("is-active");
+        state.selectedWindow = { startFrame: reg.start_frame, endFrame: reg.end_frame };
+        for (const plot of state.plots) plot.redraw(false);
+      });
+      track.appendChild(btn);
+    });
+  }
+
   function updateCursorMeta(idx) {
     const p = state.payload;
     if (!p || idx === null || idx === undefined || idx < 0 || idx >= p.frames.length) return;
@@ -967,6 +1320,7 @@
       const el = state.valEls[i];
       if (el) el.textContent = formatVal(lane.values[idx], lane.unit);
     });
+    updateCursorMeters(idx);
   }
 
   function renderHud(idx, isPinned) {
@@ -1192,14 +1546,49 @@
               ctx.rect(left, top, width, height);
               ctx.clip();
 
-              // Selected finding neutral wash strictly inside waveform plot area.
+              // Subtle neutral normal operating spec band (-5%..+5% on Fuel Trim lanes).
+              if (state.specBands && (lane.id === "total_trim" || (lane.unit === "%" && lane.label.toLowerCase().includes("trim")))) {
+                const yHi = u.valToPos(5, "y", true);
+                const yLo = u.valToPos(-5, "y", true);
+                const topY = Math.max(top, Math.min(yHi, yLo));
+                const botY = Math.min(top + height, Math.max(yHi, yLo));
+                if (botY > topY) {
+                  ctx.fillStyle = cssVar("--c-band");
+                  ctx.fillRect(left, topY, width, botY - topY);
+                  ctx.strokeStyle = cssVar("--c-band-edge");
+                  ctx.lineWidth = 1;
+                  ctx.setLineDash([3, 4]);
+                  ctx.beginPath();
+                  ctx.moveTo(left, topY);
+                  ctx.lineTo(left + width, topY);
+                  ctx.moveTo(left, botY);
+                  ctx.lineTo(left + width, botY);
+                  ctx.stroke();
+                  ctx.setLineDash([]);
+                }
+              }
+
+              // Configurable finding window highlight (Brackets | Subtle Wash | Off).
               const win = windowSeconds();
-              if (win) {
+              if (win && state.windowMode !== "off") {
                 const x0 = Math.max(left, u.valToPos(win[0], "x", true));
                 const x1 = Math.min(left + width, u.valToPos(win[1], "x", true));
                 if (x1 > x0) {
-                  ctx.fillStyle = washColor;
-                  ctx.fillRect(x0, top, x1 - x0, height);
+                  if (state.windowMode === "wash") {
+                    ctx.fillStyle = washColor;
+                    ctx.fillRect(x0, top, x1 - x0, height);
+                  } else {
+                    ctx.strokeStyle = cssVar("--text-3");
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([3, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(x0, top);
+                    ctx.lineTo(x0, top + height);
+                    ctx.moveTo(x1, top);
+                    ctx.lineTo(x1, top + height);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                  }
                 }
               }
 
@@ -1534,6 +1923,7 @@
   });
 
   function renderAll() {
+    renderDriveStory();
     renderRuler();
     renderRegions();
     renderLanes();
@@ -1632,6 +2022,24 @@
       if (hudToggleBtn) hudToggleBtn.textContent = state.hudEnabled ? "HUD: On" : "HUD: Off";
       const activeIdx = state.pinnedIdx !== null ? state.pinnedIdx : state.hoverIdx;
       renderHud(activeIdx, state.pinnedIdx !== null);
+    },
+    toggleSpecBands() {
+      state.specBands = !state.specBands;
+      const btn = document.getElementById("wb-spec-toggle");
+      if (btn) {
+        btn.textContent = state.specBands ? "Spec Bands: ON" : "Spec Bands: OFF";
+        btn.classList.toggle("is-active", state.specBands);
+      }
+      for (const plot of state.plots) plot.redraw(false);
+    },
+    cycleWindowMode() {
+      const order = ["brackets", "wash", "off"];
+      const labels = { brackets: "Window: Brackets", wash: "Window: Subtle Wash", off: "Window: Off" };
+      const idx = order.indexOf(state.windowMode);
+      state.windowMode = order[(idx + 1) % order.length];
+      const btn = document.getElementById("wb-win-toggle");
+      if (btn) btn.textContent = labels[state.windowMode];
+      for (const plot of state.plots) plot.redraw(false);
     },
     setRegister(reg, btn) {
       rootEl.dataset.register = reg;

@@ -576,6 +576,54 @@ pub fn build_highlights(
         });
     }
 
+    if let Some(evap) = &analysis.evap_correlation
+        && evap.purge_off_samples > 0
+        && evap.purge_active_samples > 0
+        && let (Some(off_mean), Some(active_mean)) =
+            (evap.purge_off_mean_total, evap.purge_active_mean_total)
+    {
+        let delta = active_mean - off_mean;
+        let anomaly = delta.abs() >= 4.0;
+        items.push(HighlightView {
+            title: if is_plain {
+                if anomaly {
+                    "Fuel vapor purge shifts fuel balance"
+                } else {
+                    "Fuel vapor purge check"
+                }
+            } else {
+                "EVAP purge trim split"
+            }
+            .to_owned(),
+            detail: if is_plain {
+                format!(
+                    "With the evaporative purge valve closed, fuel correction averages {off_mean:+.1}% ({} samples). When the purge valve opens, it moves to {active_mean:+.1}% ({} samples, a {delta:+.1}% change).",
+                    evap.purge_off_samples, evap.purge_active_samples
+                )
+            } else {
+                format!(
+                    "Purge off {off_mean:+.1}% (n={}) vs purge active {active_mean:+.1}% (n={}, delta {delta:+.1}%).",
+                    evap.purge_off_samples, evap.purge_active_samples
+                )
+            },
+            metric: format!("{delta:+.1}%"),
+            frame_caption: if is_plain {
+                format!(
+                    "{} closed / {} open samples",
+                    evap.purge_off_samples, evap.purge_active_samples
+                )
+            } else {
+                format!(
+                    "off n={} / on n={}",
+                    evap.purge_off_samples, evap.purge_active_samples
+                )
+            },
+            start_frame: 0,
+            end_frame: last_frame,
+            anomaly,
+        });
+    }
+
     items
 }
 
