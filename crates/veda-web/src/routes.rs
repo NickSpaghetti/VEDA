@@ -65,22 +65,30 @@ pub mod web {
     pub const SESSION_BINS: &str = "/sessions/{id}/bins";
     /// Session sidebar HTMX route pattern.
     pub const SESSION_SIDEBAR: &str = "/sessions/{id}/sidebar";
+    /// Session DTC code-to-graph evaluation route pattern.
+    pub const SESSION_DTC: &str = "/sessions/{id}/dtc";
     /// Session open-standard export route pattern.
     pub const SESSION_EXPORT: &str = "/sessions/{id}/export/{format}";
     /// Shared report view route pattern.
     pub const REPORT_SHOW: &str = "/reports/{token}";
     /// Shared report sidebar HTMX route pattern.
     pub const REPORT_SIDEBAR: &str = "/reports/{token}/sidebar";
+    /// Shared report DTC code-to-graph evaluation route pattern.
+    pub const REPORT_DTC: &str = "/reports/{token}/dtc";
     /// Live report broadcast WebSocket route pattern.
     pub const WS_SESSION_REPORTS: &str = "/ws/sessions/{id}/reports";
     /// Binary Inspector playground route.
     pub const INSPECTOR: &str = "/inspector";
     /// Binary Inspector preset route pattern.
     pub const INSPECTOR_PRESET: &str = "/inspector/preset/{name}";
+    /// Binary Inspector synthetic fault draft route pattern.
+    pub const INSPECTOR_FAULT: &str = "/inspector/fault/{code}";
     /// Binary Inspector inspect POST route.
     pub const INSPECTOR_INSPECT: &str = "/inspector/inspect";
     /// Binary Inspector build POST route.
     pub const INSPECTOR_BUILD: &str = "/inspector/build";
+    /// Binary Inspector one-click open-in-workbench POST route.
+    pub const INSPECTOR_OPEN_WORKBENCH: &str = "/inspector/open-in-workbench";
     /// Session Binary Inspector route pattern.
     pub const SESSION_INSPECTOR: &str = "/sessions/{id}/inspector";
     /// Session Binary Inspector chunk slice route pattern.
@@ -114,6 +122,12 @@ pub mod web {
         format!("/sessions/{id}/sidebar")
     }
 
+    /// Builds a concrete session DTC filter URL (`/sessions/{id}/dtc`).
+    #[must_use]
+    pub fn session_dtc_url(id: i64) -> String {
+        format!("/sessions/{id}/dtc")
+    }
+
     /// Builds a concrete session export URL (`/sessions/{id}/export/{format}`).
     #[must_use]
     pub fn session_export_url(id: i64, format: &str) -> String {
@@ -142,6 +156,12 @@ pub mod web {
     #[must_use]
     pub fn report_sidebar_url(token: &str) -> String {
         format!("/reports/{token}/sidebar")
+    }
+
+    /// Builds a concrete shared report DTC filter URL (`/reports/{token}/dtc`).
+    #[must_use]
+    pub fn report_dtc_url(token: &str) -> String {
+        format!("/reports/{token}/dtc")
     }
 }
 

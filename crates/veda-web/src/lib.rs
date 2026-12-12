@@ -43,14 +43,21 @@ fn web_routes(route: &mut Router) {
     route.get(web::SESSION_SERIES, handlers::sessions_series);
     route.get(web::SESSION_BINS, handlers::sessions_bins);
     route.get(web::SESSION_SIDEBAR, handlers::sessions_sidebar);
+    route.get(web::SESSION_DTC, handlers::sessions_dtc);
     route.get(web::SESSION_EXPORT, handlers::sessions_export);
     route.get(web::REPORT_SHOW, handlers::reports_show);
     route.get(web::REPORT_SIDEBAR, handlers::reports_sidebar);
+    route.get(web::REPORT_DTC, handlers::reports_dtc);
     route.get(web::WS_SESSION_REPORTS, handlers::ws_session_reports);
     route.get(web::INSPECTOR, inspector::inspector_index);
     route.get(web::INSPECTOR_PRESET, inspector::inspector_preset);
+    route.get(web::INSPECTOR_FAULT, inspector::inspector_fault);
     route.post(web::INSPECTOR_INSPECT, inspector::inspector_inspect);
     route.post(web::INSPECTOR_BUILD, inspector::inspector_build);
+    route.post(
+        web::INSPECTOR_OPEN_WORKBENCH,
+        inspector::inspector_open_in_workbench,
+    );
     route.get(web::SESSION_INSPECTOR, inspector::session_inspector);
     route.get(
         web::SESSION_INSPECTOR_SLICE,

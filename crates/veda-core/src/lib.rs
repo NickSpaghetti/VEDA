@@ -69,6 +69,7 @@ pub mod analysis;
 pub mod channel;
 pub mod contracts;
 pub mod csv;
+pub mod dtc;
 pub mod error;
 pub mod export_csv;
 pub mod export_json;

@@ -817,6 +817,7 @@
   id="veda-workbench"
   data-session-id="{{ session.id }}"
   data-sidebar-base="{{ sidebar_base_url }}"
+  data-dtc-base="{{ dtc_base_url }}"
   data-register="{{ register }}"
   data-share-url="{% if report_meta %}{{ report_meta.share_url }}{% endif %}"
 >
@@ -889,6 +890,53 @@
 
   <div class="wb-body">
     <aside class="wb-sidebar" aria-label="Diagnostic summary and controls">
+      <div class="wb-dtc-box no-print" style="margin-bottom:0.65rem;">
+        <form
+          id="wb-dtc-form"
+          onsubmit="event.preventDefault(); window.vedaWorkbench && window.vedaWorkbench.applyDtcFilter();"
+          style="display:flex;gap:0.35rem;align-items:center;"
+        >
+          <input
+            type="search"
+            id="wb-dtc-input"
+            class="mono"
+            placeholder="Filter trouble code (e.g. P0171)"
+            aria-label="Filter by diagnostic trouble code"
+            autocomplete="off"
+            spellcheck="false"
+            style="flex:1;min-width:0;border:0;border-radius:8px;background:var(--surface-2);color:var(--text);padding:0.42rem 0.6rem;font-size:0.78rem;text-transform:uppercase;"
+          >
+          <button
+            type="submit"
+            class="wb-seg-btn"
+            style="background:var(--surface-2);color:var(--text);padding:0.42rem 0.65rem;flex:0 0 auto;"
+          >Filter</button>
+          <button
+            type="button"
+            id="wb-dtc-clear"
+            class="wb-seg-btn"
+            style="display:none;background:var(--surface-2);color:var(--text-2);padding:0.42rem 0.55rem;flex:0 0 auto;"
+            onclick="window.vedaWorkbench && window.vedaWorkbench.clearDtcFilter()"
+          >Clear</button>
+        </form>
+        {% if session_fault_codes | length > 0 %}
+        <div style="display:flex;flex-wrap:wrap;gap:0.3rem;margin-top:0.4rem;">
+          {% for code in session_fault_codes %}
+          <button
+            type="button"
+            class="wb-seg-btn mono"
+            style="background:var(--surface-2);color:var(--text-2);padding:0.18rem 0.45rem;font-size:0.72rem;"
+            onclick="window.vedaWorkbench && window.vedaWorkbench.applyDtcFilter('{{ code }}')"
+          >{{ code }}</button>
+          {% endfor %}
+        </div>
+        {% endif %}
+        <div
+          id="wb-dtc-card"
+          style="display:none;margin-top:0.55rem;padding:0.7rem 0.75rem;border-radius:10px;background:var(--surface-2);font-size:0.78rem;line-height:1.45;"
+        ></div>
+      </div>
+
       <div class="wb-seg-tabs" role="tablist" aria-label="Workbench sidebar tabs">
         <button
           type="button"
@@ -2147,6 +2195,78 @@
         tabBtn.setAttribute("hx-get", `${base}?tab=${tab}&register=${reg}`);
         if (window.htmx) window.htmx.process(tabBtn);
       });
+      if (state.activeDtcEval) renderDtcCard(state.activeDtcEval);
+    },
+    async applyDtcFilter(explicitCode) {
+      const input = document.getElementById("wb-dtc-input");
+      const card = document.getElementById("wb-dtc-card");
+      const clearBtn = document.getElementById("wb-dtc-clear");
+      const raw = (explicitCode !== undefined ? explicitCode : (input ? input.value : "")).trim().toUpperCase();
+      if (!raw) {
+        this.clearDtcFilter();
+        return;
+      }
+      if (input) input.value = raw;
+      const dtcBase = rootEl.dataset.dtcBase || `/sessions/${sessionId}/dtc`;
+      try {
+        const res = await fetch(`${dtcBase}?code=${encodeURIComponent(raw)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          state.activeDtcEval = null;
+          if (clearBtn) clearBtn.style.display = "inline-block";
+          if (card) {
+            card.style.display = "block";
+            card.innerHTML = `<div style="color:var(--danger);font-weight:600;">${escapeHtml(data.error || "Invalid trouble code.")}</div>`;
+          }
+          return;
+        }
+        if (!state.preDtcChannels) {
+          state.preDtcChannels = state.selectedChannels ? [...state.selectedChannels] : null;
+        }
+        state.activeDtcEval = data;
+        if (clearBtn) clearBtn.style.display = "inline-block";
+        renderDtcCard(data);
+        if (Array.isArray(data.matched_channel_ids) && data.matched_channel_ids.length > 0) {
+          state.selectedChannels = data.matched_channel_ids.slice();
+          const chList = document.getElementById("wb-channel-list");
+          if (chList) {
+            const active = new Set(state.selectedChannels);
+            chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+              cb.checked = active.has(cb.value);
+            });
+          }
+        }
+        if (Array.isArray(data.windows) && data.windows.length > 0) {
+          const w0 = data.windows[0];
+          state.selectedWindow = { startFrame: w0.start_frame, endFrame: w0.end_frame };
+        }
+        fetchSeries();
+      } catch (_) {
+        if (card) {
+          card.style.display = "block";
+          card.innerHTML = `<div style="color:var(--danger);">Could not evaluate trouble code.</div>`;
+        }
+      }
+    },
+    clearDtcFilter() {
+      const input = document.getElementById("wb-dtc-input");
+      const card = document.getElementById("wb-dtc-card");
+      const clearBtn = document.getElementById("wb-dtc-clear");
+      if (input) input.value = "";
+      if (card) { card.style.display = "none"; card.innerHTML = ""; }
+      if (clearBtn) clearBtn.style.display = "none";
+      state.activeDtcEval = null;
+      if (state.preDtcChannels !== undefined) {
+        state.selectedChannels = state.preDtcChannels ? state.preDtcChannels.slice() : null;
+        state.preDtcChannels = undefined;
+        fetchSeries();
+      }
+    },
+    jumpToDtcWindow(startFrame, endFrame) {
+      state.selectedWindow = { startFrame, endFrame };
+      state.viewStart = Math.max(0, startFrame - 2);
+      state.viewEnd = endFrame + 2;
+      fetchSeries();
     },
     copyShareLink(btn) {
       const sharePath = rootEl.dataset.shareUrl;
@@ -2231,7 +2351,77 @@
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => renderAll(), 120);
   });
-  document.addEventListener("DOMContentLoaded", () => fetchSeries());
+  function escapeHtml(text) {
+    return String(text || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderDtcCard(data) {
+    const card = document.getElementById("wb-dtc-card");
+    if (!card || !data || !data.parsed) return;
+    const isPlain = (rootEl.dataset.register || "technical") === "plain";
+    const title = isPlain ? data.title_plain : data.title_technical;
+    const explanation = isPlain ? data.explanation_plain : data.explanation_technical;
+    const p = data.parsed;
+
+    let html = `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;margin-bottom:0.35rem;">
+        <span class="mono" style="font-weight:700;font-size:0.86rem;color:var(--text);">${escapeHtml(p.canonical)}</span>
+        <span class="mono" style="font-size:0.68rem;color:var(--text-2);">${escapeHtml(p.domain_label)} | ${escapeHtml(p.scope_label)}</span>
+      </div>
+      <div style="font-weight:600;color:var(--text);margin-bottom:0.25rem;">${escapeHtml(title)}</div>
+      <div style="color:var(--text-2);margin-bottom:0.35rem;">${escapeHtml(explanation)}</div>
+      <div class="mono" style="font-size:0.7rem;color:var(--text-3);margin-bottom:0.4rem;">Subsystem: ${escapeHtml(p.subsystem_label)}</div>
+    `;
+
+    if (data.oem_context_note) {
+      html += `<div style="padding:0.45rem 0.55rem;border-radius:8px;background:var(--surface);color:var(--text-2);font-size:0.74rem;margin-bottom:0.45rem;">${escapeHtml(data.oem_context_note)}</div>`;
+    }
+
+    if (Array.isArray(data.missing_sensors) && data.missing_sensors.length > 0) {
+      html += `<div style="font-size:0.72rem;color:var(--text-3);margin-bottom:0.45rem;">Not recorded in this log: ${escapeHtml(data.missing_sensors.join(", "))}</div>`;
+    }
+
+    if (Array.isArray(data.windows) && data.windows.length > 0) {
+      html += `<div style="display:flex;flex-direction:column;gap:0.35rem;">`;
+      data.windows.forEach((w, idx) => {
+        const range = `${Number(w.start_s).toFixed(1)}s to ${Number(w.end_s).toFixed(1)}s`;
+        html += `
+          <button
+            type="button"
+            class="wb-finding"
+            style="text-align:left;padding:0.45rem 0.55rem;"
+            onclick="window.vedaWorkbench && window.vedaWorkbench.jumpToDtcWindow(${Number(w.start_frame)}, ${Number(w.end_frame)})"
+          >
+            <div style="display:flex;justify-content:space-between;gap:0.4rem;font-size:0.74rem;font-weight:600;color:var(--text);">
+              <span>Window ${idx + 1} (${escapeHtml(range)})</span>
+              <span class="mono" style="color:var(--warn);">${escapeHtml(w.peak_summary)}</span>
+            </div>
+            <div style="font-size:0.72rem;color:var(--text-2);margin-top:0.15rem;">${escapeHtml(w.pattern_note)}</div>
+          </button>
+        `;
+      });
+      html += `</div>`;
+    } else if (!data.oem_context_note) {
+      html += `<div style="padding:0.4rem 0.55rem;border-radius:8px;background:var(--surface);color:var(--ok);font-size:0.74rem;">No frames matched ${escapeHtml(p.canonical)} in this recording.</div>`;
+    }
+
+    card.innerHTML = html;
+    card.style.display = "block";
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const params = new URLSearchParams(window.location.search);
+    const initialDtc = params.get("dtc");
+    if (initialDtc) {
+      fetchSeries().then(() => window.vedaWorkbench.applyDtcFilter(initialDtc));
+    } else {
+      fetchSeries();
+    }
+  });
 })();
 </script>
 {% endblock %}

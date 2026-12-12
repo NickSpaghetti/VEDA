@@ -15,6 +15,7 @@ use laravel::http::{IntoResponse, Response};
 use laravel::prelude::*;
 use laravel::view::View;
 use serde::{Deserialize, Serialize};
+use veda_core::dtc::{SyntheticFaultKind, synthesize_fault_draft};
 use veda_core::inspect::{
     InspectionReport, TcDraftSpec, build_mdf4_draft, build_tc_draft, extract_tc_draft,
     inspect_binary,
@@ -100,6 +101,36 @@ pub struct InspectorQuery {
     pub offset: Option<usize>,
     /// Number of bytes to include in the hex window.
     pub len: Option<usize>,
+}
+
+/// Request payload for `POST /inspector/open-in-workbench`.
+#[derive(Debug, Deserialize)]
+pub struct OpenInWorkbenchRequest {
+    /// Structured `.TC` draft to ingest into the session library.
+    pub draft: TcDraftSpec,
+    /// Optional DTC code to pre-filter in the workbench URL (`?dtc=P0171`).
+    pub dtc_code: Option<String>,
+    /// Optional session display title.
+    pub title: Option<String>,
+}
+
+/// Option item for the "Synthesize Fault Draft" selector in `/inspector`.
+#[derive(Debug, Clone, Serialize)]
+pub struct SyntheticFaultOption {
+    /// Canonical DTC code (`"P0171"`).
+    pub code: &'static str,
+    /// Plain-language selector label.
+    pub label: &'static str,
+}
+
+fn synthetic_fault_options() -> Vec<SyntheticFaultOption> {
+    SyntheticFaultKind::ALL
+        .iter()
+        .map(|k| SyntheticFaultOption {
+            code: k.dtc_code(),
+            label: k.label(),
+        })
+        .collect()
 }
 
 /// Request payload for `POST /inspector/inspect`.
@@ -206,6 +237,7 @@ pub async fn inspector_index() -> laravel::Result<View> {
             active_format => InspectorFormat::Raw.as_str(),
             back_to_charts_url => web::HOME,
             initial_payload_json => payload_json,
+            synthetic_faults => synthetic_fault_options(),
         },
     ))
 }
@@ -238,6 +270,7 @@ pub async fn session_inspector(
             active_format => active_format.as_str(),
             back_to_charts_url => web::session_url(id),
             initial_payload_json => payload_json,
+            synthetic_faults => synthetic_fault_options(),
         },
     ))
 }
@@ -302,6 +335,80 @@ pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
     };
     let payload = build_inspector_payload(filename, &bytes, 0, DEFAULT_SLICE_LEN, draft);
     Json(payload).into_response()
+}
+
+/// Generates a deterministic synthetic fault `.TC` draft (`GET /inspector/fault/{code}`).
+pub async fn inspector_fault(RoutePath(code): RoutePath<String>) -> Response {
+    let Some(kind) = SyntheticFaultKind::parse(&code) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Unknown synthetic fault template." })),
+        )
+            .into_response();
+    };
+    let draft = synthesize_fault_draft(kind);
+    let bytes = build_tc_draft(&draft);
+    let filename = format!("synthetic_{}.tc", kind.dtc_code().to_ascii_lowercase());
+    let payload = build_inspector_payload(&filename, &bytes, 0, DEFAULT_SLICE_LEN, Some(draft));
+    Json(payload).into_response()
+}
+
+/// Builds a `.TC` draft, ingests it into the session library, and returns a
+/// redirect URL to open it directly in the Waveform Workbench (`POST /inspector/open-in-workbench`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if database writes or blob storage fail.
+pub async fn inspector_open_in_workbench(
+    Json(req): Json<OpenInWorkbenchRequest>,
+) -> laravel::Result<Response> {
+    let bytes = build_tc_draft(&req.draft);
+    let clean_dtc = req
+        .dtc_code
+        .as_deref()
+        .and_then(veda_core::dtc::parse_dtc)
+        .map(|p| p.canonical);
+    let filename = clean_dtc.as_deref().map_or_else(
+        || "inspector_draft.tc".to_owned(),
+        |c| format!("synthetic_{}.tc", c.to_ascii_lowercase()),
+    );
+    let title = req
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(
+            || {
+                clean_dtc.as_deref().map_or_else(
+                    || "Inspector Draft".to_owned(),
+                    |c| format!("Synthetic {c} Fault Recording"),
+                )
+            },
+            ToOwned::to_owned,
+        );
+
+    match crate::handlers::ingest_raw_tc_session(&filename, &title, &bytes).await? {
+        Ok(session_id) => {
+            let mut redirect_url = web::session_url(session_id);
+            if let Some(code) = clean_dtc {
+                use core::fmt::Write;
+                let _ = write!(&mut redirect_url, "?dtc={code}");
+            }
+            Ok((
+                StatusCode::CREATED,
+                Json(serde_json::json!({
+                    "session_id": session_id,
+                    "redirect_url": redirect_url,
+                })),
+            )
+                .into_response())
+        }
+        Err(msg) => Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response()),
+    }
 }
 
 /// Inspects an in-memory hex buffer (`POST /inspector/inspect`).

@@ -108,6 +108,13 @@ const UPLOT_JS: &str = include_str!("../resources/static/uplot.min.js");
 const UPLOT_CSS: &str = include_str!("../resources/static/uplot.min.css");
 const HTMX_JS: &str = include_str!("../resources/static/htmx.min.js");
 
+/// Query parameters for `GET /sessions/{id}/dtc` and `GET /reports/{token}/dtc`.
+#[derive(Debug, Default, Deserialize)]
+pub struct DtcQuery {
+    /// 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`) code.
+    pub code: Option<String>,
+}
+
 /// Query parameters for `GET /sessions/{id}/bins`.
 #[derive(Debug, Default, Deserialize)]
 pub struct BinsQuery {
@@ -489,12 +496,73 @@ async fn ingest_session_upload(
         Err(msg) => return Ok(Err(msg)),
     };
 
-    let analysis = analyze_session(&session);
+    let title = form
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| filename.clone(), ToOwned::to_owned);
+    let explicit_vehicle_id: Option<i64> = form
+        .vehicle_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i64>().ok());
+
+    ingest_parsed_session(
+        filename,
+        title,
+        explicit_vehicle_id,
+        &raw_bytes,
+        source_format,
+        &session,
+    )
+    .await
+    .map(Ok)
+}
+
+/// Ingests an in-memory `.TC` recording (such as a synthesized fault draft from `/inspector`)
+/// into content-addressed blob storage and `diagnostic_sessions`, returning its new session ID.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if database writes or blob storage fail.
+pub(crate) async fn ingest_raw_tc_session(
+    filename: &str,
+    title: &str,
+    raw_bytes: &[u8],
+) -> laravel::Result<Result<i64, String>> {
+    let clean_name = sanitize_filename(filename);
+    let session = match parse_tc(raw_bytes) {
+        Ok(s) => s,
+        Err(err) => return Ok(Err(format!("Could not parse .TC recording: {err}"))),
+    };
+    let created = ingest_parsed_session(
+        clean_name,
+        title.to_owned(),
+        None,
+        raw_bytes,
+        SourceFormat::Tc,
+        &session,
+    )
+    .await?;
+    Ok(Ok(created.id))
+}
+
+async fn ingest_parsed_session(
+    filename: String,
+    title: String,
+    explicit_vehicle_id: Option<i64>,
+    raw_bytes: &[u8],
+    source_format: SourceFormat,
+    session: &Session,
+) -> laravel::Result<IngestedSession> {
+    let analysis = analyze_session(session);
     let analysis_json = serde_json::to_string(&analysis)?;
-    let normalized_json = export_json_string(&session)?;
+    let normalized_json = export_json_string(session)?;
 
     let store = BlobStore::from_env();
-    let raw_blob = store.put(&raw_bytes)?;
+    let raw_blob = store.put(raw_bytes)?;
     let norm_blob = store.put(normalized_json.as_bytes())?;
     let analysis_blob = store.put(analysis_json.as_bytes())?;
 
@@ -517,23 +585,10 @@ async fn ingest_session_upload(
     )
     .await?;
 
-    let title = form
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map_or_else(|| filename.clone(), ToOwned::to_owned);
-    let explicit_vehicle_id: Option<i64> = form
-        .vehicle_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| s.parse::<i64>().ok());
-
     let vehicle_id = if explicit_vehicle_id.is_some() {
         explicit_vehicle_id
     } else {
-        auto_match_or_create_vehicle_from_vin(&raw_bytes, &source_format).await?
+        auto_match_or_create_vehicle_from_vin(raw_bytes, &source_format).await?
     };
 
     let frame_count = i64::try_from(session.frame_count()).unwrap_or(0);
@@ -567,7 +622,7 @@ async fn ingest_session_upload(
         .insert_get_id(values, diagnostic_sessions::ID)
         .await?;
 
-    Ok(Ok(IngestedSession {
+    Ok(IngestedSession {
         id: session_id,
         title,
         source_format: source_format.as_str().to_owned(),
@@ -576,7 +631,7 @@ async fn ingest_session_upload(
         raw_sha256: raw_blob.sha256,
         normalized_sha256: norm_blob.sha256,
         analysis_sha256: analysis_blob.sha256,
-    }))
+    })
 }
 
 #[derive(Debug, FromRow)]
@@ -928,6 +983,20 @@ async fn render_workbench_view(
     } else {
         web::session_sidebar_url(id)
     };
+    let dtc_base_url = if let Some(ref r) = report_row {
+        if is_shared_link {
+            web::report_dtc_url(&r.share_token)
+        } else {
+            web::session_dtc_url(id)
+        }
+    } else {
+        web::session_dtc_url(id)
+    };
+    let session_fault_codes: Vec<String> = session
+        .faults()
+        .iter()
+        .map(|f| f.code().to_owned())
+        .collect();
 
     Ok(view(
         views::SESSIONS_SHOW,
@@ -946,8 +1015,77 @@ async fn render_workbench_view(
             is_shared_link => is_shared_link,
             report_meta => report_meta,
             sidebar_base_url => sidebar_base_url,
+            dtc_base_url => dtc_base_url,
+            session_fault_codes => session_fault_codes,
         },
     ))
+}
+
+/// Evaluates a 5-character OBD-II or 7-character UDS trouble code against a
+/// session and returns matched diagnostic channels and causal frame windows
+/// (`GET /sessions/{id}/dtc?code=P0171`).
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on failure.
+pub async fn sessions_dtc(
+    RoutePath(id): RoutePath<i64>,
+    Query(query): Query<DtcQuery>,
+) -> laravel::Result<Response> {
+    let (_row, session, analysis) = load_session_and_analysis(id).await?;
+    Ok(evaluate_dtc_response(
+        &session,
+        &analysis,
+        query.code.as_deref(),
+    ))
+}
+
+/// Evaluates a trouble code against the session backing a shared report
+/// (`GET /reports/{token}/dtc?code=P0171`).
+///
+/// # Errors
+///
+/// Returns `404` if the share token does not exist or a [`laravel::Error`] on failure.
+pub async fn reports_dtc(
+    RoutePath(token): RoutePath<String>,
+    Query(query): Query<DtcQuery>,
+) -> laravel::Result<Response> {
+    let report_row = db::table(diagnostic_reports::TABLE)
+        .select([
+            diagnostic_reports::SESSION_ID,
+            diagnostic_reports::REPORT_BLOB_ID,
+            diagnostic_reports::SHARE_TOKEN,
+            diagnostic_reports::URGENCY,
+            diagnostic_reports::DEFAULT_REGISTER,
+        ])
+        .filter(col(diagnostic_reports::SHARE_TOKEN).eq(token))
+        .first::<ReportRow>()
+        .await?
+        .or_abort(404)?;
+
+    let (_row, session, analysis) = load_session_and_analysis(report_row.session_id).await?;
+    Ok(evaluate_dtc_response(
+        &session,
+        &analysis,
+        query.code.as_deref(),
+    ))
+}
+
+fn evaluate_dtc_response(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    raw_code: Option<&str>,
+) -> Response {
+    let code = raw_code.unwrap_or_default().trim();
+    match veda_core::dtc::evaluate_dtc(session, analysis, code) {
+        Some(eval) => json_response(StatusCode::OK, &eval),
+        None => json_response(
+            StatusCode::BAD_REQUEST,
+            &serde_json::json!({
+                "error": "Enter a valid 5-character OBD-II or 7-character UDS trouble code (e.g. P0171 or P0299-13)."
+            }),
+        ),
+    }
 }
 
 /// Returns viewport-aware LTTB downsampled numeric series JSON strictly for

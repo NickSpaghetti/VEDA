@@ -700,12 +700,25 @@
 
           <!-- Mode 2: Structured Builder -->
           <div id="view-builder" class="builder-wrap hidden">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
               <div>
                 <div style="font-weight:600;font-size:13px;">Structured .TC Draft Builder</div>
-                <div style="font-size:11.5px;color:var(--text-2);">Edit fields below to re-encode binary bytes and run live validation instantly.</div>
+                <div style="font-size:11.5px;color:var(--text-2);">Edit fields below or synthesize a fault recording to validate and test live.</div>
               </div>
-              <button type="button" class="primary-btn" id="btn-add-channel">Add Channel</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <select
+                  id="b-fault-synth"
+                  aria-label="Synthesize fault draft"
+                  style="border:0;border-radius:8px;background:var(--surface-inset);color:var(--text);padding:6px 10px;font-size:11.5px;"
+                >
+                  <option value="">Synthesize Fault Draft...</option>
+                  {% for f in synthetic_faults %}
+                  <option value="{{ f.code }}">{{ f.label }}</option>
+                  {% endfor %}
+                </select>
+                <button type="button" class="itab" id="btn-open-workbench" style="background:var(--surface-inset);color:var(--text);padding:6px 10px;font-size:11.5px;">Analyze in Workbench</button>
+                <button type="button" class="primary-btn" id="btn-add-channel">Add Channel</button>
+              </div>
             </div>
 
             <div class="b-grid">
@@ -1406,6 +1419,56 @@
     }
     document.getElementById("btn-dl-tc").addEventListener("click", () => downloadDraft("tc"));
     document.getElementById("btn-dl-mf4").addEventListener("click", () => downloadDraft("mf4"));
+
+    // Synthesize Fault Draft picker & one-click Analyze in Workbench
+    let activeSyntheticDtc = null;
+    const faultSynthSelect = document.getElementById("b-fault-synth");
+    if (faultSynthSelect) {
+      faultSynthSelect.addEventListener("change", async () => {
+        const code = faultSynthSelect.value;
+        if (!code) return;
+        const res = await fetch(`/inspector/fault/${encodeURIComponent(code)}`);
+        if (!res.ok) return;
+        const payload = await res.json();
+        activeSyntheticDtc = code;
+        state.payload = payload;
+        state.draft = payload.draft || null;
+        state.selectedOffset = 0;
+        state.selectedSpan = null;
+        if (state.chunkCache) state.chunkCache.clear();
+        renderAll();
+      });
+    }
+
+    const openWbBtn = document.getElementById("btn-open-workbench");
+    if (openWbBtn) {
+      openWbBtn.addEventListener("click", async () => {
+        if (!state.draft) return;
+        openWbBtn.disabled = true;
+        const origText = openWbBtn.textContent;
+        openWbBtn.textContent = "Opening...";
+        try {
+          const res = await fetch("/inspector/open-in-workbench", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              draft: state.draft,
+              dtc_code: activeSyntheticDtc,
+            }),
+          });
+          if (res.ok) {
+            const out = await res.json();
+            if (out.redirect_url) {
+              window.location.href = out.redirect_url;
+              return;
+            }
+          }
+        } finally {
+          openWbBtn.disabled = false;
+          openWbBtn.textContent = origText;
+        }
+      });
+    }
 
     // Drag & drop local file inspection (strictly in-memory)
     const dropWell = document.getElementById("insp-drop-well");

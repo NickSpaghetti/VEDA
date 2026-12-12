@@ -564,3 +564,77 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> laravel::Result<()> {
+    // 1. Synthesize a P0171 lean idle fault draft via /inspector/fault/P0171.
+    let synth: serde_json::Value = app.get("/inspector/fault/P0171").await.assert_ok().json();
+    let draft = synth.get("draft").cloned();
+    assert!(draft.is_some());
+
+    // 2. Open the draft directly in the Waveform Workbench via /inspector/open-in-workbench.
+    let opened: serde_json::Value = app
+        .post(web::INSPECTOR_OPEN_WORKBENCH)
+        .json(serde_json::json!({
+            "draft": draft,
+            "dtc_code": "P0171",
+        }))
+        .await
+        .assert_created()
+        .json();
+    let session_id = opened
+        .get("session_id")
+        .and_then(serde_json::Value::as_i64)
+        .unwrap_or(0);
+    assert!(session_id > 0);
+    let redirect_url = opened
+        .get("redirect_url")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    assert_eq!(redirect_url, format!("/sessions/{session_id}?dtc=P0171"));
+
+    // 3. Evaluate P0171 against the ingested synthetic session -> causal window matched.
+    let eval: serde_json::Value = app
+        .get(format!("{}?code=P0171", web::session_dtc_url(session_id)))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        eval.pointer("/parsed/canonical")
+            .and_then(serde_json::Value::as_str),
+        Some("P0171")
+    );
+    assert!(
+        eval.get("windows")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|w| !w.is_empty()),
+        "expected P0171 causal window on synthetic lean draft"
+    );
+
+    // 4. OEM-specific code P1128 returns subsystem channels + context note without guessing.
+    let oem: serde_json::Value = app
+        .get(format!("{}?code=P1128", web::session_dtc_url(session_id)))
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        oem.get("oem_context_note")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| s.contains("manufacturer-specific"))
+    );
+    assert!(
+        oem.get("matched_channel_ids")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|c| !c.is_empty())
+    );
+
+    // 5. Invalid code returns 400 Bad Request with actionable message.
+    app.get(format!(
+        "{}?code=NOTACODE",
+        web::session_dtc_url(session_id)
+    ))
+    .await
+    .assert_status(400);
+
+    Ok(())
+}
