@@ -4,12 +4,13 @@ members = [
     "crates/veda-core",
     "crates/veda-cli",
     "crates/veda-tui",
+    "crates/veda-web",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90.0"
+rust-version = "1.99.1"
 license = "MIT"
 repository = "https://github.com/NickSpaghetti/VEDA"
 
@@ -17,10 +18,12 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 veda-core = { path = "crates/veda-core" }
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
+laravel-rust = { version = "0.3.0", default-features = false, features = ["minijinja", "database-sqlite", "database-postgres"] }
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
 opentui = "0.9.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "macros"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

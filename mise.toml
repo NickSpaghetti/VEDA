@@ -2,7 +2,7 @@
 # Consumed by the `dev` stage of the multi-stage Dockerfile and by CI.
 
 [tools]
-rust = { version = "1.90.0", profile = "minimal", components = "clippy,rustfmt" }
+rust = { version = "1.99.1", profile = "minimal", components = "clippy,rustfmt" }
 gitleaks = "8.30.1"
 "github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
 

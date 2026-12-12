@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}VEDA{% endblock %} | Vehicle Evidence and Diagnostic Analyzer</title>
+  <style>
+    :root {
+      --bg: #1e1e1e;
+      --surface-1: #252526;
+      --surface-2: #2f2f31;
+      --surface-active: #3f638b;
+      --hairline: rgba(255, 255, 255, 0.08);
+      --text: #ffffff;
+      --text-2: #98989d;
+      --text-3: #8e8e93;
+      --accent: #0a84ff;
+      --c-trim: #cdac08;
+      --c-map: #479ec2;
+      --c-lam: #26a439;
+      --c-frp: #9647bf;
+    }
+    [data-theme="light"] {
+      --bg: #feffff;
+      --surface-1: #f5f5f7;
+      --surface-2: #eaeaee;
+      --surface-active: #abd8ff;
+      --hairline: rgba(0, 0, 0, 0.08);
+      --text: #1a1a1a;
+      --text-2: #5c5c60;
+      --text-3: #6e6e73;
+      --accent: #0869cb;
+      --c-trim: #b58900;
+      --c-map: #0869cb;
+      --c-lam: #26a439;
+      --c-frp: #9647bf;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    code, pre, .mono {
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      background: var(--surface-1);
+      border-bottom: 1px solid var(--hairline);
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      color: var(--text);
+      text-decoration: none;
+    }
+    nav {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+    }
+    nav a {
+      color: var(--text-2);
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+    nav a:hover, nav a.active { color: var(--text); }
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3rem;
+    }
+    .panel {
+      background: var(--surface-1);
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+      border-top: 1px solid var(--hairline);
+    }
+    .btn {
+      display: inline-block;
+      background: var(--accent);
+      color: #ffffff;
+      border: 0;
+      padding: 0.45rem 0.9rem;
+      font-size: 0.875rem;
+      font-weight: 600;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-ghost {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.5rem 0.6rem;
+      border-bottom: 1px solid var(--hairline);
+    }
+    th {
+      color: var(--text-2);
+      font-weight: 600;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--text-2);
+      margin-bottom: 0.25rem;
+    }
+    input, select, textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--hairline);
+      padding: 0.5rem 0.65rem;
+      font-size: 0.9rem;
+      margin-bottom: 0.85rem;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+    }
+    .muted { color: var(--text-2); }
+    .alert {
+      background: var(--surface-2);
+      border-left: 3px solid var(--c-trim);
+      padding: 0.65rem 0.9rem;
+      margin-bottom: 1rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">VEDA</a>
+    <nav>
+      <a href="/">Sessions</a>
+      <a href="/vehicles">Vehicles</a>
+      <a href="/sessions/new" class="btn">Upload Recording</a>
+      <button type="button" class="btn btn-ghost" onclick="toggleTheme()">Theme</button>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <script>
+    function toggleTheme() {
+      const root = document.documentElement;
+      const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+      root.setAttribute("data-theme", next);
+      try { localStorage.setItem("veda-theme", next); } catch (_) {}
+    }
+    try {
+      const saved = localStorage.getItem("veda-theme");
+      if (saved === "light" || saved === "dark") {
+        document.documentElement.setAttribute("data-theme", saved);
+      }
+    } catch (_) {}
+  </script>
+</body>
+</html>

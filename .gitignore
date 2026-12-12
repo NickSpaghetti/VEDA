@@ -23,5 +23,6 @@ rustc-ice-*.txt
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Never commit raw/unsanitized private recordings
+# Never commit raw/unsanitized private recordings or local web runtime storage
 fixtures/private/
+storage/

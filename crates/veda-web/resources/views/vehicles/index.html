@@ -1,0 +1,64 @@
+{% extends "veda::layout" %}
+{% block title %}Vehicles{% endblock %}
+{% block content %}
+<div class="grid-2">
+  <div class="panel">
+    <h1 style="margin:0 0 0.75rem;font-size:1.2rem;">Vehicles</h1>
+    {% if vehicles %}
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Vehicle</th>
+          <th>Protocol</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for v in vehicles %}
+        <tr>
+          <td><strong>{{ v.name }}</strong></td>
+          <td class="muted">{{ v.summary }}</td>
+          <td class="mono">{{ v.protocol }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No vehicles added yet.</p>
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <h2 style="margin:0 0 0.75rem;font-size:1.1rem;">Add Vehicle</h2>
+    {% if error %}
+    <div class="alert">{{ error }}</div>
+    {% endif %}
+    <form method="post" action="/vehicles">
+      <label for="name">Display Name (required)</label>
+      <input id="name" name="name" type="text" required maxlength="120" placeholder="Daily Driver">
+
+      <label for="year">Year</label>
+      <input id="year" name="year" type="number" min="1950" max="2035" placeholder="2018">
+
+      <label for="make">Make</label>
+      <input id="make" name="make" type="text" maxlength="80" placeholder="Honda">
+
+      <label for="model">Model</label>
+      <input id="model" name="model" type="text" maxlength="80" placeholder="Civic">
+
+      <label for="protocol">Diagnostic Protocol</label>
+      <select id="protocol" name="protocol">
+        <option value="obd2">OBD-II (CAN / ISO)</option>
+        <option value="obd1">OBD-I / Blink Code</option>
+        <option value="oem">OEM Specific</option>
+        <option value="analog">Analog / Standalone ECU</option>
+      </select>
+
+      <label for="notes">Notes</label>
+      <textarea id="notes" name="notes" rows="3" maxlength="1000"></textarea>
+
+      <button type="submit" class="btn">Save Vehicle</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

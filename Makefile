@@ -171,13 +171,19 @@ tui: ${DEV_DEP} ## Start the OpenTUI launcher (optional TUI_DATA_DIR=/path TUI_F
 		-e HOME=/tmp \
 		${IMAGE_FULL_NAME}:local-dev mise exec -- cargo run -p veda-tui$(if $(TUI_FILE), -- "$(TUI_FILE)"$(if $(TUI_REPORT), --report "$(TUI_REPORT)"),$(if $(TUI_DATA_DIR), -- /data))
 
-web: ${DEV_DEP} ## Start the Laravel Rust web app on port 8000
+web: ${DEV_DEP} ## Start the Laravel Rust web app on port 8000 (SQLite default)
+	@mkdir -p storage/app/blobs
 	@docker run --rm -it --user ${UID}:${GID} \
 		-p 8000:8000 \
 		-v $(CURDIR):/workspace \
 		$(CARGO_CACHE) \
 		-e HOME=/tmp \
-		${IMAGE_FULL_NAME}:local-dev mise exec -- cargo run -p veda-web
+		-e APP_ENV=local \
+		-e APP_URL=http://127.0.0.1:8000 \
+		-e DB_CONNECTION=sqlite \
+		-e DATABASE_URL=sqlite://storage/app/veda.sqlite?mode=rwc \
+		-e VEDA_BLOB_DIR=/workspace/storage/app/blobs \
+		${IMAGE_FULL_NAME}:local-dev sh -c 'mise exec -- cargo run -p veda-web -- migrate --force && mise exec -- cargo run -p veda-web -- serve --host 0.0.0.0 --port 8000'
 
 mcp: ${DEV_DEP} ## Run the stdio MCP server (stdout is the MCP channel; logs go to stderr)
 	@docker run --rm -i $(NAME_FLAG) --user ${UID}:${GID} \

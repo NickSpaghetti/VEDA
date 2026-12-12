@@ -1,0 +1,31 @@
+{% extends "veda::layout" %}
+{% block title %}Upload Recording{% endblock %}
+{% block content %}
+<div class="panel" style="max-width:640px;">
+  <h1 style="margin:0 0 0.35rem;font-size:1.25rem;">Upload Diagnostic Recording</h1>
+  <p class="muted" style="margin:0 0 1rem;">Supports ThinkCar / Launch .TC (LSX8/LSX9) and generic OBD-II .CSV logs. Parsed in-process via veda-core and stored as content-addressed SHA-256 blobs.</p>
+
+  {% if error %}
+  <div class="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/sessions" enctype="multipart/form-data">
+    <label for="title">Session Title (optional, defaults to filename)</label>
+    <input id="title" name="title" type="text" maxlength="160" placeholder="Cold start commute">
+
+    <label for="vehicle_id">Vehicle (optional)</label>
+    <select id="vehicle_id" name="vehicle_id">
+      <option value="">Unassigned</option>
+      {% for v in vehicles %}
+      <option value="{{ v.id }}">{{ v.name }}</option>
+      {% endfor %}
+    </select>
+
+    <label for="recording">Recording File (.tc or .csv)</label>
+    <input id="recording" name="recording" type="file" accept=".tc,.TC,.csv,.CSV" required>
+
+    <button type="submit" class="btn">Import Recording</button>
+    <a class="btn btn-ghost" href="/">Cancel</a>
+  </form>
+</div>
+{% endblock %}
