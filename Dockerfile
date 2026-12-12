@@ -72,13 +72,18 @@ RUN apt-get update \
         unzip \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/*
 
+ARG OPENTUI_SHA256_X64=1b0b60821192abe843acba8559d453c62ddfbdf11680c2cbdf6d34290039fb19
+ARG OPENTUI_SHA256_ARM64=67849b3d9486bc63e0c9713cf1df270b9f4f907c11dffe5541dc4ccd0f94811b
+
 RUN case "${TARGETARCH}" in \
-        amd64) OT_ARCH="x64" ;; \
-        arm64) OT_ARCH="arm64" ;; \
+        amd64) OT_ARCH="x64"; OT_SHA256="${OPENTUI_SHA256_X64}" ;; \
+        arm64) OT_ARCH="arm64"; OT_SHA256="${OPENTUI_SHA256_ARM64}" ;; \
         *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
+    && test -n "${OT_SHA256}" \
     && mkdir -p /opt/opentui \
     && curl -fsSL "https://github.com/anomalyco/opentui/releases/download/v${OPENTUI_VERSION}/opentui-native-v${OPENTUI_VERSION}-linux-${OT_ARCH}.zip" -o /tmp/opentui.zip \
+    && echo "${OT_SHA256}  /tmp/opentui.zip" | sha256sum -c - \
     && unzip -q /tmp/opentui.zip -d /opt/opentui \
     && rm -f /tmp/opentui.zip \
     && chmod -R a+rX /opt/opentui

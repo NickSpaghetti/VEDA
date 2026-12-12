@@ -8,11 +8,28 @@
 
 pub mod app;
 pub mod keymap;
+pub mod launcher;
 pub mod palette;
+pub mod render;
 
 #[doc(inline)]
-pub use app::{ActivePane, InputMode, Register, TuiState, build_tui, load_session_in_process};
+pub use app::{
+    ActivePane, InputMode, LayoutTier, MAX_REPORT_BYTES, MAX_SESSION_BYTES, Register, Screen,
+    TuiError, TuiState, build_tui, load_session_in_process, load_validated_report,
+};
 #[doc(inline)]
 pub use keymap::{HelpEntry, TuiAction, build_neovim_keymap, help_entries};
 #[doc(inline)]
+pub use launcher::{
+    LauncherEntry, PathSuggestion, apply_bash_tab, common_prefix, expand_tilde,
+    list_launcher_entries, suggest_paths,
+};
+#[doc(inline)]
 pub use palette::Palette;
+#[doc(inline)]
+pub use render::{
+    BinView, CHART_ROWS, ChannelChart, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart,
+    channel_peak_frame, default_channel_index, format_elapsed_ms, initial_cursor_frame,
+    nice_axis_bounds, render_diagnostic_bins, render_findings, resolve_view_window,
+    sample_window_buckets, sanitize_for_terminal, scroll_window,
+};

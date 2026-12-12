@@ -1,9 +1,9 @@
 //! Centralized Neovim-style keybinding layer shared across every TUI screen.
 //!
 //! Wraps `opentui::keymap` so navigation (`h`/`j`/`k`/`l`, `gg`/`G`,
-//! `ctrl+d`/`ctrl+u`, `tab`/`shift+tab`), actions (`/`, `r`, `enter`, `?`,
-//! `:help`, `<leader>h`, `esc`, `q`), and the `?` help overlay stay identical
-//! across all panes and views.
+//! `ctrl+d`/`ctrl+u`, `tab`/`shift+tab`), actions (`/`, `r`, `b`, `enter`,
+//! `<leader>o`, `?`, `:help`, `<leader>h`, `esc`, `q`), and the `?` help
+//! overlay stay identical across all panes and views.
 
 use std::rc::Rc;
 
@@ -16,10 +16,26 @@ pub enum TuiAction {
     MoveDown,
     /// Move selection up (`k` / `up`).
     MoveUp,
-    /// Scrub frame cursor left (`h` / `left`).
+    /// Scrub cursor left by one visual column (`h` / `left`).
     FramePrev,
-    /// Scrub frame cursor right (`l` / `right`).
+    /// Scrub cursor right by one visual column (`l` / `right`).
     FrameNext,
+    /// Fine-scrub cursor left by exactly 1 frame (`,`).
+    FramePrevFine,
+    /// Fine-scrub cursor right by exactly 1 frame (`.`).
+    FrameNextFine,
+    /// Coarse scrub frame cursor left (`H` / `shift+left`).
+    FramePrevFast,
+    /// Coarse scrub frame cursor right (`L` / `shift+right`).
+    FrameNextFast,
+    /// Zoom chart time window in (`+` / `=`).
+    ZoomIn,
+    /// Zoom chart time window out (`-`).
+    ZoomOut,
+    /// Reset chart zoom to full recording (`0`).
+    ZoomReset,
+    /// Jump cursor to the selected channel's peak value (`p`).
+    JumpPeak,
     /// Jump to first row (`gg`).
     JumpTop,
     /// Jump to last row (`G`).
@@ -32,15 +48,27 @@ pub enum TuiAction {
     NextPane,
     /// Focus previous pane (`shift+tab`).
     PrevPane,
-    /// Enter `/` channel filter mode.
+    /// Jump directly to `[1]` Channels pane (`1`).
+    FocusChannels,
+    /// Jump directly to `[2]` Graph pane (`2`).
+    FocusChart,
+    /// Jump directly to `[3]` Bins pane (`3`).
+    FocusBins,
+    /// Jump directly to `[4]` Summary/Findings pane (`4`).
+    FocusFindings,
+    /// Enter `/` filter mode.
     EnterFilter,
-    /// Enter `:` ex-command mode (supports `:help` and `:q`).
+    /// Enter `:` ex-command mode (`:help`, `:open`, `:q`).
     EnterCommand,
     /// Toggle Plain English and Shop Tech register (`r`).
     ToggleRegister,
+    /// Cycle diagnostic bin table (`b`: Airflow / MAP / RPM).
+    CycleBinView,
+    /// Open the interactive session launcher and file picker (`<Space>o` / `:open`).
+    OpenLauncher,
     /// Toggle the `?` / `:help` / `<leader>h` keybinding overlay.
     ToggleHelp,
-    /// Confirm or jump to the selected item (`enter`).
+    /// Confirm selection, open file/dir, or jump to finding evidence (`enter`).
     Confirm,
     /// Close active overlay or exit filter/command mode (`esc`).
     Escape,
@@ -51,6 +79,8 @@ pub enum TuiAction {
 /// Static help entry rendered inside the `?` / `:help` overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelpEntry {
+    /// Section heading (`Navigate`, `Graph & Zoom`, `Files & Reports`).
+    pub group: &'static str,
     /// Key chord or sequence shown on the left.
     pub keys: &'static str,
     /// Short description shown on the right.
@@ -62,48 +92,69 @@ pub struct HelpEntry {
 pub const fn help_entries() -> &'static [HelpEntry] {
     &[
         HelpEntry {
-            keys: "j / k",
-            description: "Move channel selection down / up",
+            group: "Navigate",
+            keys: "↑ / ↓  (j / k)",
+            description: "Move selection (wraps top <-> bottom)",
         },
         HelpEntry {
-            keys: "h / l",
-            description: "Scrub frame cursor backward / forward",
+            group: "Navigate",
+            keys: "gg / G / Ctrl-d / u",
+            description: "Jump first / last / half-page",
         },
         HelpEntry {
-            keys: "gg / G",
-            description: "Jump to first / last channel",
+            group: "Navigate",
+            keys: "Tab / 1-4 / click",
+            description: "Switch active pane (Channels / Graph / Bins / Report)",
         },
         HelpEntry {
-            keys: "Ctrl-d / Ctrl-u",
-            description: "Jump down / up half page",
-        },
-        HelpEntry {
-            keys: "Tab / Shift-Tab",
-            description: "Switch active pane",
-        },
-        HelpEntry {
+            group: "Navigate",
             keys: "/",
-            description: "Filter channels by name",
+            description: "Filter channels or type path (+ Tab autocomplete)",
         },
         HelpEntry {
+            group: "Graph & Zoom",
+            keys: "← / →  (h / l)",
+            description: "Scrub time cursor 1 column (, / . for 1 exact frame)",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "Shift+←/→  (H / L)",
+            description: "Fast-scrub 10% of visible time window",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "+ / - / 0",
+            description: "Zoom graph time window in / out / reset",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "p",
+            description: "Jump cursor straight to selected channel peak",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "b",
+            description: "Cycle bin table (Airflow / MAP / RPM)",
+        },
+        HelpEntry {
+            group: "Files & Reports",
             keys: "r",
             description: "Toggle Plain English / Shop Tech register",
         },
         HelpEntry {
+            group: "Files & Reports",
             keys: "Enter",
-            description: "Jump to evidence window",
+            description: "Open file/dir or jump to finding evidence on graph",
         },
         HelpEntry {
-            keys: "? / :help / <Space>h",
-            description: "Toggle this keybinding help overlay",
+            group: "Files & Reports",
+            keys: "o / <Space>o / :open",
+            description: "Open file or verified report.json launcher",
         },
         HelpEntry {
-            keys: "Esc",
-            description: "Close overlay or exit filter/command mode",
-        },
-        HelpEntry {
-            keys: "q / :q",
-            description: "Quit VEDA TUI",
+            group: "Files & Reports",
+            keys: "? / Esc / q",
+            description: "Toggle help / close overlay / quit",
         },
     ]
 }
@@ -115,7 +166,7 @@ where
     F: Fn(TuiAction) + 'static,
 {
     let keymap = Keymap::<u32>::new();
-    let _ = keymap.register_token("leader", "space");
+    keymap.register_token("leader", "space").forget();
 
     let handler: Rc<dyn Fn(TuiAction)> = Rc::new(on_action);
 
@@ -126,15 +177,30 @@ where
         ("nav.up", "k", TuiAction::MoveUp),
         ("nav.left", "h", TuiAction::FramePrev),
         ("nav.right", "l", TuiAction::FrameNext),
+        ("nav.left_fine", ",", TuiAction::FramePrevFine),
+        ("nav.right_fine", ".", TuiAction::FrameNextFine),
+        ("nav.left_fast", "shift+h", TuiAction::FramePrevFast),
+        ("nav.right_fast", "shift+l", TuiAction::FrameNextFast),
+        ("chart.zoom_in", "+", TuiAction::ZoomIn),
+        ("chart.zoom_in_eq", "=", TuiAction::ZoomIn),
+        ("chart.zoom_out", "-", TuiAction::ZoomOut),
+        ("chart.zoom_reset", "0", TuiAction::ZoomReset),
+        ("chart.jump_peak", "p", TuiAction::JumpPeak),
         ("nav.top", "gg", TuiAction::JumpTop),
         ("nav.bottom", "shift+g", TuiAction::JumpBottom),
         ("nav.page_down", "ctrl+d", TuiAction::PageDown),
         ("nav.page_up", "ctrl+u", TuiAction::PageUp),
         ("pane.next", "tab", TuiAction::NextPane),
         ("pane.prev", "shift+tab", TuiAction::PrevPane),
+        ("pane.channels", "1", TuiAction::FocusChannels),
+        ("pane.chart", "2", TuiAction::FocusChart),
+        ("pane.bins", "3", TuiAction::FocusBins),
+        ("pane.findings", "4", TuiAction::FocusFindings),
         ("mode.filter", "/", TuiAction::EnterFilter),
         ("mode.command", ":", TuiAction::EnterCommand),
         ("view.register", "r", TuiAction::ToggleRegister),
+        ("view.bins", "b", TuiAction::CycleBinView),
+        ("view.launcher", "<leader>o", TuiAction::OpenLauncher),
         ("view.help", "?", TuiAction::ToggleHelp),
         ("view.help_leader", "<leader>h", TuiAction::ToggleHelp),
         ("action.confirm", "return", TuiAction::Confirm),
@@ -152,12 +218,14 @@ where
             .binding(Binding::new(key_seq).cmd(cmd_name));
     }
 
-    // Arrow-key fallbacks bound to the same navigation commands.
     layer = layer
         .binding(Binding::new("down").cmd("nav.down"))
         .binding(Binding::new("up").cmd("nav.up"))
         .binding(Binding::new("left").cmd("nav.left"))
-        .binding(Binding::new("right").cmd("nav.right"));
+        .binding(Binding::new("right").cmd("nav.right"))
+        .binding(Binding::new("shift+left").cmd("nav.left_fast"))
+        .binding(Binding::new("shift+right").cmd("nav.right_fast"))
+        .binding(Binding::new("o").cmd("view.launcher"));
 
     keymap.set_data("mode", "normal");
     keymap.register_layer(layer).forget();
