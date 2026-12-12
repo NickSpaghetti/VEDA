@@ -11,6 +11,7 @@
 pub mod blobs;
 pub mod charts;
 pub mod handlers;
+pub mod inspector;
 pub mod realtime;
 pub mod telemetry;
 pub mod testing;
@@ -42,6 +43,15 @@ fn web_routes(route: &mut Router) {
     route.get("/reports/{token}", handlers::reports_show);
     route.get("/reports/{token}/sidebar", handlers::reports_sidebar);
     route.get("/ws/sessions/{id}/reports", handlers::ws_session_reports);
+    route.get("/inspector", inspector::inspector_index);
+    route.get("/inspector/preset/{name}", inspector::inspector_preset);
+    route.post("/inspector/inspect", inspector::inspector_inspect);
+    route.post("/inspector/build", inspector::inspector_build);
+    route.get("/sessions/{id}/inspector", inspector::session_inspector);
+    route.get(
+        "/sessions/{id}/inspector/slice",
+        inspector::session_inspector_slice,
+    );
 }
 
 fn data_api_routes(route: &mut Router) {

@@ -419,3 +419,76 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn binary_inspector_playground_and_session_inspection_work(
+    app: Application,
+) -> laravel::Result<()> {
+    // 1. Standalone /inspector renders the matte Floating Islands playground.
+    app.get("/inspector")
+        .await
+        .assert_ok()
+        .assert_see("Binary Inspector")
+        .assert_see("Live Validator")
+        .assert_see("Structured Builder");
+
+    // 2. Built-in presets return valid JSON payloads with diagnostics/quick-fixes.
+    let corrupt = app.get("/inspector/preset/corrupt").await;
+    corrupt.assert_ok();
+    let corrupt_json = corrupt.json();
+    assert_eq!(corrupt_json["report"]["valid"].as_bool(), Some(false));
+    assert!(
+        corrupt_json["report"]["diagnostics"]
+            .as_array()
+            .is_some_and(|arr| !arr.is_empty())
+    );
+
+    // 3. Structured Builder builds a downloadable .tc and .mf4 file cleanly.
+    let spec = veda_core::inspect::TcDraftSpec::starter_valid();
+    let built = app
+        .post("/inspector/build")
+        .json(serde_json::json!({ "draft": spec, "format": "tc", "download": false }))
+        .await;
+    built.assert_ok();
+    assert_eq!(built.json()["report"]["valid"].as_bool(), Some(true));
+
+    let dl_mf4 = app
+        .post("/inspector/build")
+        .json(serde_json::json!({ "draft": spec, "format": "mf4", "download": true }))
+        .await;
+    dl_mf4.assert_ok().assert_download("veda_draft.mf4");
+
+    // 4. Per-session inspector works for both raw .TC and exported .MF4 + windowed slicing.
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let created = app
+        .post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .form([("title", "Inspector Session")])
+        .await;
+    created.assert_created();
+    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+
+    app.get(format!("/sessions/{session_id}/inspector"))
+        .await
+        .assert_ok()
+        .assert_see("sample_lsx9.tc")
+        .assert_see("Parsed Structure");
+
+    app.get(format!("/sessions/{session_id}/inspector?format=mf4"))
+        .await
+        .assert_ok()
+        .assert_see("ASAM MDF4");
+
+    let slice = app
+        .get(format!(
+            "/sessions/{session_id}/inspector/slice?offset=0&len=64"
+        ))
+        .await;
+    slice.assert_ok();
+    assert_eq!(slice.json()["bytes"].as_array().map(Vec::len), Some(64));
+
+    Ok(())
+}

@@ -651,6 +651,10 @@
         <span class="wb-status-dot is-{{ report_meta.urgency_code }}" id="wb-urgency-dot"></span>
         <span id="wb-urgency-label">{{ report_meta.urgency_label }}</span>
       </span>
+      {% else %}
+      <a class="btn btn-ghost" href="/">Sessions</a>
+      {% endif %}
+      <a class="btn btn-ghost" href="/sessions/{{ session.id }}/inspector">Inspector</a>
       <div class="wb-register-seg" role="group" aria-label="Report reading register">
         <button
           type="button"
@@ -669,9 +673,6 @@
           onclick="window.vedaWorkbench && window.vedaWorkbench.setRegister('technical', this)"
         >Shop Tech</button>
       </div>
-      {% else %}
-      <a class="btn btn-ghost" href="/">Sessions</a>
-      {% endif %}
       <button type="button" class="btn btn-ghost" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
       <button type="button" class="btn btn-ghost" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
       <details class="wb-export-menu">
