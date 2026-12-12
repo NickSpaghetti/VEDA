@@ -9,6 +9,7 @@
 //! general-purpose JSON CRUD API for the UI.
 
 pub mod blobs;
+pub mod charts;
 pub mod handlers;
 pub mod testing;
 
@@ -23,12 +24,18 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 
 fn web_routes(route: &mut Router) {
     route.get("/health", handlers::health);
+    route.get("/assets/uplot.min.js", handlers::asset_uplot_js);
+    route.get("/assets/uplot.min.css", handlers::asset_uplot_css);
+    route.get("/assets/htmx.min.js", handlers::asset_htmx_js);
     route.get("/", handlers::home);
     route.get("/vehicles", handlers::vehicles_index);
     route.post("/vehicles", handlers::vehicles_store);
     route.get("/sessions/new", handlers::sessions_new);
     route.post("/sessions", handlers::sessions_store);
     route.get("/sessions/{id}", handlers::sessions_show);
+    route.get("/sessions/{id}/series", handlers::sessions_series);
+    route.get("/sessions/{id}/bins", handlers::sessions_bins);
+    route.get("/sessions/{id}/sidebar", handlers::sessions_sidebar);
     route.get("/sessions/{id}/export/{format}", handlers::sessions_export);
 }
 
