@@ -57,9 +57,13 @@ jobs:
         with:
           context: .
           target: prod
-          load: false
+          load: true
+          tags: ghcr.io/nickspaghetti/veda:local
           build-args: |
             APP_VERSION=${{ github.sha }}
             USER_UID=1000
             USER_GID=1000
           cache-from: type=gha
+
+      - name: Run constrained prod container performance gate (64m RAM, 0.5 CPU, p95 < 50ms)
+        run: ./scripts/perf-gate.sh

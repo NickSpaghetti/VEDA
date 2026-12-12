@@ -58,6 +58,7 @@ DOCKER_RUN := docker run --rm $(NAME_FLAG) --user ${UID}:${GID} \
 	build build-base build-dev build-stage clean remove which-image \
 	shell shell-base shell-dev shell-build shell-prod run \
 	compile test lint fmt fmt-check audit scan secrets-check no-regex ci \
+	contracts-generate contracts-check aspire-up aspire-down perf-gate e2e lighthouse \
 	tui web mcp design-up design-down aspire-up aspire-down \
 	install-hooks push release-image release
 
@@ -162,6 +163,30 @@ contracts-check: ${DEV_DEP} ## Fail if checked-in schemas/ contracts have drifte
 	@$(DOCKER_RUN) mise exec -- cargo run -q -p veda-cli -- contracts check --dir schemas
 
 ci: no-regex contracts-check fmt-check lint test audit ## Run the full local CI verification suite
+
+##@ Observability & Performance Gates
+
+perf-gate: build ## Verify prod container under --memory=64m --cpus=0.5 (VmHWM <= 48MB, oha p95 < 50ms)
+	@./scripts/perf-gate.sh
+
+e2e: build ## Run Playwright desktop and mobile E2E tests in Docker against the prod container
+	@DATA_DIR=$$(mktemp -d /tmp/veda-e2e-XXXXXX); \
+	mkdir -p "$$DATA_DIR/blobs"; touch "$$DATA_DIR/veda.sqlite"; chmod -R a+rwX "$$DATA_DIR"; \
+	docker run --rm -v "$$DATA_DIR:/data" -e APP_ENV=local -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local migrate --force; \
+	CID=$$(docker run -d --rm --memory=64m --cpus=0.5 -p 127.0.0.1:18082:8000 -v "$$DATA_DIR:/data" -e APP_ENV=local -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e SESSION_DRIVER=memory -e CACHE_STORE=memory -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local serve --host 0.0.0.0 --port 8000); \
+	trap "docker stop $$CID >/dev/null 2>&1 || true; rm -rf $$DATA_DIR" EXIT; \
+	for _ in $$(seq 1 40); do curl -fsS http://127.0.0.1:18082/health >/dev/null 2>&1 && break; sleep 0.25; done; \
+	docker run --rm --network host -v "$(CURDIR):/work" -w /work/e2e -e VEDA_BASE_URL=http://127.0.0.1:18082 mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'npm install --no-audit --no-fund && npx playwright test'
+
+lighthouse: build ## Run Lighthouse CI mobile audit (performance >= 95, CLS = 0) against the prod container
+	@DATA_DIR=$$(mktemp -d /tmp/veda-lhci-XXXXXX); \
+	mkdir -p "$$DATA_DIR/blobs"; touch "$$DATA_DIR/veda.sqlite"; chmod -R a+rwX "$$DATA_DIR"; \
+	docker run --rm -v "$$DATA_DIR:/data" -e APP_ENV=local -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local migrate --force; \
+	CID=$$(docker run -d --rm --memory=64m --cpus=0.5 -p 127.0.0.1:18083:8000 -v "$$DATA_DIR:/data" -e APP_ENV=local -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e SESSION_DRIVER=memory -e CACHE_STORE=memory -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local serve --host 0.0.0.0 --port 8000); \
+	trap "docker stop $$CID >/dev/null 2>&1 || true; rm -rf $$DATA_DIR" EXIT; \
+	for _ in $$(seq 1 40); do curl -fsS http://127.0.0.1:18083/health >/dev/null 2>&1 && break; sleep 0.25; done; \
+	curl -fsS -X POST http://127.0.0.1:18083/api/v1/sessions -F "title=LHCI Session" -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" >/dev/null; \
+	docker run --rm --network host -v "$(CURDIR)/e2e:/work" -w /work mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'npx --yes @lhci/cli@0.14.0 autorun --config=lighthouserc.json --collect.url=http://127.0.0.1:18083/ --collect.url=http://127.0.0.1:18083/sessions/1'
 
 ##@ Applications
 

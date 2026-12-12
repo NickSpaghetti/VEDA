@@ -26,13 +26,16 @@ services:
     pids_limit: 256
 
   aspire-dashboard:
-    profiles: ["aspire"]
+    profiles: ["aspire", "app"]
     image: mcr.microsoft.com/dotnet/aspire-dashboard@sha256:e2b7cf9a4ead932de46c6fa2a289c7d6159cfcf06a51aa65f38253a8fae75407
     environment:
       DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "true"
+      DOTNET_DASHBOARD_OTLP_ENDPOINT_URL: "http://0.0.0.0:18889"
+      DOTNET_DASHBOARD_OTLP_HTTP_ENDPOINT_URL: "http://0.0.0.0:18890"
     ports:
       - "127.0.0.1:18888:18888"
       - "127.0.0.1:4317:18889"
+      - "127.0.0.1:4318:18890"
     read_only: true
     tmpfs:
       - /tmp
@@ -41,5 +44,35 @@ services:
     mem_limit: 256m
     pids_limit: 128
 
+  veda-web:
+    profiles: ["app"]
+    build:
+      context: .
+      target: prod
+    depends_on:
+      - aspire-dashboard
+    environment:
+      APP_ENV: "local"
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8000"
+      APP_KEY: "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      DB_CONNECTION: "sqlite"
+      DATABASE_URL: "sqlite:///data/veda.sqlite"
+      VEDA_BLOB_DIR: "/data/blobs"
+      SESSION_DRIVER: "memory"
+      CACHE_STORE: "memory"
+      OTEL_SERVICE_NAME: "veda-web"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://aspire-dashboard:18890"
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - veda_app_data:/data
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.5
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+
 volumes:
   veda_open_design_data:
+  veda_app_data:

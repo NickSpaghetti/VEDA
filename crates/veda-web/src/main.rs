@@ -5,5 +5,6 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    let _telemetry = veda_web::telemetry::init_from_env();
     veda_web::configure().run()
 }
