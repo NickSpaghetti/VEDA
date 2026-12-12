@@ -119,11 +119,43 @@ ENV VEDA_VERSION=${APP_VERSION}
 
 WORKDIR /src
 COPY --chown=${USER_UID}:${USER_GID} Cargo.toml Cargo.lock ./
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-core/Cargo.toml crates/veda-core/Cargo.toml
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-cli/Cargo.toml crates/veda-cli/Cargo.toml
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-tui/Cargo.toml crates/veda-tui/Cargo.toml
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/Cargo.toml crates/veda-web/Cargo.toml
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/build.rs crates/veda-web/build.rs
+
+# Pre-compile all workspace dependencies into a cacheable Docker layer so CI
+# (`cache-to: type=gha`) only recompiles the 4 VEDA crates on source edits.
+RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
+    --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
+    mkdir -p \
+        crates/veda-core/src \
+        crates/veda-cli/src \
+        crates/veda-tui/src \
+        crates/veda-web/src \
+        crates/veda-web/database/migrations \
+        crates/veda-web/resources/views \
+    && printf 'pub fn _stub() {}\n' > crates/veda-core/src/lib.rs \
+    && printf 'fn main() {}\n' > crates/veda-cli/src/main.rs \
+    && printf 'pub fn _stub() {}\n' > crates/veda-tui/src/lib.rs \
+    && printf 'fn main() {}\n' > crates/veda-tui/src/main.rs \
+    && printf 'pub fn _stub() {}\n' > crates/veda-web/src/lib.rs \
+    && printf 'fn main() {}\n' > crates/veda-web/src/main.rs \
+    && cargo build --workspace --release \
+    && rm -rf \
+        crates/veda-core/src \
+        crates/veda-cli/src \
+        crates/veda-tui/src \
+        crates/veda-web/src \
+        target/release/.fingerprint/veda-* \
+        target/release/deps/libveda_* \
+        target/release/deps/veda*
+
 COPY --chown=${USER_UID}:${USER_GID} crates/ ./crates/
 
 RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
     --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
-    --mount=type=cache,id=veda-target-release,target=/src/target,uid=${USER_UID},gid=${USER_GID} \
     cargo build --workspace --release \
     && mkdir -p /src/out \
     && cp /src/target/release/veda /src/target/release/veda-tui /src/target/release/veda-web /src/out/

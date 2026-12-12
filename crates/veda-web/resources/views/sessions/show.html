@@ -765,8 +765,10 @@
     position: relative;
   }
   .uplot .u-legend { display: none; }
-  .wb-lane .u-cursor-pt { opacity: 0; }
-  .wb-lane:hover .u-cursor-pt { opacity: 1; }
+  .wb-lane .u-cursor-pt,
+  .wb-lane .u-cursor-x { opacity: 0; }
+  .wb-lane:hover .u-cursor-pt,
+  .wb-lane:hover .u-cursor-x { opacity: 1; }
   .wb-footer {
     display: grid;
     grid-template-columns: 336px minmax(0, 1fr);
@@ -1033,6 +1035,7 @@
           <div style="display:flex;align-items:center;gap:4px;" class="mono">
             <button type="button" class="wb-itab is-active" id="wb-spec-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleSpecBands()">Spec Bands: ON</button>
             <button type="button" class="wb-itab" id="wb-map-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleMapMode()">MAP: Abs</button>
+            <button type="button" class="wb-itab" id="wb-xmode-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleXMode()">X: Time</button>
             <button type="button" class="wb-itab" id="wb-win-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.cycleWindowMode()">Window: Brackets</button>
             <button type="button" class="wb-itab" id="wb-hud-toggle" onclick="window.vedaWorkbench && window.vedaWorkbench.toggleHud()">HUD: On</button>
             <button type="button" class="wb-itab" id="wb-reset-zoom" onclick="window.vedaWorkbench && window.vedaWorkbench.resetZoom()">Reset Zoom</button>
@@ -1236,17 +1239,46 @@
     rulerEl.innerHTML = parts.join("");
   }
 
+  function hasLargeTimeGap(p) {
+    if (!p || !p.timestamps_s || p.timestamps_s.length < 2) return false;
+    for (let i = 1; i < p.timestamps_s.length; i++) {
+      if (p.timestamps_s[i] - p.timestamps_s[i - 1] > 30) return true;
+    }
+    return false;
+  }
+
+  function effectiveXMode(p) {
+    if (state.xMode === "frames" || state.xMode === "time") return state.xMode;
+    return hasLargeTimeGap(p) ? "frames" : "time";
+  }
+
+  function activeXValues(p) {
+    return effectiveXMode(p) === "frames" ? p.frames : p.timestamps_s;
+  }
+
+  function syncXModeButton(p) {
+    const btn = document.getElementById("wb-xmode-toggle");
+    if (!btn) return;
+    const mode = effectiveXMode(p);
+    btn.textContent = mode === "frames" ? "X: Frames" : "X: Time";
+  }
+
   function renderRegions() {
     const p = state.payload;
     regionsBarEl.innerHTML = "";
-    if (!p || p.timestamps_s.length < 2) return;
-    const xMin = p.timestamps_s[0];
-    const xMax = p.timestamps_s[p.timestamps_s.length - 1];
+    if (!p || p.frames.length < 2) return;
+    syncXModeButton(p);
+    const useFrames = effectiveXMode(p) === "frames";
+    const xVals = activeXValues(p);
+    const xMin = xVals[0];
+    const xMax = xVals[xVals.length - 1];
     const span = Math.max(0.001, xMax - xMin);
     for (const r of p.regions) {
-      if (r.end_s < xMin || r.start_s > xMax) continue;
-      const leftPct = Math.max(0, ((r.start_s - xMin) / span) * 100);
-      const rightPct = Math.min(100, ((r.end_s - xMin) / span) * 100);
+      const rStart = useFrames ? r.start_frame : r.start_s;
+      const rEnd = useFrames ? r.end_frame : r.end_s;
+      if (rEnd < xMin || rStart > xMax) continue;
+      const leftPct = Math.max(0, ((rStart - xMin) / span) * 100);
+      const rightPct = Math.min(100, ((rEnd - xMin) / span) * 100);
       const widthPct = Math.max(4.5, rightPct - leftPct);
       const btn = document.createElement("button");
       btn.type = "button";
@@ -1267,14 +1299,15 @@
     const p = state.payload;
     const w = state.selectedWindow;
     if (!p || !w || p.frames.length === 0) return null;
-    let sTime = null;
-    let eTime = null;
+    const xVals = activeXValues(p);
+    let sVal = null;
+    let eVal = null;
     for (let i = 0; i < p.frames.length; i++) {
-      if (sTime === null && p.frames[i] >= w.startFrame) sTime = p.timestamps_s[i];
-      if (p.frames[i] <= w.endFrame) eTime = p.timestamps_s[i];
+      if (sVal === null && p.frames[i] >= w.startFrame) sVal = xVals[i];
+      if (p.frames[i] <= w.endFrame) eVal = xVals[i];
     }
-    if (sTime === null || eTime === null || eTime < sTime) return null;
-    return [sTime, eTime];
+    if (sVal === null || eVal === null || eVal < sVal) return null;
+    return [sVal, eVal];
   }
 
   function updateCursorMeters(idx) {
@@ -1462,13 +1495,14 @@
     hudEl.classList.toggle("is-pinned", Boolean(isPinned));
 
     // Position HUD cleanly beside the crosshair, auto-flipping left near right edge.
-    const xMin = p.timestamps_s[0];
-    const xMax = p.timestamps_s[p.timestamps_s.length - 1];
+    const xVals = activeXValues(p);
+    const xMin = xVals[0];
+    const xMax = xVals[xVals.length - 1];
     const span = Math.max(0.001, xMax - xMin);
     const colW = chartsColEl.clientWidth || 900;
     const plotLeft = 46;
     const plotW = Math.max(100, colW - plotLeft - 12);
-    const xPosCss = plotLeft + ((p.timestamps_s[idx] - xMin) / span) * plotW;
+    const xPosCss = plotLeft + ((xVals[idx] - xMin) / span) * plotW;
     const hudW = hudEl.offsetWidth || 236;
     const preferRight = xPosCss + 14 + hudW < colW - 12;
     const left = preferRight ? xPosCss + 14 : Math.max(plotLeft + 8, xPosCss - hudW - 14);
@@ -1713,9 +1747,14 @@
                 }
               }
 
-              // Pinned oscilloscope crosshair line + sample dot across all lanes.
-              if (state.pinnedIdx !== null && state.pinnedIdx < p.timestamps_s.length) {
-                const px = u.valToPos(p.timestamps_s[state.pinnedIdx], "x", true);
+              // Pinned oscilloscope crosshair line + sample dot strictly on the pinned lane.
+              const xValsDraw = activeXValues(p);
+              if (
+                state.pinnedIdx !== null &&
+                state.pinnedIdx < xValsDraw.length &&
+                (state.pinnedLaneIdx === null || state.pinnedLaneIdx === laneIdx)
+              ) {
+                const px = u.valToPos(xValsDraw[state.pinnedIdx], "x", true);
                 if (px >= left && px <= left + width) {
                   ctx.strokeStyle = cursorColor;
                   ctx.lineWidth = 1.25;
@@ -1725,11 +1764,7 @@
                   ctx.stroke();
 
                   const sampleVal = lane.values[state.pinnedIdx];
-                  if (
-                    sampleVal !== null &&
-                    sampleVal !== undefined &&
-                    (state.pinnedLaneIdx === null || state.pinnedLaneIdx === laneIdx)
-                  ) {
+                  if (sampleVal !== null && sampleVal !== undefined) {
                     const py = u.valToPos(sampleVal, "y", true);
                     ctx.fillStyle = traceColor;
                     ctx.strokeStyle = cssVar("--cursor-ring");
@@ -1772,7 +1807,8 @@
         },
       };
 
-      const plot = new uPlot(opts, [p.timestamps_s, lane.values], plotHost);
+      const xVals = activeXValues(p);
+      const plot = new uPlot(opts, [xVals, lane.values], plotHost);
       let downX = 0;
       plotHost.addEventListener("pointerdown", (e) => {
         if (e.button === 0) downX = e.clientX;
@@ -1782,8 +1818,8 @@
         const idx = plot.cursor.idx;
         if (idx === null || idx === undefined) return;
         if (state.pinnedIdx !== null && state.pinnedLaneIdx === laneIdx) {
-          const pinX = plot.valToPos(p.timestamps_s[state.pinnedIdx], "x");
-          const curX = plot.valToPos(p.timestamps_s[idx], "x");
+          const pinX = plot.valToPos(xVals[state.pinnedIdx], "x");
+          const curX = plot.valToPos(xVals[idx], "x");
           if (state.pinnedIdx === idx || Math.abs(pinX - curX) <= 14) {
             setPinnedIdx(null);
             return;
@@ -1813,13 +1849,14 @@
   function zoomToSeconds(s0, s1) {
     const p = state.payload;
     if (!p || p.frames.length < 2) return;
+    const xVals = activeXValues(p);
     let startF = p.view_start_frame;
     let endF = p.view_end_frame;
-    for (let i = 0; i < p.timestamps_s.length; i++) {
-      if (p.timestamps_s[i] >= s0) { startF = p.frames[i]; break; }
+    for (let i = 0; i < xVals.length; i++) {
+      if (xVals[i] >= s0) { startF = p.frames[i]; break; }
     }
-    for (let i = p.timestamps_s.length - 1; i >= 0; i--) {
-      if (p.timestamps_s[i] <= s1) { endF = p.frames[i]; break; }
+    for (let i = xVals.length - 1; i >= 0; i--) {
+      if (xVals[i] <= s1) { endF = p.frames[i]; break; }
     }
     if (endF > startF + 2) {
       state.viewStart = startF;
@@ -2175,6 +2212,12 @@
         });
       }
       fetchSeries();
+    },
+    toggleXMode() {
+      const cur = effectiveXMode(state.payload);
+      state.xMode = cur === "frames" ? "time" : "frames";
+      syncXModeButton(state.payload);
+      renderAll();
     },
     cycleWindowMode() {
       const order = ["brackets", "wash", "off"];
