@@ -13,9 +13,9 @@ VEDA grounds both `crates/veda-web` and `crates/veda-tui` in open accessibility 
 
 - **Tonal borderless instrument chrome**: Separate panels, active tabs, and selected findings through subtle luminance shifts instead of thin borders around controls. Avoid floating cards and pill badges. Keep sidebar text and table values neutral except for the single flagged anomaly value and status dot.
 - **Monospace alignment**: Use monospace `tabular-nums` for every numeric reading, frame index, timestamp, and unit so values align vertically and never jitter while scrubbing.
-- **Unified palette across `crates/veda-web` and `crates/veda-tui`**:
-  - **Studio Dark (default)**: `--bg: #111113`, `--surface-1: #17171a`, `--surface-2: #202024`, `--surface-active: #2c2c33`, `--hairline: rgba(255, 255, 255, 0.06)`, `--text: #e8e8ec`, `--text-2: #9898a3`, `--text-3: #64646f`. Desaturated traces: `--c-trim: #cfa058`, `--c-map: #6e9fc2`, `--c-lam: #63a38a`, `--c-frp: #a8829b`.
-  - **Studio Light (daylight and print)**: `--bg: #f4f3ef`, `--surface-1: #ebe9e3`, `--surface-2: #e1dfd7`, `--surface-active: #d4d1c7`, `--hairline: rgba(28, 28, 26, 0.09)`, `--text: #1c1c1a`, `--text-2: #57564f`, `--text-3: #828077`. High-contrast traces: `--c-trim: #b85d19`, `--c-map: #2b6791`, `--c-lam: #2a7558`, `--c-frp: #854f70`.
+- **Ghostty Apple System Colors (Dark default and Light mode)** shared across `crates/veda-web` (`:root` CSS custom properties) and `crates/veda-tui` (`Palette` struct):
+  - **Apple Dark (default)**: `--bg: #1e1e1e`, `--surface-1: #252526`, `--surface-2: #2f2f31`, `--surface-active: #3f638b`, `--hairline: rgba(255, 255, 255, 0.08)`, `--text: #ffffff`, `--text-2: #98989d`, `--text-3: #6e6e73`, `--accent: #0a84ff`. Calm traces: `--c-trim: #cdac08`, `--c-map: #479ec2`, `--c-lam: #26a439`, `--c-frp: #9647bf`.
+  - **Apple Light (daylight and print)**: `--bg: #feffff`, `--surface-1: #f5f5f7`, `--surface-2: #eaeaee`, `--surface-active: #abd8ff`, `--hairline: rgba(0, 0, 0, 0.08)`, `--text: #1a1a1a`, `--text-2: #5c5c60`, `--text-3: #8e8e93`, `--accent: #0869cb`. High-contrast traces: `--c-trim: #b58900`, `--c-map: #0869cb`, `--c-lam: #26a439`, `--c-frp: #9647bf`.
 - **Never encode meaning with color alone**: Always pair urgency indicators (`Info`, `Monitor`, `Service Soon`, `Stop Driving`) with explicit text labels, and distinguish overlapping chart traces with line styles or markers in addition to color.
 
 ## Web layout (`crates/veda-web`)

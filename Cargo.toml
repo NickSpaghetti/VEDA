@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/veda-core",
     "crates/veda-cli",
+    "crates/veda-tui",
 ]
 
 [workspace.package]
@@ -17,6 +18,7 @@ veda-core = { path = "crates/veda-core" }
 axum = "0.8"
 clap = { version = "4", features = ["derive"] }
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
+opentui = "0.9.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "io-std", "macros"] }

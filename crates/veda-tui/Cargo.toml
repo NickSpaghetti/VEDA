@@ -1,0 +1,20 @@
+[package]
+name = "veda-tui"
+description = "OpenTUI terminal interface for VEDA with Neovim keybindings."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "veda-tui"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+opentui.workspace = true
+veda-core.workspace = true
+
+[lints]
+workspace = true

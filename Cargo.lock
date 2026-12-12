@@ -463,6 +463,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "opentui"
+version = "0.9.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2df3f7717bf647071799e899b634f8d50cf841455d7ae401398c0c8dc930a819"
+dependencies = [
+ "libc",
+ "opentui-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "opentui-sys"
+version = "0.9.17"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c33ce61d5dfa4edfbe221ed3f3b3794aa3b274d6ff17a7131f79af47faba21a"
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -817,6 +834,15 @@ dependencies = [
  "mdf4-rs",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "veda-tui"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "opentui",
+ "veda-core",
 ]
 
 [[package]]

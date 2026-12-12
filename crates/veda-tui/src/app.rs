@@ -1,0 +1,2080 @@
+//! Compact Studio Dark `OpenTUI` application state and layout builder.
+//!
+//! Loads `.TC` and OBD-II `.CSV` sessions in-process via `veda-core` (zero
+//! subprocess overhead), renders synchronized LTTB sparklines, deterministic
+//! diagnostic bin tables, validated dual-register reports, and an interactive
+//! file-picker launcher.
+
+use std::cell::RefCell;
+use std::error::Error;
+use std::fmt;
+use std::fs::File;
+use std::io::{self, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use opentui::input::{KeyCode, KeyEvent, Modifiers};
+use opentui::prelude::*;
+use veda_core::{
+    ChannelValues, CsvParseError, DiagnosticReport, FrameIndex, ReportContractError, Session,
+    SessionAnalysis, TcParseError, ValidationOptions, ValidationViolation, analyze_session,
+    parse_csv, parse_report_json, parse_tc, validate_report_json,
+};
+
+use crate::keymap::{TuiAction, build_neovim_keymap, help_entries};
+use crate::launcher::{
+    LauncherEntry, PathSuggestion, apply_bash_tab, expand_tilde, list_launcher_entries,
+    suggest_paths,
+};
+use crate::palette::Palette;
+use crate::render::{
+    BinView, CHART_ROWS, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart, channel_peak_frame,
+    default_channel_index, finding_frame_range, format_elapsed_ms, initial_cursor_frame,
+    render_diagnostic_bins, render_findings, resolve_view_window, sample_window_buckets,
+    sanitize_for_terminal, scroll_window, truncate_ascii,
+};
+
+/// Maximum session file size (`.TC` or `.CSV`) accepted by the TUI loader (512 MiB).
+pub const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Maximum diagnostic report JSON size accepted by the TUI loader (8 MiB).
+pub const MAX_REPORT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Concrete error type returned by `veda-tui` session and report loaders.
+#[derive(Debug)]
+pub enum TuiError {
+    /// Filesystem I/O failure while opening or reading `path`.
+    Io {
+        /// Path that failed to open or read.
+        path: PathBuf,
+        /// Underlying OS error.
+        source: io::Error,
+    },
+    /// Rejected non-regular file (such as `/dev/zero`, FIFO, or directory).
+    NonRegularFile {
+        /// Rejected path.
+        path: PathBuf,
+    },
+    /// File exceeded the loader safety size cap.
+    FileTooLarge {
+        /// Path that exceeded `max_bytes`.
+        path: PathBuf,
+        /// Maximum permitted size in bytes.
+        max_bytes: u64,
+    },
+    /// Failed to parse an OBD-II `.CSV` recording.
+    CsvParse {
+        /// Path of the `.CSV` file.
+        path: PathBuf,
+        /// Underlying parser error.
+        source: CsvParseError,
+    },
+    /// Failed to parse a `.TC` recording.
+    TcParse {
+        /// Path of the `.TC` file.
+        path: PathBuf,
+        /// Underlying parser error.
+        source: TcParseError,
+    },
+    /// Report failed deterministic guardrail validation against the loaded session.
+    ReportValidation {
+        /// Path of the rejected report file.
+        path: PathBuf,
+        /// Structured guardrail violations returned by `veda_core::validate`.
+        violations: Vec<ValidationViolation>,
+    },
+    /// Report JSON failed schema/contract deserialization.
+    ReportContract {
+        /// Path of the invalid report file.
+        path: PathBuf,
+        /// Underlying contract error.
+        source: ReportContractError,
+    },
+}
+
+impl fmt::Display for TuiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "failed to read {}: {source}", path.display()),
+            Self::NonRegularFile { path } => {
+                write!(f, "refused non-regular file {}", path.display())
+            }
+            Self::FileTooLarge { path, max_bytes } => {
+                write!(
+                    f,
+                    "refused {}: file exceeds {} MiB limit",
+                    path.display(),
+                    max_bytes / (1024 * 1024)
+                )
+            }
+            Self::CsvParse { path, source } => {
+                write!(f, "failed to parse CSV {}: {source}", path.display())
+            }
+            Self::TcParse { path, source } => {
+                write!(f, "failed to parse .TC {}: {source}", path.display())
+            }
+            Self::ReportValidation { path, violations } => {
+                let summary: Vec<String> = violations
+                    .iter()
+                    .take(3)
+                    .map(|v| format!("[{}] {}", v.code, v.message))
+                    .collect();
+                write!(
+                    f,
+                    "{} failed guardrail validation ({} violation(s)): {}",
+                    path.display(),
+                    violations.len(),
+                    summary.join("; ")
+                )
+            }
+            Self::ReportContract { path, source } => {
+                write!(f, "report contract error in {}: {source}", path.display())
+            }
+        }
+    }
+}
+
+impl Error for TuiError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            Self::CsvParse { source, .. } => Some(source),
+            Self::TcParse { source, .. } => Some(source),
+            Self::ReportContract { source, .. } => Some(source),
+            Self::NonRegularFile { .. }
+            | Self::FileTooLarge { .. }
+            | Self::ReportValidation { .. } => None,
+        }
+    }
+}
+
+/// Top-level screen displayed by `veda-tui`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// Interactive session launcher and directory/file picker.
+    Launcher,
+    /// Full Studio Dark telemetry workbench (channels, sparklines, bins, findings).
+    Workbench,
+}
+
+/// Active text register displayed in the top status bar and findings pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Register {
+    /// Owner-friendly plain English register (`[PLAIN]`).
+    Plain,
+    /// Shop-technician technical register (`[TECH]`).
+    Tech,
+}
+
+impl Register {
+    /// Toggles between [`Self::Plain`] and [`Self::Tech`].
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Plain => Self::Tech,
+            Self::Tech => Self::Plain,
+        }
+    }
+
+    /// Returns the short top-bar badge text.
+    #[must_use]
+    pub const fn badge(self) -> &'static str {
+        match self {
+            Self::Plain => "[PLAIN]",
+            Self::Tech => "[TECH]",
+        }
+    }
+}
+
+/// Active focus pane inside the workbench split-pane or compact-tab layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivePane {
+    /// `[1]` Channels list pane.
+    Channels,
+    /// `[2]` Signal graph pane (selectable directly via `2` or `Tab` in compact mode).
+    Chart,
+    /// `[3]` Diagnostic bins pane.
+    Bins,
+    /// `[4]` Summary / verified report findings pane.
+    Findings,
+}
+
+impl ActivePane {
+    /// Advances focus to the next pane for the active layout tier.
+    #[must_use]
+    pub const fn next_for(self, compact: bool) -> Self {
+        match (self, compact) {
+            (Self::Channels, true) => Self::Chart,
+            (Self::Channels | Self::Chart, false) | (Self::Chart, true) => Self::Bins,
+            (Self::Bins, _) => Self::Findings,
+            (Self::Findings, _) => Self::Channels,
+        }
+    }
+
+    /// Moves focus to the previous pane for the active layout tier.
+    #[must_use]
+    pub const fn prev_for(self, compact: bool) -> Self {
+        match (self, compact) {
+            (Self::Channels, _) => Self::Findings,
+            (Self::Chart, _) | (Self::Bins, false) => Self::Channels,
+            (Self::Bins, true) => Self::Chart,
+            (Self::Findings, _) => Self::Bins,
+        }
+    }
+}
+
+/// Responsive layout tier derived from the live terminal dimensions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutTier {
+    /// Full 2-column workbench with 6-row chart (`rows >= 28 && cols >= 90`).
+    Tall,
+    /// 2-column workbench with 4-row chart (`rows >= 18 && cols >= 78`).
+    Medium,
+    /// Single-pane tabbed workbench for small or tiled terminals (`rows < 18 || cols < 78`).
+    Compact,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct LayoutMetrics {
+    tier: LayoutTier,
+    cols: usize,
+    rows: usize,
+    left_cols: usize,
+    right_cols: usize,
+    chart_rows: usize,
+    channel_visible_rows: usize,
+    launcher_visible_rows: usize,
+    findings_visible_rows: usize,
+}
+
+impl LayoutMetrics {
+    fn from_size(cols: u16, rows: u16) -> Self {
+        let cols = usize::from(cols).max(20);
+        let rows = usize::from(rows).max(8);
+        let tier = if rows >= 28 && cols >= 90 {
+            LayoutTier::Tall
+        } else if rows >= 18 && cols >= 78 {
+            LayoutTier::Medium
+        } else {
+            LayoutTier::Compact
+        };
+        let launcher_visible_rows = rows.saturating_sub(4).max(3);
+        let (left_cols, right_cols, chart_rows, channel_visible_rows, findings_visible_rows) =
+            match tier {
+                LayoutTier::Tall => {
+                    let left = (cols * 34 / 100).clamp(28, 44);
+                    let right = cols.saturating_sub(left).max(32);
+                    let f_rows = rows.saturating_sub(20).max(5);
+                    (
+                        left,
+                        right,
+                        CHART_ROWS,
+                        rows.saturating_sub(4).max(4),
+                        f_rows,
+                    )
+                }
+                LayoutTier::Medium => {
+                    let left = (cols * 34 / 100).clamp(24, 38);
+                    let right = cols.saturating_sub(left).max(32);
+                    let f_rows = rows.saturating_sub(16).max(3);
+                    (left, right, 5, rows.saturating_sub(4).max(4), f_rows)
+                }
+                LayoutTier::Compact => {
+                    let list_rows = rows.saturating_sub(5).max(3);
+                    let raw_plot = rows.saturating_sub(7);
+                    let plot_rows = match raw_plot {
+                        0..=4 => 3,
+                        5..=6 => 5,
+                        _ => CHART_ROWS,
+                    };
+                    (cols, cols, plot_rows, list_rows, list_rows)
+                }
+            };
+        Self {
+            tier,
+            cols,
+            rows,
+            left_cols,
+            right_cols,
+            chart_rows,
+            channel_visible_rows,
+            launcher_visible_rows,
+            findings_visible_rows,
+        }
+    }
+
+    fn channel_label_width(self) -> usize {
+        // Row layout: " {marker} {label:<w} {val:>8}" => 3 + w + 1 + 8 + 1 margin = w + 13.
+        self.left_cols.saturating_sub(13).max(6)
+    }
+
+    fn chart_plot_width(self) -> usize {
+        self.right_cols
+            .saturating_sub(1)
+            .saturating_sub(12)
+            .min(MAX_PLOT_WIDTH)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ChartCache {
+    ch_idx: usize,
+    win_start: usize,
+    win_end: usize,
+    sub_cols: usize,
+    sampled: Option<SampledWindow>,
+}
+
+/// Current keyboard input mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputMode {
+    /// Standard Neovim normal navigation mode.
+    Normal,
+    /// `/` filter entry mode.
+    Filter,
+    /// `:` ex-command entry mode (`:help`, `:open`, `:q`).
+    Command,
+}
+
+/// Mutable state for the VEDA `OpenTUI` application.
+#[derive(Debug)]
+pub struct TuiState {
+    /// Active top-level screen.
+    pub screen: Screen,
+    /// Current directory shown in the interactive launcher.
+    pub launcher_dir: PathBuf,
+    /// Entries listed in `launcher_dir`.
+    pub launcher_entries: Vec<LauncherEntry>,
+    /// Live path-autocomplete suggestions when typing a path in the launcher.
+    pub path_suggestions: Vec<PathSuggestion>,
+    /// Selected index within the filtered launcher list or path suggestions.
+    pub selected_entry: usize,
+    /// Optional status or validation error message shown in the launcher/footer.
+    pub status_message: Option<String>,
+
+    /// Display name of the loaded session file.
+    pub session_name: String,
+    /// Loaded in-process telemetry session, if any.
+    pub session: Option<Session>,
+    /// Precomputed deterministic analysis for `session`.
+    pub analysis: Option<SessionAnalysis>,
+    /// Validated diagnostic report, if loaded and verified by `veda_core::validate`.
+    pub report: Option<DiagnosticReport>,
+
+    /// Selected index within the currently filtered channel list.
+    pub selected_channel: usize,
+    /// Horizontal marquee tick for the currently selected channel label only.
+    pub label_scroll_tick: usize,
+    /// Active responsive layout tier (`Tall`, `Medium`, or `Compact`).
+    pub layout_tier: LayoutTier,
+    /// Current chart plot width in columns, used for 1-column-per-press scrubbing.
+    pub chart_plot_width: usize,
+    /// Selected index within `report.findings`.
+    pub selected_finding: usize,
+    /// Highlighted evidence window `(start_frame, end_frame)` from the active finding.
+    pub evidence_window: Option<(usize, usize)>,
+    /// Active zoomed frame window `(start_frame, end_frame)`, or `None` for full recording.
+    pub view_window: Option<(usize, usize)>,
+    /// Active zero-based telemetry frame cursor.
+    pub cursor_frame: usize,
+    /// Active focused pane in [`Screen::Workbench`].
+    pub active_pane: ActivePane,
+    /// Active deterministic bin view in pane `[3]`.
+    pub bin_view: BinView,
+    /// Active report/text register.
+    pub register: Register,
+    /// Current keyboard input mode.
+    pub mode: InputMode,
+    /// Active `/` filter query string.
+    pub filter_query: String,
+    /// Active `:` command buffer.
+    pub command_buf: String,
+    /// Whether the `?` / `:help` overlay is visible.
+    pub show_help: bool,
+    /// Whether a quit action was requested.
+    pub should_quit: bool,
+
+    filtered_channels: Vec<usize>,
+    chart_cache: Option<ChartCache>,
+}
+
+impl TuiState {
+    /// Creates initial workbench state for an already-loaded `session`.
+    #[must_use]
+    pub fn new(session_name: String, session: Session) -> Self {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let mut state = Self {
+            screen: Screen::Workbench,
+            launcher_dir: cwd,
+            launcher_entries: Vec::new(),
+            path_suggestions: Vec::new(),
+            selected_entry: 0,
+            status_message: None,
+            session_name: String::new(),
+            session: None,
+            analysis: None,
+            report: None,
+            selected_channel: 0,
+            label_scroll_tick: 0,
+            layout_tier: LayoutTier::Tall,
+            chart_plot_width: 60,
+            selected_finding: 0,
+            evidence_window: None,
+            view_window: None,
+            cursor_frame: 0,
+            active_pane: ActivePane::Channels,
+            bin_view: BinView::Airflow,
+            register: Register::Tech,
+            mode: InputMode::Normal,
+            filter_query: String::new(),
+            command_buf: String::new(),
+            show_help: false,
+            should_quit: false,
+            filtered_channels: Vec::new(),
+            chart_cache: None,
+        };
+        state.load_session(session_name, session);
+        state
+    }
+
+    /// Creates initial state starting on the interactive [`Screen::Launcher`] in `dir`.
+    #[must_use]
+    pub fn launcher(dir: PathBuf) -> Self {
+        let launcher_entries = list_launcher_entries(&dir);
+        Self {
+            screen: Screen::Launcher,
+            launcher_dir: dir,
+            launcher_entries,
+            path_suggestions: Vec::new(),
+            selected_entry: 0,
+            status_message: None,
+            session_name: "(no session)".to_owned(),
+            session: None,
+            analysis: None,
+            report: None,
+            selected_channel: 0,
+            label_scroll_tick: 0,
+            layout_tier: LayoutTier::Tall,
+            chart_plot_width: 60,
+            selected_finding: 0,
+            evidence_window: None,
+            view_window: None,
+            cursor_frame: 0,
+            active_pane: ActivePane::Channels,
+            bin_view: BinView::Airflow,
+            register: Register::Tech,
+            mode: InputMode::Normal,
+            filter_query: String::new(),
+            command_buf: String::new(),
+            show_help: false,
+            should_quit: false,
+            filtered_channels: Vec::new(),
+            chart_cache: None,
+        }
+    }
+
+    /// Replaces the active telemetry session and resets all session-scoped state and caches.
+    pub fn load_session(&mut self, name: String, session: Session) {
+        let analysis = analyze_session(&session);
+        let default_ch = default_channel_index(&session);
+        let start_frame = initial_cursor_frame(&session);
+        self.session_name = name;
+        self.session = Some(session);
+        self.analysis = Some(analysis);
+        self.report = None;
+        self.selected_channel = default_ch;
+        self.label_scroll_tick = 0;
+        self.selected_finding = 0;
+        self.cursor_frame = start_frame;
+        self.evidence_window = None;
+        self.view_window = None;
+        self.filter_query.clear();
+        self.status_message = None;
+        self.chart_cache = None;
+        self.rebuild_filtered_channels();
+        self.screen = Screen::Workbench;
+    }
+
+    fn rebuild_filtered_channels(&mut self) {
+        let Some(ref session) = self.session else {
+            self.filtered_channels.clear();
+            return;
+        };
+        let needle = self.filter_query.trim().to_ascii_lowercase();
+        self.filtered_channels = session
+            .channels()
+            .iter()
+            .enumerate()
+            .filter(|(_, ch)| {
+                needle.is_empty()
+                    || ch.label().to_ascii_lowercase().contains(&needle)
+                    || ch.id().as_str().to_ascii_lowercase().contains(&needle)
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+    }
+
+    fn sampled_window_for(
+        &mut self,
+        ch_idx: usize,
+        win_start: usize,
+        win_end: usize,
+        sub_cols: usize,
+    ) -> Option<&SampledWindow> {
+        let hit = self.chart_cache.as_ref().is_some_and(|c| {
+            c.ch_idx == ch_idx
+                && c.win_start == win_start
+                && c.win_end == win_end
+                && c.sub_cols == sub_cols
+        });
+        if !hit {
+            let sampled = self.session.as_ref().and_then(|session| {
+                let ch = session.channels().get(ch_idx)?;
+                sample_window_buckets(session, ch, win_start, win_end, sub_cols)
+            });
+            self.chart_cache = Some(ChartCache {
+                ch_idx,
+                win_start,
+                win_end,
+                sub_cols,
+                sampled,
+            });
+        }
+        self.chart_cache.as_ref().and_then(|c| c.sampled.as_ref())
+    }
+
+    /// Attaches a pre-validated [`DiagnosticReport`] to this state.
+    #[must_use]
+    pub fn with_validated_report(mut self, report: DiagnosticReport) -> Self {
+        self.report = Some(report);
+        self
+    }
+
+    /// Returns cached channel indices matching the active `/` filter query.
+    #[must_use]
+    pub fn filtered_channel_indices(&self) -> &[usize] {
+        &self.filtered_channels
+    }
+
+    /// Returns launcher entry indices matching the active `/` filter query.
+    #[must_use]
+    pub fn filtered_launcher_indices(&self) -> Vec<usize> {
+        let needle = self.filter_query.trim().to_ascii_lowercase();
+        self.launcher_entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| needle.is_empty() || e.label.to_ascii_lowercase().contains(&needle))
+            .map(|(idx, _)| idx)
+            .collect()
+    }
+
+    /// Applies a centralized Neovim [`TuiAction`] to this state.
+    pub fn apply_action(&mut self, action: TuiAction) {
+        match action {
+            TuiAction::EnterFilter => {
+                self.show_help = false;
+                self.mode = InputMode::Filter;
+                return;
+            }
+            TuiAction::EnterCommand => {
+                self.show_help = false;
+                self.command_buf.clear();
+                self.mode = InputMode::Command;
+                return;
+            }
+            TuiAction::ToggleRegister => {
+                self.register = self.register.toggled();
+                return;
+            }
+            TuiAction::ToggleHelp => {
+                self.show_help = !self.show_help;
+                return;
+            }
+            TuiAction::OpenLauncher => {
+                self.show_help = false;
+                self.filter_query.clear();
+                self.rebuild_filtered_channels();
+                self.launcher_entries = list_launcher_entries(&self.launcher_dir);
+                self.selected_entry = 0;
+                self.screen = Screen::Launcher;
+                return;
+            }
+            TuiAction::Escape => {
+                self.show_help = false;
+                self.mode = InputMode::Normal;
+                if self.screen == Screen::Launcher && self.session.is_some() {
+                    self.screen = Screen::Workbench;
+                }
+                return;
+            }
+            TuiAction::Quit => {
+                self.should_quit = true;
+                return;
+            }
+            _ => {}
+        }
+
+        match self.screen {
+            Screen::Launcher => self.apply_launcher_action(action),
+            Screen::Workbench => self.apply_workbench_action(action),
+        }
+    }
+
+    fn apply_launcher_action(&mut self, action: TuiAction) {
+        if !self.path_suggestions.is_empty() {
+            let len = self.path_suggestions.len();
+            match action {
+                TuiAction::MoveDown => self.selected_entry = (self.selected_entry + 1) % len,
+                TuiAction::MoveUp => self.selected_entry = (self.selected_entry + len - 1) % len,
+                TuiAction::JumpTop => self.selected_entry = 0,
+                TuiAction::JumpBottom => self.selected_entry = len - 1,
+                TuiAction::Confirm => {
+                    let chosen = self.path_suggestions[self.selected_entry.min(len - 1)].clone();
+                    self.open_typed_path(&chosen.full_path);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        let visible = self.filtered_launcher_indices();
+        let len = visible.len();
+
+        match action {
+            TuiAction::MoveDown if len > 0 => {
+                self.selected_entry = (self.selected_entry + 1) % len;
+            }
+            TuiAction::MoveUp if len > 0 => {
+                self.selected_entry = (self.selected_entry + len - 1) % len;
+            }
+            TuiAction::JumpTop => self.selected_entry = 0,
+            TuiAction::JumpBottom if len > 0 => self.selected_entry = len - 1,
+            TuiAction::PageDown if len > 0 => {
+                self.selected_entry = (self.selected_entry + 5).min(len - 1);
+            }
+            TuiAction::PageUp => {
+                self.selected_entry = self.selected_entry.saturating_sub(5);
+            }
+            TuiAction::FramePrev => {
+                if let Some(parent) = self.launcher_dir.parent().map(Path::to_path_buf) {
+                    self.enter_directory(parent);
+                }
+            }
+            TuiAction::Confirm => {
+                if let Some(&entry_idx) = visible.get(self.selected_entry) {
+                    let entry = self.launcher_entries[entry_idx].clone();
+                    self.open_launcher_entry(&entry);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn open_typed_path(&mut self, raw: &str) {
+        let expanded = expand_tilde(raw.trim());
+        let candidate = Path::new(&expanded);
+        let resolved = if candidate.is_absolute() {
+            candidate.to_path_buf()
+        } else {
+            self.launcher_dir.join(candidate)
+        };
+        if resolved.is_dir() {
+            self.enter_directory(resolved);
+            return;
+        }
+        let label = resolved
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(raw)
+            .to_owned();
+        let entry = LauncherEntry {
+            label,
+            path: resolved,
+            is_dir: false,
+            size_bytes: 0,
+        };
+        self.open_launcher_entry(&entry);
+    }
+
+    fn refresh_path_suggestions(&mut self) {
+        if self.screen == Screen::Launcher && !self.filter_query.trim().is_empty() {
+            self.path_suggestions = suggest_paths(&self.filter_query, &self.launcher_dir);
+        } else {
+            self.path_suggestions.clear();
+        }
+        self.clamp_selection();
+    }
+
+    fn apply_workbench_action(&mut self, action: TuiAction) {
+        let ch_len = self.filtered_channel_indices().len();
+        let finding_len = self.report.as_ref().map_or(0, |r| r.findings.len());
+        let max_frame = self
+            .session
+            .as_ref()
+            .map_or(0, |s| s.frame_count().saturating_sub(1));
+
+        let compact = self.layout_tier == LayoutTier::Compact;
+        match action {
+            TuiAction::MoveDown => match self.active_pane {
+                ActivePane::Channels | ActivePane::Chart if ch_len > 0 => {
+                    self.selected_channel = (self.selected_channel + 1) % ch_len;
+                    self.label_scroll_tick = 0;
+                }
+                ActivePane::Findings if finding_len > 0 => {
+                    self.selected_finding = (self.selected_finding + 1) % finding_len;
+                }
+                ActivePane::Bins => self.bin_view = self.bin_view.next(),
+                _ => {}
+            },
+            TuiAction::MoveUp => match self.active_pane {
+                ActivePane::Channels | ActivePane::Chart if ch_len > 0 => {
+                    self.selected_channel = (self.selected_channel + ch_len - 1) % ch_len;
+                    self.label_scroll_tick = 0;
+                }
+                ActivePane::Findings if finding_len > 0 => {
+                    self.selected_finding = (self.selected_finding + finding_len - 1) % finding_len;
+                }
+                ActivePane::Bins => self.bin_view = self.bin_view.next(),
+                _ => {}
+            },
+            TuiAction::FramePrev => {
+                let step = self.column_scrub_step(max_frame);
+                self.scrub_cursor(-step, max_frame);
+            }
+            TuiAction::FrameNext => {
+                let step = self.column_scrub_step(max_frame);
+                self.scrub_cursor(step, max_frame);
+            }
+            TuiAction::FramePrevFine => {
+                self.scrub_cursor(-1, max_frame);
+            }
+            TuiAction::FrameNextFine => {
+                self.scrub_cursor(1, max_frame);
+            }
+            TuiAction::FramePrevFast => {
+                let step = self.fast_scrub_step(max_frame);
+                self.scrub_cursor(-step, max_frame);
+            }
+            TuiAction::FrameNextFast => {
+                let step = self.fast_scrub_step(max_frame);
+                self.scrub_cursor(step, max_frame);
+            }
+            TuiAction::ZoomIn => self.zoom_in(max_frame),
+            TuiAction::ZoomOut => self.zoom_out(max_frame),
+            TuiAction::ZoomReset => self.view_window = None,
+            TuiAction::JumpPeak => self.jump_to_channel_peak(max_frame),
+            TuiAction::JumpTop => match self.active_pane {
+                ActivePane::Channels | ActivePane::Chart => {
+                    self.selected_channel = 0;
+                    self.label_scroll_tick = 0;
+                }
+                ActivePane::Findings => self.selected_finding = 0,
+                ActivePane::Bins => {}
+            },
+            TuiAction::JumpBottom => match self.active_pane {
+                ActivePane::Channels | ActivePane::Chart if ch_len > 0 => {
+                    self.selected_channel = ch_len - 1;
+                    self.label_scroll_tick = 0;
+                }
+                ActivePane::Findings if finding_len > 0 => self.selected_finding = finding_len - 1,
+                _ => {}
+            },
+            TuiAction::PageDown => {
+                if matches!(self.active_pane, ActivePane::Channels | ActivePane::Chart)
+                    && ch_len > 0
+                {
+                    self.selected_channel = (self.selected_channel + 5).min(ch_len - 1);
+                    self.label_scroll_tick = 0;
+                }
+            }
+            TuiAction::PageUp => {
+                if matches!(self.active_pane, ActivePane::Channels | ActivePane::Chart) {
+                    self.selected_channel = self.selected_channel.saturating_sub(5);
+                    self.label_scroll_tick = 0;
+                }
+            }
+            TuiAction::NextPane => self.active_pane = self.active_pane.next_for(compact),
+            TuiAction::PrevPane => self.active_pane = self.active_pane.prev_for(compact),
+            TuiAction::FocusChannels => self.active_pane = ActivePane::Channels,
+            TuiAction::FocusChart => self.active_pane = ActivePane::Chart,
+            TuiAction::FocusBins => self.active_pane = ActivePane::Bins,
+            TuiAction::FocusFindings => self.active_pane = ActivePane::Findings,
+            TuiAction::CycleBinView => self.bin_view = self.bin_view.next(),
+            TuiAction::Confirm => self.jump_to_selected_finding(),
+            _ => {}
+        }
+    }
+
+    fn column_scrub_step(&self, max_frame: usize) -> isize {
+        let span = match self.view_window {
+            Some((a, b)) => b.saturating_sub(a),
+            None => max_frame,
+        };
+        let cols = self.chart_plot_width.max(1);
+        let step = span.div_ceil(cols).max(1);
+        isize::try_from(step).unwrap_or(1)
+    }
+
+    fn fast_scrub_step(&self, max_frame: usize) -> isize {
+        let span = match self.view_window {
+            Some((a, b)) => b.saturating_sub(a),
+            None => max_frame,
+        };
+        let col_step = self.column_scrub_step(max_frame).unsigned_abs();
+        let step = (span / 10).max(col_step.saturating_mul(2)).max(2);
+        isize::try_from(step).unwrap_or(10)
+    }
+
+    fn scrub_cursor(&mut self, delta: isize, max_frame: usize) {
+        let next = if delta < 0 {
+            self.cursor_frame.saturating_sub(delta.unsigned_abs())
+        } else {
+            self.cursor_frame
+                .saturating_add(delta.unsigned_abs())
+                .min(max_frame)
+        };
+        self.cursor_frame = next;
+        self.ensure_cursor_in_window(max_frame);
+    }
+
+    fn ensure_cursor_in_window(&mut self, max_frame: usize) {
+        let Some((a, b)) = self.view_window else {
+            return;
+        };
+        let span = b.saturating_sub(a);
+        if self.cursor_frame < a {
+            let new_a = self.cursor_frame;
+            self.view_window = Some((new_a, (new_a + span).min(max_frame)));
+        } else if self.cursor_frame > b {
+            let new_b = self.cursor_frame.min(max_frame);
+            self.view_window = Some((new_b.saturating_sub(span), new_b));
+        }
+    }
+
+    fn zoom_in(&mut self, max_frame: usize) {
+        if max_frame < 12 {
+            return;
+        }
+        let (cur_a, cur_b) = self.view_window.unwrap_or((0, max_frame));
+        let cur_span = cur_b.saturating_sub(cur_a);
+        let next_span = (cur_span / 2).max(12);
+        let half = next_span / 2;
+        let start = self
+            .cursor_frame
+            .saturating_sub(half)
+            .min(max_frame.saturating_sub(next_span));
+        let end = (start + next_span).min(max_frame);
+        self.view_window = Some((start, end));
+    }
+
+    fn zoom_out(&mut self, max_frame: usize) {
+        let Some((cur_a, cur_b)) = self.view_window else {
+            return;
+        };
+        let next_span = cur_b.saturating_sub(cur_a).saturating_mul(2).max(24);
+        if next_span >= max_frame {
+            self.view_window = None;
+            return;
+        }
+        let half = next_span / 2;
+        let start = self
+            .cursor_frame
+            .saturating_sub(half)
+            .min(max_frame.saturating_sub(next_span));
+        let end = (start + next_span).min(max_frame);
+        self.view_window = Some((start, end));
+    }
+
+    fn jump_to_channel_peak(&mut self, max_frame: usize) {
+        let Some(ref session) = self.session else {
+            return;
+        };
+        let filtered = self.filtered_channel_indices();
+        let Some(&ch_idx) = filtered.get(self.selected_channel) else {
+            return;
+        };
+        if let Some(peak_frame) = channel_peak_frame(session, ch_idx) {
+            self.cursor_frame = peak_frame.min(max_frame);
+            self.ensure_cursor_in_window(max_frame);
+        }
+    }
+
+    fn jump_to_selected_finding(&mut self) {
+        let Some((finding_id, raw_start, raw_end)) = self
+            .report
+            .as_ref()
+            .and_then(|r| r.findings.get(self.selected_finding))
+            .and_then(|f| finding_frame_range(f).map(|(a, b)| (f.id.clone(), a, b)))
+        else {
+            return;
+        };
+        let max_frame = self
+            .session
+            .as_ref()
+            .map_or(0, |s| s.frame_count().saturating_sub(1));
+        let start = raw_start.min(raw_end).min(max_frame);
+        let end = raw_start.max(raw_end).min(max_frame);
+        self.cursor_frame = start;
+        self.evidence_window = Some((start, end));
+        if let Some((va, vb)) = self.view_window {
+            let win_span = vb.saturating_sub(va);
+            if end.saturating_sub(start) > win_span {
+                self.view_window = None;
+            } else {
+                self.ensure_cursor_in_window(max_frame);
+            }
+        }
+        self.status_message = Some(format!("Jumped to {finding_id} evidence F{start}-F{end}"));
+    }
+
+    fn enter_directory(&mut self, dir: PathBuf) {
+        self.launcher_dir = dir;
+        self.launcher_entries = list_launcher_entries(&self.launcher_dir);
+        self.path_suggestions.clear();
+        self.selected_entry = 0;
+        self.filter_query.clear();
+        self.rebuild_filtered_channels();
+        self.status_message = None;
+    }
+
+    fn open_launcher_entry(&mut self, entry: &LauncherEntry) {
+        if entry.is_dir {
+            self.enter_directory(entry.path.clone());
+            return;
+        }
+        let is_json = entry
+            .path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+
+        if is_json {
+            let Some(ref session) = self.session else {
+                self.status_message = Some(
+                    "Load a .TC or .CSV session first before loading a report.json".to_owned(),
+                );
+                return;
+            };
+            match load_validated_report(session, &entry.path) {
+                Ok(report) => {
+                    self.report = Some(report);
+                    self.selected_finding = 0;
+                    self.evidence_window = None;
+                    self.status_message = Some(format!("Validated report: {}", entry.label));
+                    self.screen = Screen::Workbench;
+                }
+                Err(err) => {
+                    self.status_message = Some(format!("Refused unvalidated report: {err}"));
+                }
+            }
+            return;
+        }
+
+        match load_session_in_process(&entry.path) {
+            Ok((name, session)) => {
+                self.load_session(name, session);
+            }
+            Err(err) => {
+                self.status_message = Some(sanitize_for_terminal(&err.to_string()));
+            }
+        }
+    }
+
+    fn clamp_selection(&mut self) {
+        match self.screen {
+            Screen::Launcher => {
+                let count = if self.path_suggestions.is_empty() {
+                    self.filtered_launcher_indices().len()
+                } else {
+                    self.path_suggestions.len()
+                };
+                if count == 0 {
+                    self.selected_entry = 0;
+                } else if self.selected_entry >= count {
+                    self.selected_entry = count - 1;
+                }
+            }
+            Screen::Workbench => {
+                let count = self.filtered_channel_indices().len();
+                if count == 0 {
+                    self.selected_channel = 0;
+                } else if self.selected_channel >= count {
+                    self.selected_channel = count - 1;
+                }
+            }
+        }
+    }
+
+    fn handle_text_mode_key(&mut self, key: &KeyEvent) -> bool {
+        let plain_char =
+            !key.modifiers.contains(Modifiers::CTRL) && !key.modifiers.contains(Modifiers::ALT);
+        match self.mode {
+            InputMode::Normal => false,
+            InputMode::Filter => {
+                match key.code {
+                    KeyCode::Escape => {
+                        self.mode = InputMode::Normal;
+                    }
+                    KeyCode::Enter => {
+                        self.mode = InputMode::Normal;
+                        if self.screen == Screen::Launcher && !self.filter_query.trim().is_empty() {
+                            if self.path_suggestions.is_empty() {
+                                let raw = self.filter_query.clone();
+                                if raw.contains('/') || raw.starts_with('~') {
+                                    self.open_typed_path(&raw);
+                                }
+                            } else {
+                                let idx = self.selected_entry.min(self.path_suggestions.len() - 1);
+                                let full = self.path_suggestions[idx].full_path.clone();
+                                self.open_typed_path(&full);
+                            }
+                        }
+                    }
+                    KeyCode::Tab if self.screen == Screen::Launcher => {
+                        if let Some(completed) = apply_bash_tab(
+                            &self.filter_query,
+                            &self.path_suggestions,
+                            self.selected_entry,
+                        ) {
+                            self.filter_query = completed;
+                            self.refresh_path_suggestions();
+                        }
+                    }
+                    KeyCode::Down if self.screen == Screen::Launcher => {
+                        let len = if self.path_suggestions.is_empty() {
+                            self.filtered_launcher_indices().len()
+                        } else {
+                            self.path_suggestions.len()
+                        };
+                        if len > 0 {
+                            self.selected_entry = (self.selected_entry + 1).min(len - 1);
+                        }
+                    }
+                    KeyCode::Up if self.screen == Screen::Launcher => {
+                        self.selected_entry = self.selected_entry.saturating_sub(1);
+                    }
+                    KeyCode::Backspace => {
+                        let _ = self.filter_query.pop();
+                        if self.screen == Screen::Workbench {
+                            self.rebuild_filtered_channels();
+                        }
+                        self.refresh_path_suggestions();
+                    }
+                    KeyCode::Char(ch) if plain_char => {
+                        self.filter_query.push(ch);
+                        if self.screen == Screen::Workbench {
+                            self.rebuild_filtered_channels();
+                        }
+                        self.refresh_path_suggestions();
+                    }
+                    _ => {}
+                }
+                true
+            }
+            InputMode::Command => {
+                match key.code {
+                    KeyCode::Escape => {
+                        self.command_buf.clear();
+                        self.mode = InputMode::Normal;
+                    }
+                    KeyCode::Backspace => {
+                        let _ = self.command_buf.pop();
+                    }
+                    KeyCode::Enter => {
+                        let cmd = self.command_buf.trim().to_ascii_lowercase();
+                        self.command_buf.clear();
+                        self.mode = InputMode::Normal;
+                        match cmd.as_str() {
+                            "help" | "h" => self.show_help = true,
+                            "open" | "o" => self.apply_action(TuiAction::OpenLauncher),
+                            "q" | "quit" => self.should_quit = true,
+                            _ => {}
+                        }
+                    }
+                    KeyCode::Char(ch) if plain_char => {
+                        self.command_buf.push(ch);
+                    }
+                    _ => {}
+                }
+                true
+            }
+        }
+    }
+}
+
+fn open_regular_file(path: &Path, max_bytes: u64) -> Result<File, TuiError> {
+    let file = File::open(path).map_err(|source| TuiError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let meta = file.metadata().map_err(|source| TuiError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if !meta.is_file() {
+        return Err(TuiError::NonRegularFile {
+            path: path.to_path_buf(),
+        });
+    }
+    if meta.len() > max_bytes {
+        return Err(TuiError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes,
+        });
+    }
+    Ok(file)
+}
+
+fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, TuiError> {
+    let file = open_regular_file(path, max_bytes)?;
+    let mut buf = Vec::new();
+    let read = file
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|source| TuiError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if u64::try_from(read).unwrap_or(u64::MAX) > max_bytes {
+        return Err(TuiError::FileTooLarge {
+            path: path.to_path_buf(),
+            max_bytes,
+        });
+    }
+    Ok(buf)
+}
+
+/// Loads a `.TC` or `.CSV` session in-process via `veda-core`, enforcing
+/// regular-file and [`MAX_SESSION_BYTES`] safety bounds.
+///
+/// # Errors
+///
+/// Returns [`TuiError`] if the file is non-regular, exceeds the size cap,
+/// cannot be read, or fails to parse.
+pub fn load_session_in_process(path: &Path) -> Result<(String, Session), TuiError> {
+    let name = sanitize_for_terminal(
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("session"),
+    );
+    let is_csv = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("csv"));
+
+    let session = if is_csv {
+        let file = open_regular_file(path, MAX_SESSION_BYTES)?;
+        let mut reader = BufReader::new(file.take(MAX_SESSION_BYTES.saturating_add(1)));
+        let parsed = parse_csv(&mut reader).map_err(|source| TuiError::CsvParse {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        if reader.into_inner().limit() == 0 {
+            return Err(TuiError::FileTooLarge {
+                path: path.to_path_buf(),
+                max_bytes: MAX_SESSION_BYTES,
+            });
+        }
+        parsed
+    } else {
+        let bytes = read_bounded_bytes(path, MAX_SESSION_BYTES)?;
+        parse_tc(&bytes).map_err(|source| TuiError::TcParse {
+            path: path.to_path_buf(),
+            source,
+        })?
+    };
+
+    Ok((name, session))
+}
+
+/// Loads and validates a `report.json` against `session` using `veda_core::validate`,
+/// enforcing regular-file and [`MAX_REPORT_BYTES`] safety bounds.
+///
+/// Refuses any report that fails contract or deterministic telemetry checks.
+///
+/// # Errors
+///
+/// Returns [`TuiError`] if the file is non-regular, exceeds the size cap,
+/// cannot be read, or fails guardrail/contract validation.
+pub fn load_validated_report(session: &Session, path: &Path) -> Result<DiagnosticReport, TuiError> {
+    let bytes = read_bounded_bytes(path, MAX_REPORT_BYTES)?;
+    let raw = String::from_utf8(bytes).map_err(|e| TuiError::Io {
+        path: path.to_path_buf(),
+        source: io::Error::new(io::ErrorKind::InvalidData, e),
+    })?;
+    let validation = validate_report_json(session, &raw, ValidationOptions::new());
+    if !validation.valid {
+        return Err(TuiError::ReportValidation {
+            path: path.to_path_buf(),
+            violations: validation.violations,
+        });
+    }
+    parse_report_json(&raw).map_err(|source| TuiError::ReportContract {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[derive(Clone)]
+struct UiWidgets {
+    top_bar: Text,
+    compact_tabs: Text,
+    launcher_view: View,
+    launcher_hdr: Text,
+    launcher_list: Text,
+    workbench_view: View,
+    left_pane: View,
+    left_hdr: Text,
+    channel_col_hdr: Text,
+    channel_list: Text,
+    right_pane: View,
+    chart_section: View,
+    chart_hdr: Text,
+    chart_body: Text,
+    chart_note: Text,
+    bins_section: View,
+    bins_hdr: Text,
+    bins_body: Text,
+    findings_section: View,
+    findings_hdr: Text,
+    findings_body: Text,
+    bottom_bar: Text,
+    help_modal: View,
+}
+
+/// Mounts the compact Ghostty Apple Dark VEDA TUI onto `app` and wires Neovim keybindings.
+#[must_use]
+pub fn build_tui(app: &App, initial: TuiState) -> Rc<RefCell<TuiState>> {
+    let palette = Palette::apple_dark();
+    let state = Rc::new(RefCell::new(initial));
+    let widgets = build_widgets(app, palette);
+
+    let (init_cols, init_rows) = app.size();
+    let metrics = LayoutMetrics::from_size(init_cols, init_rows);
+    {
+        let mut s = state.borrow_mut();
+        s.layout_tier = metrics.tier;
+        s.chart_plot_width = metrics.chart_plot_width();
+    }
+    refresh_ui(&mut state.borrow_mut(), &widgets, palette, metrics);
+    wire_events(app, &state, widgets, palette);
+    state
+}
+
+struct RightPaneWidgets {
+    right_pane: View,
+    chart_section: View,
+    chart_hdr: Text,
+    chart_body: Text,
+    chart_note: Text,
+    bins_section: View,
+    bins_hdr: Text,
+    bins_body: Text,
+    findings_section: View,
+    findings_hdr: Text,
+    findings_body: Text,
+}
+
+fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
+    let top_bar = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_1)
+        .height(1);
+    let compact_tabs = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_2)
+        .height(1)
+        .visible(false);
+    let (launcher_view, launcher_hdr, launcher_list) = build_launcher_view(app, palette);
+    let (left_pane, left_hdr, channel_col_hdr, channel_list) = build_left_pane(app, palette);
+    let right = build_right_pane(app, palette);
+
+    let workbench_view = View::new(app)
+        .row()
+        .grow(1.0)
+        .bg(palette.bg)
+        .child(&left_pane)
+        .child(&right.right_pane);
+    let bottom_bar = Text::new(app, "")
+        .fg(palette.text_3)
+        .bg(palette.surface_1)
+        .height(1);
+    let help_modal = build_help_modal(app, palette);
+
+    app.root()
+        .column()
+        .bg(palette.bg)
+        .add(&top_bar)
+        .add(&compact_tabs)
+        .add(&launcher_view)
+        .add(&workbench_view)
+        .add(&bottom_bar)
+        .add(&help_modal);
+
+    UiWidgets {
+        top_bar,
+        compact_tabs,
+        launcher_view,
+        launcher_hdr,
+        launcher_list,
+        workbench_view,
+        left_pane,
+        left_hdr,
+        channel_col_hdr,
+        channel_list,
+        right_pane: right.right_pane,
+        chart_section: right.chart_section,
+        chart_hdr: right.chart_hdr,
+        chart_body: right.chart_body,
+        chart_note: right.chart_note,
+        bins_section: right.bins_section,
+        bins_hdr: right.bins_hdr,
+        bins_body: right.bins_body,
+        findings_section: right.findings_section,
+        findings_hdr: right.findings_hdr,
+        findings_body: right.findings_body,
+        bottom_bar,
+        help_modal,
+    }
+}
+
+fn build_left_pane(app: &App, palette: Palette) -> (View, Text, Text, Text) {
+    let left_hdr = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_active)
+        .height(1);
+    let channel_col_hdr = Text::new(app, "")
+        .fg(palette.text_3)
+        .bg(palette.surface_1)
+        .height(1);
+    let channel_list = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .grow(1.0);
+    let left_pane = View::new(app)
+        .column()
+        .width(Length::percent(34.0))
+        .bg(palette.surface_1)
+        .child(&left_hdr)
+        .child(&channel_col_hdr)
+        .child(&channel_list);
+    (left_pane, left_hdr, channel_col_hdr, channel_list)
+}
+
+fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
+    let chart_hdr = Text::new(app, " [2] SIGNAL GRAPH")
+        .fg(palette.text)
+        .bg(palette.surface_1)
+        .height(1);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "CHART_ROWS + 2 is a small constant (9)"
+    )]
+    let chart_height = (CHART_ROWS + 2) as u16;
+    let chart_body = Text::new(app, "")
+        .fg(palette.c_trim)
+        .bg(palette.bg)
+        .height(chart_height);
+    let chart_note = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1);
+    let chart_section = View::new(app)
+        .column()
+        .bg(palette.bg)
+        .child(&chart_hdr)
+        .child(&chart_body)
+        .child(&chart_note);
+
+    let bins_hdr = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1);
+    let bins_body = Text::new(app, "").fg(palette.text).bg(palette.bg).grow(1.0);
+    let bins_section = View::new(app)
+        .column()
+        .grow(1.0)
+        .bg(palette.bg)
+        .child(&bins_hdr)
+        .child(&bins_body);
+
+    let findings_hdr = Text::new(app, " [4] SUMMARY")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1);
+    let findings_body = Text::new(app, "").fg(palette.text).bg(palette.bg).grow(1.0);
+    let findings_section = View::new(app)
+        .column()
+        .grow(1.0)
+        .bg(palette.bg)
+        .child(&findings_hdr)
+        .child(&findings_body);
+
+    let right_pane = View::new(app)
+        .column()
+        .grow(1.0)
+        .bg(palette.bg)
+        .child(&chart_section)
+        .child(&bins_section)
+        .child(&findings_section);
+    RightPaneWidgets {
+        right_pane,
+        chart_section,
+        chart_hdr,
+        chart_body,
+        chart_note,
+        bins_section,
+        bins_hdr,
+        bins_body,
+        findings_section,
+        findings_hdr,
+        findings_body,
+    }
+}
+
+fn build_launcher_view(app: &App, palette: Palette) -> (View, Text, Text) {
+    let launcher_hdr = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_active)
+        .height(1);
+    let launcher_list = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.bg)
+        .grow(1.0);
+    let launcher_view = View::new(app)
+        .column()
+        .grow(1.0)
+        .bg(palette.bg)
+        .child(&launcher_hdr)
+        .child(&launcher_list);
+    (launcher_view, launcher_hdr, launcher_list)
+}
+
+fn build_help_modal(app: &App, palette: Palette) -> View {
+    let mut sections: Vec<String> = Vec::new();
+    let mut current_group = "";
+    for entry in help_entries() {
+        if entry.group != current_group {
+            if !sections.is_empty() {
+                sections.push(String::new());
+            }
+            sections.push(format!(" [{}]", entry.group));
+            current_group = entry.group;
+        }
+        sections.push(format!("  {:<21} {}", entry.keys, entry.description));
+    }
+    let help_lines = sections.join("\n");
+    let help_text = Text::new(
+        app,
+        format!("VEDA TUI Keybindings (Esc or ? to close)\n\n{help_lines}"),
+    )
+    .fg(palette.text)
+    .bg(palette.surface_2);
+    View::new(app)
+        .border(BorderStyle::Single)
+        .title(" Help ")
+        .bg(palette.surface_2)
+        .padding(1)
+        .absolute()
+        .visible(false)
+        .child(&help_text)
+}
+
+fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, palette: Palette) {
+    let state_for_km = Rc::clone(state);
+    let keymap = build_neovim_keymap(move |action| {
+        state_for_km.borrow_mut().apply_action(action);
+    });
+
+    let state_for_key = Rc::clone(state);
+    let widgets_for_key = widgets.clone();
+    app.on_key(move |cx, key| {
+        let (cols, rows) = cx.app().size();
+        let metrics = LayoutMetrics::from_size(cols, rows);
+        {
+            let mut s = state_for_key.borrow_mut();
+            s.layout_tier = metrics.tier;
+            s.chart_plot_width = metrics.chart_plot_width();
+        }
+        let handled_text = state_for_key.borrow_mut().handle_text_mode_key(key);
+        if !handled_text {
+            let _ = keymap.handle_key(key);
+        }
+        let mut s = state_for_key.borrow_mut();
+        refresh_ui(&mut s, &widgets_for_key, palette, metrics);
+        if s.should_quit {
+            cx.quit();
+        }
+    });
+
+    let state_for_resize = Rc::clone(state);
+    let widgets_for_resize = widgets.clone();
+    app.on_resize(move |_cx, cols, rows| {
+        let metrics = LayoutMetrics::from_size(cols, rows);
+        let mut s = state_for_resize.borrow_mut();
+        s.layout_tier = metrics.tier;
+        s.chart_plot_width = metrics.chart_plot_width();
+        refresh_ui(&mut s, &widgets_for_resize, palette, metrics);
+    });
+
+    // Click-to-focus on pane headers [1], [2], [3], [4].
+    for (hdr, target_pane) in [
+        (&widgets.left_hdr, ActivePane::Channels),
+        (&widgets.chart_hdr, ActivePane::Chart),
+        (&widgets.bins_hdr, ActivePane::Bins),
+        (&widgets.findings_hdr, ActivePane::Findings),
+    ] {
+        let state_for_click = Rc::clone(state);
+        let widgets_for_click = widgets.clone();
+        hdr.on_click(move |cx, _ev| {
+            let (cols, rows) = cx.app().size();
+            let metrics = LayoutMetrics::from_size(cols, rows);
+            let mut s = state_for_click.borrow_mut();
+            if s.screen == Screen::Workbench && s.mode == InputMode::Normal {
+                s.active_pane = target_pane;
+                s.layout_tier = metrics.tier;
+                s.chart_plot_width = metrics.chart_plot_width();
+            }
+            refresh_ui(&mut s, &widgets_for_click, palette, metrics);
+        });
+    }
+
+    // Selected-only horizontal label scroll timer: ticks only when the selected
+    // channel name is wider than the current label column, and refreshes ONLY
+    // the channel list (never rescanning the chart, bins, or findings).
+    let state_for_tick = Rc::clone(state);
+    let widgets_for_tick = widgets;
+    let _ = app.set_interval(Duration::from_millis(300), move |cx| {
+        let (cols, rows) = cx.app().size();
+        let metrics = LayoutMetrics::from_size(cols, rows);
+        let mut s = state_for_tick.borrow_mut();
+        let channels_visible =
+            metrics.tier != LayoutTier::Compact || s.active_pane == ActivePane::Channels;
+        let should_scroll = s.screen == Screen::Workbench
+            && s.mode == InputMode::Normal
+            && !s.show_help
+            && channels_visible
+            && selected_label_exceeds(&s, metrics.channel_label_width());
+        if should_scroll {
+            s.label_scroll_tick = s.label_scroll_tick.wrapping_add(1);
+            if let Some(ref session) = s.session {
+                let ch_bg = if s.active_pane == ActivePane::Channels {
+                    palette.surface_active
+                } else {
+                    palette.surface_1
+                };
+                refresh_channel_list(
+                    &s,
+                    session,
+                    s.filtered_channel_indices(),
+                    &widgets_for_tick,
+                    ch_bg,
+                    metrics,
+                );
+            }
+        }
+    });
+}
+
+fn selected_label_exceeds(state: &TuiState, label_width: usize) -> bool {
+    let Some(ref session) = state.session else {
+        return false;
+    };
+    let filtered = state.filtered_channel_indices();
+    let Some(&ch_idx) = filtered.get(state.selected_channel) else {
+        return false;
+    };
+    session.channels()[ch_idx].label().chars().count() > label_width
+}
+
+fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metrics: LayoutMetrics) {
+    let total_frames = state.session.as_ref().map_or(0, Session::frame_count);
+    let pos_label = match state.register {
+        Register::Plain => {
+            let cur_ms = state
+                .session
+                .as_ref()
+                .and_then(|s| s.timestamp_ms(FrameIndex::new(state.cursor_frame)))
+                .unwrap_or(0);
+            let end_ms = state
+                .session
+                .as_ref()
+                .and_then(|s| s.timestamp_ms(FrameIndex::new(total_frames.saturating_sub(1))))
+                .unwrap_or(0);
+            format!(
+                "Time {} / {}",
+                format_elapsed_ms(cur_ms),
+                format_elapsed_ms(end_ms)
+            )
+        }
+        Register::Tech => format!("F{}/{total_frames}", state.cursor_frame),
+    };
+    let top_text = truncate_ascii(
+        &format!(
+            " VEDA TUI | {} | {pos_label} | {} | ? help",
+            state.session_name,
+            state.register.badge()
+        ),
+        metrics.cols.saturating_sub(1),
+    );
+    widgets.top_bar.set_text(top_text);
+
+    let is_launcher = state.screen == Screen::Launcher;
+    let is_compact_wb = !is_launcher && metrics.tier == LayoutTier::Compact;
+    widgets.compact_tabs.visible(is_compact_wb);
+    widgets.launcher_view.visible(is_launcher);
+    widgets.workbench_view.visible(!is_launcher);
+
+    if is_launcher {
+        refresh_launcher(state, widgets, metrics);
+    } else {
+        refresh_workbench(state, widgets, palette, metrics);
+    }
+
+    let (bottom, bottom_fg) = match state.mode {
+        InputMode::Normal => {
+            if let Some(ref msg) = state.status_message {
+                (format!(" {msg}"), palette.c_trim)
+            } else if is_launcher {
+                (
+                    " ↑↓ select  ← up dir  / path+Tab  Enter open  ? help  q quit".to_owned(),
+                    palette.text_3,
+                )
+            } else {
+                (
+                    context_bottom_hint(state, is_compact_wb).to_owned(),
+                    palette.text_3,
+                )
+            }
+        }
+        InputMode::Filter => (format!(" /{}", state.filter_query), palette.text),
+        InputMode::Command => (format!(" :{}", state.command_buf), palette.text),
+    };
+    widgets
+        .bottom_bar
+        .set_text(truncate_ascii(&bottom, metrics.cols.saturating_sub(1)))
+        .fg(bottom_fg);
+    widgets.help_modal.visible(state.show_help);
+}
+
+fn context_bottom_hint(state: &TuiState, is_compact: bool) -> &'static str {
+    if is_compact {
+        return " 1-4/Tab pane  ↑↓ move  ←→ time  +/- zoom  o open  r plain/tech  ? help";
+    }
+    match state.active_pane {
+        ActivePane::Channels => {
+            " ↑↓ sensor  ←→ time  / filter  o open  r plain/tech  Tab/1-4 pane  ? help  q quit"
+        }
+        ActivePane::Chart => {
+            " ←→ scrub  Shift+←→ fast  +/- zoom  0 reset  p peak  r plain/tech  ? help  q quit"
+        }
+        ActivePane::Bins => {
+            " b/↑↓ switch table  ←→ time  Tab/1-4 pane  r plain/tech  o open  ? help  q quit"
+        }
+        ActivePane::Findings if state.report.is_some() => {
+            " ↑↓ finding  Enter jump to graph  r plain/tech  o open  Tab/1-4 pane  ? help  q quit"
+        }
+        ActivePane::Findings => {
+            " o load verified report  r plain/tech  Tab/1-4 pane  ? help  q quit"
+        }
+    }
+}
+
+fn refresh_launcher(state: &TuiState, widgets: &UiWidgets, metrics: LayoutMetrics) {
+    let max_w = metrics.cols.saturating_sub(1);
+    widgets.launcher_hdr.set_text(truncate_ascii(
+        &format!(
+            " SESSION LAUNCHER | {} (/ path + Tab autocomplete, Enter open)",
+            state.launcher_dir.display()
+        ),
+        max_w,
+    ));
+
+    let name_w = max_w.saturating_sub(15).clamp(10, 48);
+    let visible_count = metrics.launcher_visible_rows.max(1);
+    if !state.path_suggestions.is_empty() {
+        let total = state.path_suggestions.len();
+        let start = if total <= visible_count {
+            0
+        } else {
+            state
+                .selected_entry
+                .saturating_sub(visible_count / 2)
+                .min(total - visible_count)
+        };
+        let end = (start + visible_count).min(total);
+        let mut rows = Vec::with_capacity(end.saturating_sub(start) + 1);
+        rows.push(truncate_ascii(
+            &format!(" Path: {}", state.filter_query),
+            max_w,
+        ));
+        for (idx, sug) in state
+            .path_suggestions
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(start)
+        {
+            let marker = if idx == state.selected_entry {
+                ">"
+            } else {
+                " "
+            };
+            let kind = if sug.is_dir { "DIR" } else { "FILE" };
+            let name = truncate_ascii(&sug.display, name_w);
+            rows.push(truncate_ascii(
+                &format!(" {marker} {name:<name_w$} {kind:>6}"),
+                max_w,
+            ));
+        }
+        widgets.launcher_list.set_text(rows.join("\n"));
+        return;
+    }
+
+    let filtered = state.filtered_launcher_indices();
+    let total = filtered.len();
+    let start = if total <= visible_count {
+        0
+    } else {
+        state
+            .selected_entry
+            .saturating_sub(visible_count / 2)
+            .min(total - visible_count)
+    };
+    let end = (start + visible_count).min(total);
+    let mut rows = Vec::with_capacity(end.saturating_sub(start).max(1));
+    for (vis_idx, &entry_idx) in filtered.iter().enumerate().take(end).skip(start) {
+        let entry = &state.launcher_entries[entry_idx];
+        let marker = if vis_idx == state.selected_entry {
+            ">"
+        } else {
+            " "
+        };
+        let meta = if entry.is_dir {
+            "DIR".to_owned()
+        } else {
+            format!("{} B", entry.size_bytes)
+        };
+        let name = truncate_ascii(&entry.label, name_w);
+        rows.push(truncate_ascii(
+            &format!(" {marker} {name:<name_w$} {meta:>10}"),
+            max_w,
+        ));
+    }
+    if rows.is_empty() {
+        rows.push("   (no .tc, .csv, or .json files in this directory)".to_owned());
+    }
+    widgets.launcher_list.set_text(rows.join("\n"));
+}
+
+fn refresh_workbench(
+    state: &mut TuiState,
+    widgets: &UiWidgets,
+    palette: Palette,
+    metrics: LayoutMetrics,
+) {
+    if state.session.is_none() {
+        return;
+    }
+
+    apply_workbench_tier_visibility(state, widgets, metrics);
+
+    let is_compact = metrics.tier == LayoutTier::Compact;
+    let show_channels = !is_compact || state.active_pane == ActivePane::Channels;
+    let show_chart = !is_compact || state.active_pane == ActivePane::Chart;
+    let show_bins = !is_compact || state.active_pane == ActivePane::Bins;
+    let show_findings = !is_compact || state.active_pane == ActivePane::Findings;
+
+    let active = state.active_pane;
+    let bg_for = |pane: ActivePane| {
+        if active == pane {
+            palette.surface_active
+        } else {
+            palette.surface_1
+        }
+    };
+
+    if show_channels && let Some(ref session) = state.session {
+        refresh_channel_list(
+            state,
+            session,
+            state.filtered_channel_indices(),
+            widgets,
+            bg_for(ActivePane::Channels),
+            metrics,
+        );
+    }
+
+    let right_max_w = metrics.right_cols.saturating_sub(1);
+    if show_chart {
+        refresh_chart(
+            state,
+            widgets,
+            palette,
+            bg_for(ActivePane::Chart),
+            metrics,
+            right_max_w,
+        );
+    }
+    if show_bins {
+        refresh_bins(state, widgets, bg_for(ActivePane::Bins), right_max_w);
+    }
+    if show_findings {
+        refresh_findings(
+            state,
+            widgets,
+            bg_for(ActivePane::Findings),
+            right_max_w,
+            metrics.findings_visible_rows,
+        );
+    }
+}
+
+fn refresh_chart(
+    state: &mut TuiState,
+    widgets: &UiWidgets,
+    palette: Palette,
+    chart_bg: Color,
+    metrics: LayoutMetrics,
+    right_max_w: usize,
+) {
+    let selected_ch_idx = state
+        .filtered_channel_indices()
+        .get(state.selected_channel)
+        .copied();
+    let plot_width = right_max_w.saturating_sub(12).min(MAX_PLOT_WIDTH);
+    if let Some(ch_idx) = selected_ch_idx
+        && plot_width >= 4
+        && let Some(ref session) = state.session
+    {
+        let (win_start, win_end, _) = resolve_view_window(session.frame_count(), state.view_window);
+        let _ = state.sampled_window_for(ch_idx, win_start, win_end, plot_width * 2);
+    }
+
+    let Some(ref session) = state.session else {
+        return;
+    };
+    let cached = state.chart_cache.as_ref().and_then(|c| {
+        let ch_idx = selected_ch_idx?;
+        let (win_start, win_end, _) = resolve_view_window(session.frame_count(), state.view_window);
+        if c.ch_idx == ch_idx
+            && c.win_start == win_start
+            && c.win_end == win_end
+            && c.sub_cols == plot_width * 2
+        {
+            Some(c.sampled.as_ref())
+        } else {
+            None
+        }
+    });
+
+    let chart = build_channel_chart(
+        session,
+        selected_ch_idx,
+        state.cursor_frame,
+        state.view_window,
+        state.evidence_window,
+        cached,
+        state.register,
+        metrics.chart_rows,
+        right_max_w,
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "metrics.chart_rows is clamped in 3..=7"
+    )]
+    let chart_h = (metrics.chart_rows + 2) as u16;
+    widgets.chart_hdr.set_text(chart.title).bg(chart_bg);
+    widgets
+        .chart_body
+        .set_text(chart.body)
+        .fg(palette.trace_color(chart.color_slot))
+        .height(chart_h);
+    widgets
+        .chart_note
+        .set_text(chart.annotation)
+        .visible(metrics.rows >= 10);
+}
+
+fn refresh_bins(state: &TuiState, widgets: &UiWidgets, bins_bg: Color, right_max_w: usize) {
+    let bins_title = if state.active_pane == ActivePane::Bins {
+        format!(" [3] {}  (b cycle)", state.bin_view.title(state.register))
+    } else {
+        format!(" [3] {}", state.bin_view.title(state.register))
+    };
+    widgets
+        .bins_hdr
+        .set_text(truncate_ascii(&bins_title, right_max_w))
+        .bg(bins_bg);
+    if let Some(ref analysis) = state.analysis {
+        widgets.bins_body.set_text(render_diagnostic_bins(
+            analysis,
+            state.bin_view,
+            state.register,
+            right_max_w,
+        ));
+    }
+}
+
+fn refresh_findings(
+    state: &TuiState,
+    widgets: &UiWidgets,
+    findings_bg: Color,
+    right_max_w: usize,
+    max_rows: usize,
+) {
+    let finding_title = if let Some(ref rep) = state.report {
+        if state.active_pane == ActivePane::Findings {
+            format!(
+                " [4] VERIFIED REPORT ({}) {}  (Enter jump)",
+                rep.findings.len(),
+                state.register.badge()
+            )
+        } else {
+            format!(
+                " [4] VERIFIED REPORT ({}) {}",
+                rep.findings.len(),
+                state.register.badge()
+            )
+        }
+    } else if state.active_pane == ActivePane::Findings {
+        format!(
+            " [4] AUTOMATIC SUMMARY {}  (o load report)",
+            state.register.badge()
+        )
+    } else {
+        format!(" [4] AUTOMATIC SUMMARY {}", state.register.badge())
+    };
+    widgets
+        .findings_hdr
+        .set_text(truncate_ascii(&finding_title, right_max_w))
+        .bg(findings_bg);
+    widgets.findings_body.set_text(render_findings(
+        state.report.as_ref(),
+        state.analysis.as_ref(),
+        state.register,
+        state.selected_finding,
+        right_max_w,
+        max_rows,
+    ));
+}
+
+fn refresh_channel_list(
+    state: &TuiState,
+    session: &Session,
+    filtered: &[usize],
+    widgets: &UiWidgets,
+    ch_bg: Color,
+    metrics: LayoutMetrics,
+) {
+    let label_w = metrics.channel_label_width();
+    let left_title = if state.active_pane == ActivePane::Channels {
+        format!(" [1] CHANNELS ({})  (/ filter)", filtered.len())
+    } else {
+        format!(" [1] CHANNELS ({})", filtered.len())
+    };
+    widgets
+        .left_hdr
+        .set_text(truncate_ascii(
+            &left_title,
+            metrics.left_cols.saturating_sub(1),
+        ))
+        .bg(ch_bg);
+
+    let (col_left, col_right) = match state.register {
+        Register::Plain => ("SENSOR", "NOW"),
+        Register::Tech => ("CHANNEL", "VALUE"),
+    };
+    widgets
+        .channel_col_hdr
+        .set_text(format!("   {col_left:<label_w$} {col_right:>8}"));
+
+    let frame = FrameIndex::new(state.cursor_frame);
+    let visible_count = metrics.channel_visible_rows.max(1);
+    let start_row = if filtered.len() <= visible_count {
+        0
+    } else {
+        state
+            .selected_channel
+            .saturating_sub(visible_count / 2)
+            .min(filtered.len() - visible_count)
+    };
+    let end_row = (start_row + visible_count).min(filtered.len());
+
+    let mut rows = Vec::with_capacity(end_row.saturating_sub(start_row).max(1));
+    for (vis_idx, &ch_idx) in filtered.iter().enumerate().take(end_row).skip(start_row) {
+        let ch = &session.channels()[ch_idx];
+        let is_selected = vis_idx == state.selected_channel;
+        let marker = if is_selected { ">" } else { " " };
+        let cur_val = truncate_ascii(&format_channel_value(ch, frame), 8);
+        let label = if is_selected {
+            scroll_window(ch.label(), label_w, state.label_scroll_tick)
+        } else {
+            truncate_ascii(ch.label(), label_w)
+        };
+        rows.push(format!(" {marker} {label:<label_w$} {cur_val:>8}"));
+    }
+    if rows.is_empty() {
+        rows.push("   (no matching channels)".to_owned());
+    }
+    widgets.channel_list.set_text(rows.join("\n"));
+}
+
+fn apply_workbench_tier_visibility(state: &TuiState, widgets: &UiWidgets, metrics: LayoutMetrics) {
+    if metrics.tier == LayoutTier::Compact {
+        let tab = |pane: ActivePane, num: &str, name: &str| -> String {
+            if state.active_pane == pane {
+                format!(">[{num}] {name}<")
+            } else {
+                format!(" [{num}] {name} ")
+            }
+        };
+        let bar = format!(
+            " {} | {} | {} | {}",
+            tab(ActivePane::Channels, "1", "Channels"),
+            tab(ActivePane::Chart, "2", "Graph"),
+            tab(ActivePane::Bins, "3", "Bins"),
+            tab(ActivePane::Findings, "4", "Summary")
+        );
+        widgets
+            .compact_tabs
+            .set_text(truncate_ascii(&bar, metrics.cols.saturating_sub(1)));
+
+        let show_left = state.active_pane == ActivePane::Channels;
+        widgets
+            .left_pane
+            .visible(show_left)
+            .width(Length::percent(100.0));
+        widgets.right_pane.visible(!show_left);
+        widgets
+            .chart_section
+            .visible(state.active_pane == ActivePane::Chart);
+        widgets
+            .bins_section
+            .visible(state.active_pane == ActivePane::Bins);
+        widgets
+            .findings_section
+            .visible(state.active_pane == ActivePane::Findings);
+    } else {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "left_cols is clamped in 24..=44"
+        )]
+        let left_w = metrics.left_cols as u16;
+        widgets.left_pane.visible(true).width(left_w);
+        widgets.right_pane.visible(true);
+        widgets.chart_section.visible(true);
+        widgets.bins_section.visible(true);
+        widgets.findings_section.visible(true);
+    }
+}
+
+fn format_channel_value(ch: &veda_core::Channel, frame: FrameIndex) -> String {
+    match ch.values() {
+        ChannelValues::Numeric(_) => ch
+            .numeric_at(frame)
+            .map_or_else(|| "-".to_owned(), |v| format!("{v:.2}")),
+        ChannelValues::Categorical(_) => ch.category_at(frame).unwrap_or("-").to_owned(),
+    }
+}
