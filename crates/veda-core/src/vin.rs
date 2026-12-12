@@ -222,11 +222,16 @@ pub fn extract_vin_from_tc(bytes: &[u8]) -> Option<(String, DecodedVin)> {
         return None;
     }
     let payload_start = str_offset.checked_add(hdr_size)?;
-    let payload_end = payload_start.checked_add(payload_len)?.min(bytes.len());
+    let payload_end = if payload_len == 0 {
+        bytes.len()
+    } else {
+        payload_start.checked_add(payload_len)?.min(bytes.len())
+    };
+    let max_records = if count == 0 { usize::MAX } else { count };
 
     let mut pos = payload_start;
     let mut seen = 0usize;
-    while pos + 2 <= payload_end && seen < count {
+    while pos + 2 <= payload_end && seen < max_records {
         let rec_len = usize::from(u16::from_le_bytes([bytes[pos], bytes[pos + 1]]));
         if rec_len < 2 || pos + rec_len > payload_end {
             break;

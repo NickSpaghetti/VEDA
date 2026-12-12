@@ -228,11 +228,12 @@ fn discover_remote_tc_files<A: AdbRunner>(
     device_serial: &str,
 ) -> Result<Vec<String>, PullError> {
     // Trailing slash on `/sdcard/` is mandatory on Android because `/sdcard` is a symlink.
+    // Use `-maxdepth 10` so recordings inside `/sdcard/Android/data/<pkg>/files/ThinkCar/ThinkDiag/images/` are discovered.
     let out = adb.run(&[
         "-s",
         device_serial,
         "shell",
-        "find /sdcard/ -maxdepth 5 -type f \\( -name '*.TC' -o -name '*.tc' \\) 2>/dev/null",
+        "find /sdcard/ -maxdepth 10 -type f \\( -name '*.TC' -o -name '*.tc' \\) 2>/dev/null",
     ])?;
     if !out.success && out.stdout.trim().is_empty() {
         return Err(PullError::AdbCommandFailed {
@@ -278,11 +279,17 @@ fn has_tc_extension(path: &str) -> bool {
 }
 
 fn safe_local_filename(remote_path: &str) -> Option<String> {
-    let base = remote_path.rsplit('/').next()?.trim();
-    if base.is_empty() || base == "." || base == ".." || base.contains('\\') {
+    let base: String = remote_path
+        .rsplit('/')
+        .next()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = base.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." || trimmed.contains('\\') {
         return None;
     }
-    Some(base.to_owned())
+    Some(trimmed.to_owned())
 }
 
 fn sanitize_local_file(path: &Path, options: SanitizeOptions) -> Result<(), PullError> {
