@@ -155,7 +155,13 @@ no-regex: ## Fail if regex/fancy-regex/pcre2 is declared or imported in workspac
 	fi; \
 	echo "no-regex: ok"
 
-ci: no-regex fmt-check lint test audit ## Run the full local CI verification suite
+contracts-generate: ${DEV_DEP} ## Generate open data contract schemas and OpenAPI 3.1 specs from code
+	@$(DOCKER_RUN) mise exec -- cargo run -q -p veda-cli -- contracts generate --output schemas
+
+contracts-check: ${DEV_DEP} ## Fail if checked-in schemas/ contracts have drifted from Rust code
+	@$(DOCKER_RUN) mise exec -- cargo run -q -p veda-cli -- contracts check --dir schemas
+
+ci: no-regex contracts-check fmt-check lint test audit ## Run the full local CI verification suite
 
 ##@ Applications
 

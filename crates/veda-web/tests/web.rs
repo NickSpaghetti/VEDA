@@ -148,3 +148,39 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn data_api_v1_endpoints_honor_openapi_contract(app: Application) -> laravel::Result<()> {
+    app.get("/api/v1/health")
+        .await
+        .assert_ok()
+        .assert_json_path("status", "ok");
+
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let created = app
+        .post("/api/v1/sessions")
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .form([("title", "API Ingested LSX9")])
+        .await;
+    created
+        .assert_created()
+        .assert_json_path("title", "API Ingested LSX9")
+        .assert_json_path("source_format", "tc")
+        .assert_json_path("frame_count", 5);
+
+    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+    app.get(format!("/api/v1/sessions/{session_id}/analysis"))
+        .await
+        .assert_ok()
+        .assert_json_path("frame_count", 5);
+
+    app.get(format!("/api/v1/sessions/{session_id}/export/json"))
+        .await
+        .assert_ok()
+        .assert_download(&format!("veda-session-{session_id}.json"));
+
+    Ok(())
+}

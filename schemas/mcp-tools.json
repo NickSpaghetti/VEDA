@@ -1,0 +1,92 @@
+{
+  "tools": [
+    {
+      "description": "Run deterministic telemetry analysis (KOEO sensor parity, Closed-Loop fuel-trim bins, boost/FRP peaks, EVAP correlation) on a .TC or CSV session.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Local path to a .TC or OBD-II .CSV recording.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "veda_analyze"
+    },
+    {
+      "description": "Query a single channel by optional frame range or numeric filter channel, returning exact aggregates (count, min, max, mean, median) and optional LTTB-downsampled points.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "description": "Target channel identifier or label.",
+            "type": "string"
+          },
+          "end_frame": {
+            "description": "Optional inclusive zero-based end frame.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "filter_channel": {
+            "description": "Optional numeric channel used to filter frames.",
+            "type": "string"
+          },
+          "filter_max": {
+            "description": "Optional inclusive upper bound on filter_channel.",
+            "type": "number"
+          },
+          "filter_min": {
+            "description": "Optional inclusive lower bound on filter_channel.",
+            "type": "number"
+          },
+          "max_points": {
+            "description": "Optional LTTB point budget for returned samples.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "path": {
+            "description": "Local path to a .TC or OBD-II .CSV recording.",
+            "type": "string"
+          },
+          "start_frame": {
+            "description": "Optional inclusive zero-based start frame.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "channel"
+        ],
+        "type": "object"
+      },
+      "name": "veda_query"
+    },
+    {
+      "description": "Validate an agent-authored DiagnosticReport against raw session telemetry and return structured violations with expected ground-truth values.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "Local path to the raw .TC or OBD-II .CSV session.",
+            "type": "string"
+          },
+          "report": {
+            "description": "Candidate DiagnosticReport matching schemas/report.schema.json.",
+            "type": "object"
+          }
+        },
+        "required": [
+          "path",
+          "report"
+        ],
+        "type": "object"
+      },
+      "name": "veda_validate"
+    }
+  ]
+}

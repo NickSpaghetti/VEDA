@@ -1,0 +1,205 @@
+{
+  "info": {
+    "description": "Versioned Data API for programmatic telemetry ingestion, deterministic analysis retrieval, and open-standard exports. Browser UI routes are Hypermedia HTML/HTMX and are intentionally excluded.",
+    "title": "VEDA Data API",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "operationId": "getHealth",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "const": "ok",
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "version"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Service is healthy"
+          }
+        },
+        "summary": "Check Data API health and version"
+      }
+    },
+    "/api/v1/sessions": {
+      "post": {
+        "operationId": "ingestSession",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "recording": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "vehicle_id": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "recording"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "analysis_sha256": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "type": "string"
+                    },
+                    "channel_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "frame_count": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "normalized_sha256": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "type": "string"
+                    },
+                    "raw_sha256": {
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "type": "string"
+                    },
+                    "source_format": {
+                      "enum": [
+                        "tc",
+                        "csv"
+                      ],
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "source_format",
+                    "frame_count",
+                    "channel_count",
+                    "raw_sha256",
+                    "normalized_sha256",
+                    "analysis_sha256"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Recording parsed and persisted"
+          },
+          "422": {
+            "description": "Invalid or unparseable recording"
+          }
+        },
+        "summary": "Ingest a .TC or OBD-II .CSV recording into content-addressed blob storage"
+      }
+    },
+    "/api/v1/sessions/{id}/analysis": {
+      "get": {
+        "operationId": "getSessionAnalysis",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "./analysis.schema.json"
+                }
+              }
+            },
+            "description": "Deterministic analysis payload matching analysis.schema.json"
+          },
+          "404": {
+            "description": "Session not found"
+          }
+        },
+        "summary": "Retrieve deterministic SessionAnalysis JSON for a stored session"
+      }
+    },
+    "/api/v1/sessions/{id}/export/{format}": {
+      "get": {
+        "operationId": "exportSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "json",
+                "mf4"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Open-standard telemetry export"
+          },
+          "404": {
+            "description": "Session or format not found"
+          }
+        },
+        "summary": "Download a stored session in an open standard format (csv, json, or mf4)"
+      }
+    }
+  }
+}

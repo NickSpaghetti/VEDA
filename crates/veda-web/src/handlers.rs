@@ -126,6 +126,89 @@ pub async fn health() -> &'static str {
     "ok"
 }
 
+/// Versioned Data API health check (`GET /api/v1/health`).
+pub async fn api_v1_health() -> Response {
+    let body = serde_json::json!({
+        "status": "ok",
+        "version": veda_core::version(),
+    });
+    json_response(StatusCode::OK, &body)
+}
+
+/// Versioned Data API ingestion endpoint (`POST /api/v1/sessions`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if database or blob storage writes fail.
+pub async fn api_v1_sessions_store(
+    Valid(form): Valid<UploadSessionInput>,
+) -> laravel::Result<Response> {
+    match ingest_session_upload(form).await? {
+        Ok(created) => Ok(json_response(StatusCode::CREATED, &created)),
+        Err(message) => Ok(json_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            &serde_json::json!({ "error": message }),
+        )),
+    }
+}
+
+/// Versioned Data API deterministic analysis endpoint (`GET /api/v1/sessions/{id}/analysis`).
+///
+/// # Errors
+///
+/// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
+pub async fn api_v1_sessions_analysis(RoutePath(id): RoutePath<i64>) -> laravel::Result<Response> {
+    let row = db::table("diagnostic_sessions")
+        .select([
+            "id",
+            "title",
+            "original_filename",
+            "source_format",
+            "frame_count",
+            "channel_count",
+            "duration_ms",
+            "raw_blob_id",
+            "normalized_blob_id",
+            "analysis_blob_id",
+        ])
+        .filter(col("id").eq(id))
+        .first::<SessionDetailRow>()
+        .await?
+        .or_abort(404)?;
+
+    let analysis_sha256 = lookup_blob_sha256(row.analysis_blob_id).await?;
+    let analysis_bytes = BlobStore::from_env().get(&analysis_sha256)?;
+    let mut response = Response::new(laravel::axum::body::Body::from(analysis_bytes));
+    let _ = response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    Ok(response)
+}
+
+#[derive(Debug, Serialize)]
+struct IngestedSession {
+    id: i64,
+    title: String,
+    source_format: String,
+    frame_count: i64,
+    channel_count: i64,
+    raw_sha256: String,
+    normalized_sha256: String,
+    analysis_sha256: String,
+}
+
+fn json_response<T: Serialize>(status: StatusCode, payload: &T) -> Response {
+    let bytes = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    let mut response = Response::new(laravel::axum::body::Body::from(bytes));
+    *response.status_mut() = status;
+    let _ = response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    response
+}
+
 /// Renders the diagnostic session library home page.
 ///
 /// # Errors
@@ -242,38 +325,33 @@ pub async fn sessions_new() -> laravel::Result<View> {
 ///
 /// Returns a [`laravel::Error`] if database writes or I/O fail.
 pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::Result<Response> {
+    match ingest_session_upload(form).await? {
+        Ok(created) => Ok(Redirect::to(format!("/sessions/{}", created.id)).into_response()),
+        Err(message) => render_upload_error(&message).await,
+    }
+}
+
+async fn ingest_session_upload(
+    form: UploadSessionInput,
+) -> laravel::Result<Result<IngestedSession, String>> {
     let Some(upload) = form.recording else {
-        return render_upload_error("Please select a .TC or .CSV recording file.").await;
+        return Ok(Err("Please select a .TC or .CSV recording file.".to_owned()));
     };
 
     let filename = sanitize_filename(upload.client_name());
     let raw_bytes = upload.bytes().await?;
     if raw_bytes.is_empty() {
-        return render_upload_error("Uploaded file is empty.").await;
+        return Ok(Err("Uploaded file is empty.".to_owned()));
     }
     if raw_bytes.len() > MAX_BLOB_BYTES {
-        return render_upload_error("Uploaded recording exceeds the 128 MiB limit.").await;
+        return Ok(Err(
+            "Uploaded recording exceeds the 128 MiB limit.".to_owned()
+        ));
     }
 
-    let is_csv = filename
-        .rsplit('.')
-        .next()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
-
-    let (source_format, session) = if is_csv {
-        match parse_csv(Cursor::new(&raw_bytes)) {
-            Ok(s) => ("csv", s),
-            Err(err) => {
-                return render_upload_error(&format!("Could not parse CSV recording: {err}")).await;
-            }
-        }
-    } else {
-        match parse_tc(&raw_bytes) {
-            Ok(s) => ("tc", s),
-            Err(err) => {
-                return render_upload_error(&format!("Could not parse .TC recording: {err}")).await;
-            }
-        }
+    let (source_format, session) = match parse_uploaded_session(&filename, &raw_bytes) {
+        Ok(parsed) => parsed,
+        Err(msg) => return Ok(Err(msg)),
     };
 
     let analysis = analyze_session(&session);
@@ -328,7 +406,7 @@ pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::
     let now = current_timestamp_string();
     let values = Values::new()
         .set("vehicle_id", vehicle_id)
-        .set("title", title)
+        .set("title", title.clone())
         .set("original_filename", filename)
         .set("source_format", source_format)
         .set("protocol", "obd2")
@@ -345,7 +423,16 @@ pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::
         .insert_get_id(values, "id")
         .await?;
 
-    Ok(Redirect::to(format!("/sessions/{session_id}")).into_response())
+    Ok(Ok(IngestedSession {
+        id: session_id,
+        title,
+        source_format: source_format.to_owned(),
+        frame_count,
+        channel_count,
+        raw_sha256: raw_blob.sha256,
+        normalized_sha256: norm_blob.sha256,
+        analysis_sha256: analysis_blob.sha256,
+    }))
 }
 
 /// Renders a single diagnostic session with deterministic analysis and SHA-256 blob hashes.
@@ -577,6 +664,25 @@ async fn render_upload_error(message: &str) -> laravel::Result<Response> {
         data! { vehicles => vehicles, error => Some(message.to_owned()) },
     );
     Ok((StatusCode::UNPROCESSABLE_ENTITY, rendered).into_response())
+}
+
+fn parse_uploaded_session(
+    filename: &str,
+    raw_bytes: &[u8],
+) -> Result<(&'static str, Session), String> {
+    let is_csv = filename
+        .rsplit('.')
+        .next()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"));
+    if is_csv {
+        parse_csv(Cursor::new(raw_bytes))
+            .map(|s| ("csv", s))
+            .map_err(|err| format!("Could not parse CSV recording: {err}"))
+    } else {
+        parse_tc(raw_bytes)
+            .map(|s| ("tc", s))
+            .map_err(|err| format!("Could not parse .TC recording: {err}"))
+    }
 }
 
 fn trim_opt(raw: Option<String>) -> Option<String> {

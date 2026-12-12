@@ -40,6 +40,9 @@ jobs:
       - name: Enforce no-regex rule
         run: make no-regex
 
+      - name: Verify open data contracts and OpenAPI spec
+        run: make contracts-check SKIP_BUILD=1
+
       - name: Check Rust formatting
         run: make fmt-check SKIP_BUILD=1
 
