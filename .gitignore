@@ -26,3 +26,10 @@ rustc-ice-*.txt
 # Never commit raw/unsanitized private recordings or local web runtime storage
 fixtures/private/
 storage/
+
+# Local E2E and Lighthouse CI outputs
+e2e/node_modules/
+e2e/package-lock.json
+e2e/.lighthouseci/
+e2e/test-results/
+e2e/playwright-report/

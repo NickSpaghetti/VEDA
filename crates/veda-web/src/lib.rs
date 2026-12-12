@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod charts;
 pub mod handlers;
 pub mod realtime;
+pub mod telemetry;
 pub mod testing;
 
 use laravel::Application;
