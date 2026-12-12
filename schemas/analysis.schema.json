@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "EvapTrimSplit": {
+      "additionalProperties": false,
+      "properties": {
+        "purge_active_mean_total": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "purge_active_samples": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "purge_off_mean_total": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "purge_off_samples": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "purge_off_samples",
+        "purge_off_mean_total",
+        "purge_active_samples",
+        "purge_active_mean_total"
+      ],
+      "type": "object"
+    },
+    "PeakReading": {
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frp_at_peak": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "lambda_at_peak": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "value",
+        "frame",
+        "lambda_at_peak",
+        "frp_at_peak"
+      ],
+      "type": "object"
+    },
+    "SensorParity": {
+      "additionalProperties": false,
+      "properties": {
+        "abs_delta": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "end_frame": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "primary_mean": {
+          "type": "number"
+        },
+        "reference_mean": {
+          "type": "number"
+        },
+        "sample_count": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_frame": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "primary_mean",
+        "reference_mean",
+        "abs_delta",
+        "sample_count",
+        "start_frame",
+        "end_frame"
+      ],
+      "type": "object"
+    },
+    "TrimBin": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "mean_ltft": {
+          "type": "number"
+        },
+        "mean_stft": {
+          "type": "number"
+        },
+        "mean_total": {
+          "type": "number"
+        },
+        "sample_count": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "sample_count",
+        "mean_stft",
+        "mean_ltft",
+        "mean_total"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/NickSpaghetti/VEDA/schemas/analysis.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Open data contract for deterministic KOEO parity, closed-loop fuel-trim bins, boost/FRP peaks, and EVAP correlation.",
+  "properties": {
+    "boost_peak": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PeakReading"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "closed_loop_frames": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "evap_correlation": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/EvapTrimSplit"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frame_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "frp_peak": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PeakReading"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "has_fuel_system_channel": {
+      "type": "boolean"
+    },
+    "koeo_iat_ambient": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SensorParity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "koeo_map_baro": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/SensorParity"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "trim_by_airflow": {
+      "items": {
+        "$ref": "#/$defs/TrimBin"
+      },
+      "type": "array"
+    },
+    "trim_by_map": {
+      "items": {
+        "$ref": "#/$defs/TrimBin"
+      },
+      "type": "array"
+    },
+    "trim_by_rpm": {
+      "items": {
+        "$ref": "#/$defs/TrimBin"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "frame_count",
+    "closed_loop_frames",
+    "has_fuel_system_channel",
+    "koeo_map_baro",
+    "koeo_iat_ambient",
+    "trim_by_map",
+    "trim_by_rpm",
+    "trim_by_airflow",
+    "boost_peak",
+    "frp_peak",
+    "evap_correlation"
+  ],
+  "title": "VEDA Deterministic Session Analysis",
+  "type": "object"
+}

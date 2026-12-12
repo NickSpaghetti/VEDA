@@ -1,0 +1,166 @@
+{
+  "$id": "https://github.com/NickSpaghetti/VEDA/schemas/session.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Open columnar JSON contract emitted by veda_core::export_json and stored in content-addressed blobs.",
+  "properties": {
+    "channels": {
+      "items": {
+        "properties": {
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "numeric",
+              "categorical"
+            ],
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": [
+                "number",
+                "string",
+                "null"
+              ]
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "unit",
+          "kind",
+          "values"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "faults": {
+      "items": {
+        "properties": {
+          "code": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "system": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "system",
+          "status"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "frame_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "metadata": {
+      "additionalProperties": false,
+      "properties": {
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocol": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "recorded_at_unix_s": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "sample_rate_hz": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sanitized": {
+          "type": "boolean"
+        },
+        "source_format": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_format",
+        "protocol",
+        "sanitized",
+        "recorded_at_unix_s",
+        "sample_rate_hz",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "point_measurements": {
+      "items": {
+        "properties": {
+          "label": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "value",
+          "unit"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "timestamps_ms": {
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "metadata",
+    "frame_count",
+    "timestamps_ms",
+    "channels",
+    "faults",
+    "point_measurements"
+  ],
+  "title": "VEDA Normalized Telemetry Session",
+  "type": "object"
+}

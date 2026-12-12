@@ -67,6 +67,7 @@
 
 pub mod analysis;
 pub mod channel;
+pub mod contracts;
 pub mod csv;
 pub mod error;
 pub mod export_csv;
@@ -89,6 +90,11 @@ pub use analysis::{
 };
 #[doc(inline)]
 pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};
+#[doc(inline)]
+pub use contracts::{
+    OPENAPI_CONTRACT_VERSION, analysis_schema_json, core_contract_files, format_contract_json,
+    openapi_spec_json, report_schema_json, session_schema_json,
+};
 #[doc(inline)]
 pub use csv::{CsvParseError, parse_csv, parse_csv_str};
 #[doc(inline)]

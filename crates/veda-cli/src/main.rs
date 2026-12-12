@@ -16,9 +16,9 @@ use pull::{PullOptions, SystemAdb, pull_tc_files};
 use serde::Serialize;
 use tracing::{debug, error, info};
 use veda_core::{
-    SanitizeOptions, Session, ValidationOptions, analyze_session, check_tc_sanitized, export_csv,
-    export_json, export_mdf4_to_writer, parse_csv, parse_tc, sanitize_tc_in_place,
-    validate_report_json,
+    SanitizeOptions, Session, ValidationOptions, analyze_session, check_tc_sanitized,
+    core_contract_files, export_csv, export_json, export_mdf4_to_writer, format_contract_json,
+    parse_csv, parse_tc, sanitize_tc_in_place, validate_report_json,
 };
 
 #[derive(Debug, Parser)]
@@ -112,6 +112,27 @@ enum Commands {
         #[arg(long, default_value = "127.0.0.1:8080")]
         bind: String,
     },
+    /// Generate or verify open data contract schemas and `OpenAPI` 3.1 specs.
+    Contracts {
+        #[command(subcommand)]
+        action: ContractsAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ContractsAction {
+    /// Emit canonical JSON Schema and `OpenAPI` 3.1 files from Rust code.
+    Generate {
+        /// Output directory for generated contract files.
+        #[arg(short, long, default_value = "schemas")]
+        output: PathBuf,
+    },
+    /// Verify checked-in contract files match code-generated specs (fails on drift).
+    Check {
+        /// Directory containing checked-in contract files.
+        #[arg(short, long, default_value = "schemas")]
+        dir: PathBuf,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -164,6 +185,57 @@ fn main() -> ExitCode {
         Commands::Analyze { input } => run_analyze(&input),
         Commands::Validate { session, report } => run_validate(&session, &report),
         Commands::Mcp { transport, bind } => run_mcp(transport, &bind),
+        Commands::Contracts { action } => run_contracts(action),
+    }
+}
+
+fn all_contract_files() -> Vec<(&'static str, serde_json::Value)> {
+    let mut files = core_contract_files();
+    files.push(("mcp-tools.json", mcp::pinned_tools_schema()));
+    files
+}
+
+fn run_contracts(action: ContractsAction) -> ExitCode {
+    let specs = all_contract_files();
+    match action {
+        ContractsAction::Generate { output } => {
+            if let Err(err) = fs::create_dir_all(&output) {
+                return emit_error(
+                    "io_error",
+                    format!("failed to create {}: {err}", output.display()),
+                );
+            }
+            let mut written = Vec::with_capacity(specs.len());
+            for (name, value) in specs {
+                let rendered = format_contract_json(&value);
+                let target = output.join(name);
+                if let Err(err) = fs::write(&target, rendered) {
+                    return emit_error(
+                        "io_error",
+                        format!("failed to write {}: {err}", target.display()),
+                    );
+                }
+                written.push(target.display().to_string());
+            }
+            emit_json(&serde_json::json!({ "generated": written }))
+        }
+        ContractsAction::Check { dir } => {
+            let mut drifted = Vec::new();
+            for (name, value) in specs {
+                let expected = format_contract_json(&value);
+                let target = dir.join(name);
+                match fs::read_to_string(&target) {
+                    Ok(actual) if actual == expected => {}
+                    Ok(_) => drifted.push(format!("{name}: content differs from code")),
+                    Err(_) => drifted.push(format!("{name}: missing at {}", target.display())),
+                }
+            }
+            if drifted.is_empty() {
+                return emit_json(&serde_json::json!({ "valid": true, "drifted": [] }));
+            }
+            let _ = emit_json(&serde_json::json!({ "valid": false, "drifted": drifted }));
+            ExitCode::FAILURE
+        }
     }
 }
 

@@ -32,6 +32,19 @@ fn web_routes(route: &mut Router) {
     route.get("/sessions/{id}/export/{format}", handlers::sessions_export);
 }
 
+fn data_api_routes(route: &mut Router) {
+    route.get("/v1/health", handlers::api_v1_health);
+    route.post("/v1/sessions", handlers::api_v1_sessions_store);
+    route.get(
+        "/v1/sessions/{id}/analysis",
+        handlers::api_v1_sessions_analysis,
+    );
+    route.get(
+        "/v1/sessions/{id}/export/{format}",
+        handlers::sessions_export,
+    );
+}
+
 /// Builds the configured VEDA Laravel Rust [`ApplicationBuilder`].
 pub fn configure() -> ApplicationBuilder {
     Application::configure()
@@ -40,6 +53,6 @@ pub fn configure() -> ApplicationBuilder {
             views.namespace("veda", laravel::embed!("resources/views"));
         })
         .with_routing(|routing, _| {
-            routing.web(web_routes);
+            routing.web(web_routes).api(data_api_routes);
         })
 }
