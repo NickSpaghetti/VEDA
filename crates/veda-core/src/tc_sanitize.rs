@@ -24,8 +24,7 @@ use crate::tc::TcParseError;
 const FILE_HEADER_MIN_LEN: usize = 0x34;
 const DONGLE_SERIAL_OFFSET: usize = 0x24;
 const DONGLE_SERIAL_LEN: usize = 16;
-const BLOCK_HEADER_MIN_LEN: usize = 16;
-const BLOCK_TYPE_STRING_TABLE: u16 = 2;
+use crate::tc::{BLOCK_HEADER_MIN_LEN, BLOCK_TYPE_STRING_TABLE};
 
 const SCRUBBED_VIN: &[u8; 17] = b"00000000000000000";
 const DUMMY_SCANNER_VIN: &[u8; 17] = b"12345678976543210";

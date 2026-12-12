@@ -24,9 +24,9 @@ use crate::session::{Session, SessionMetadata, SourceFormat, VehicleProtocol};
 use crate::unit::Unit;
 
 const FILE_HEADER_MIN_LEN: usize = 16;
-const BLOCK_HEADER_MIN_LEN: usize = 16;
+pub(crate) const BLOCK_HEADER_MIN_LEN: usize = 16;
 const BLOCK_TYPE_GROUP: u16 = 1;
-const BLOCK_TYPE_STRING_TABLE: u16 = 2;
+pub(crate) const BLOCK_TYPE_STRING_TABLE: u16 = 2;
 const BLOCK_TYPE_FRAMES: u16 = 4;
 const BLOCK_TYPE_PID_DEFS: u16 = 5;
 const DEFAULT_FRAME_STEP_MS: u32 = 1_000;
