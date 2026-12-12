@@ -907,8 +907,8 @@ async fn project_report_or_deterministic(
 ) -> laravel::Result<(String, Vec<HighlightView>, Option<ReportMetaView>)> {
     let Some(row) = report_row else {
         return Ok((
-            build_deterministic_summary(analysis),
-            build_highlights(session, analysis),
+            build_deterministic_summary(analysis, register),
+            build_highlights(session, analysis, register),
             None,
         ));
     };
@@ -1126,7 +1126,68 @@ fn map_trim_bins(bins: &[veda_core::TrimBin]) -> Vec<TrimBinView> {
         .collect()
 }
 
-fn build_deterministic_summary(analysis: &SessionAnalysis) -> String {
+fn build_deterministic_summary(analysis: &SessionAnalysis, register: &str) -> String {
+    if register == "plain" {
+        let mut parts = Vec::new();
+        if let Some(first) = analysis.trim_by_airflow.first() {
+            let direction = if first.mean_total >= 10.0 {
+                format!(
+                    "adding {:+.1}% extra fuel at low airflow, which suggests unmetered air entering the intake or weak fuel delivery",
+                    first.mean_total
+                )
+            } else if first.mean_total <= -10.0 {
+                format!(
+                    "removing {:+.1}% fuel at low airflow because the mixture is running rich",
+                    first.mean_total
+                )
+            } else {
+                format!(
+                    "keeping fuel correction near normal ({:+.1}%) at low airflow",
+                    first.mean_total
+                )
+            };
+            parts.push(format!(
+                "The engine computer is {direction} across {} closed-loop samples",
+                first.sample_count
+            ));
+        }
+        if let Some(last) = analysis.trim_by_airflow.last()
+            && analysis.trim_by_airflow.len() > 1
+        {
+            parts.push(format!(
+                "At higher airflow, fuel correction moves to {:+.1}%",
+                last.mean_total
+            ));
+        }
+        if let Some(koeo) = &analysis.koeo_map_baro {
+            if koeo.abs_delta > 4.0 {
+                parts.push(format!(
+                    "Before cranking, the intake pressure sensor ({:.1} kilopascals) disagrees with outside air pressure ({:.1} kilopascals) by {:.1} kilopascals",
+                    koeo.primary_mean, koeo.reference_mean, koeo.abs_delta
+                ));
+            } else {
+                parts.push(format!(
+                    "Before cranking, the intake pressure sensor ({:.1} kilopascals) matches outside air pressure ({:.1} kilopascals)",
+                    koeo.primary_mean, koeo.reference_mean
+                ));
+            }
+        }
+        if let Some(frp) = &analysis.frp_peak {
+            parts.push(format!(
+                "Highest measured fuel rail pressure was {:.0} kilopascals",
+                frp.value
+            ));
+        }
+        return if parts.is_empty() {
+            format!(
+                "Loaded {} recorded frames ({} in closed-loop fuel control). Pick any channel to inspect the drive.",
+                analysis.frame_count, analysis.closed_loop_frames
+            )
+        } else {
+            format!("{}.", parts.join(". "))
+        };
+    }
+
     let mut parts = Vec::new();
     if let Some(first) = analysis.trim_by_airflow.first() {
         parts.push(format!(

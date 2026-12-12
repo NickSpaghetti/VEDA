@@ -19,6 +19,7 @@ Instructions for agents working on **VEDA** (Vehicle Evidence and Diagnostic Ana
 | Document | Covers |
 |---|---|
 | [Engineering and diagnostic principles](docs/Principles.md) | Core values: evidence only, no speculation, dual-audience clarity, and deterministic guardrails. |
+| [Design principles](docs/DesignPrinciples.md) | Visual and interaction philosophy: floating matte islands, zero borders or gradients, neutral-at-rest color discipline, and beginner-first clarity. |
 | [Workspace architecture and data flow](docs/Architecture.md) | Flat Cargo workspace (`veda-core`, `veda-cli`, `veda-tui`, `veda-web`, and `veda-obd`), data flow, and boundaries. |
 | [Database schema and blob storage](docs/Database.md) | SQLite and PostgreSQL schema for `veda-web` (Laravel Rust), telemetry storage, and migrations. |
 | [Coding style and Rust guidelines](docs/CodingStyle.md) | `#![forbid(unsafe_code)]`, no regex, Microsoft Pragmatic Rust Guidelines (`M-*`), strong types, error handling, and workspace lints. |
