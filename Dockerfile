@@ -112,18 +112,20 @@ CMD ["/bin/bash"]
 FROM dev AS build
 
 ARG APP_VERSION=dev
+ARG USER_UID=1000
+ARG USER_GID=1000
 ENV VEDA_VERSION=${APP_VERSION}
 
 WORKDIR /src
-COPY --chown=${USER_UID}:${USER_GID} . .
+COPY --chown=${USER_UID}:${USER_GID} Cargo.toml Cargo.lock ./
+COPY --chown=${USER_UID}:${USER_GID} crates/ ./crates/
 
-# Wave 0: workspace crates have not been scaffolded yet. Once Cargo.toml exists,
-# this stage compiles release binaries into /src/target/release.
-RUN if [ -f Cargo.toml ]; then \
-        cargo build --workspace --release; \
-    else \
-        mkdir -p /src/target/release; \
-    fi
+RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
+    --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
+    --mount=type=cache,id=veda-target-release,target=/src/target,uid=${USER_UID},gid=${USER_GID} \
+    cargo build --workspace --release \
+    && mkdir -p /src/out \
+    && cp /src/target/release/veda /src/target/release/veda-tui /src/target/release/veda-web /src/out/
 
 # =============================================================================
 # Stage 3: prod — minimal runtime image (extends base, zero dev/SDK tools)
@@ -131,7 +133,7 @@ RUN if [ -f Cargo.toml ]; then \
 FROM base AS prod
 
 WORKDIR /app
-COPY --from=build /src/target/release/ /app/bin/
+COPY --from=build /src/out/ /app/bin/
 
 ENV PATH="/app/bin:/usr/local/bin:/usr/bin:/bin"
 
