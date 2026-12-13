@@ -1038,3 +1038,465 @@ fn extract_total_trim(session: &Session) -> Vec<Option<f64>> {
         })
         .collect()
 }
+
+/// One searchable generic OBD-II catalog entry for Workbench autocomplete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DtcCatalogEntry {
+    /// Canonical 5-character OBD-II code (e.g. `"P0171"`).
+    pub code: &'static str,
+    /// Owner-facing Plain English title (zero abbreviations).
+    pub title_plain: &'static str,
+    /// Shop-technician title.
+    pub title_technical: &'static str,
+    /// Subsystem label (e.g. `"Fuel and Air Metering"`).
+    pub subsystem_label: &'static str,
+    /// Searchable symptom keywords (space-separated lowercase).
+    #[serde(skip_serializing)]
+    pub keywords: &'static str,
+}
+
+/// Built-in MIT-safe generic OBD-II catalog for instant autocomplete search.
+const GENERIC_DTC_CATALOG: &[DtcCatalogEntry] = &[
+    DtcCatalogEntry {
+        code: "P0171",
+        title_plain: "Engine running too lean on bank 1 (too much air or too little fuel)",
+        title_technical: "System Too Lean (Bank 1)",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "lean vacuum leak fuel trim stft ltft bank 1 intake",
+    },
+    DtcCatalogEntry {
+        code: "P0174",
+        title_plain: "Engine running too lean on bank 2 (too much air or too little fuel)",
+        title_technical: "System Too Lean (Bank 2)",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "lean vacuum leak fuel trim stft ltft bank 2 intake",
+    },
+    DtcCatalogEntry {
+        code: "P0172",
+        title_plain: "Engine running too rich on bank 1 (too much fuel or too little air)",
+        title_technical: "System Too Rich (Bank 1)",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "rich injector leaking fuel trim stft ltft bank 1 black smoke",
+    },
+    DtcCatalogEntry {
+        code: "P0175",
+        title_plain: "Engine running too rich on bank 2 (too much fuel or too little air)",
+        title_technical: "System Too Rich (Bank 2)",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "rich injector leaking fuel trim stft ltft bank 2",
+    },
+    DtcCatalogEntry {
+        code: "P0300",
+        title_plain: "Random or multiple engine cylinder misfires detected",
+        title_technical: "Random / Multiple Cylinder Misfire Detected",
+        subsystem_label: "Ignition System or Misfire",
+        keywords: "misfire rough idle hesitation shaking spark coil plug",
+    },
+    DtcCatalogEntry {
+        code: "P0301",
+        title_plain: "Cylinder 1 misfire detected",
+        title_technical: "Cylinder 1 Misfire Detected",
+        subsystem_label: "Ignition System or Misfire",
+        keywords: "misfire cylinder 1 spark coil plug",
+    },
+    DtcCatalogEntry {
+        code: "P0302",
+        title_plain: "Cylinder 2 misfire detected",
+        title_technical: "Cylinder 2 Misfire Detected",
+        subsystem_label: "Ignition System or Misfire",
+        keywords: "misfire cylinder 2 spark coil plug",
+    },
+    DtcCatalogEntry {
+        code: "P0303",
+        title_plain: "Cylinder 3 misfire detected",
+        title_technical: "Cylinder 3 Misfire Detected",
+        subsystem_label: "Ignition System or Misfire",
+        keywords: "misfire cylinder 3 spark coil plug",
+    },
+    DtcCatalogEntry {
+        code: "P0304",
+        title_plain: "Cylinder 4 misfire detected",
+        title_technical: "Cylinder 4 Misfire Detected",
+        subsystem_label: "Ignition System or Misfire",
+        keywords: "misfire cylinder 4 spark coil plug",
+    },
+    DtcCatalogEntry {
+        code: "P0299",
+        title_plain: "Turbocharger or supercharger boost pressure lower than expected",
+        title_technical: "Turbocharger / Supercharger Underboost Condition",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "boost underboost turbo supercharger wastegate charge pipe leak power loss",
+    },
+    DtcCatalogEntry {
+        code: "P0420",
+        title_plain: "Catalytic converter efficiency below target on bank 1",
+        title_technical: "Catalyst System Efficiency Below Threshold (Bank 1)",
+        subsystem_label: "Auxiliary Emission Controls",
+        keywords: "catalyst catalytic converter o2 oxygen sensor exhaust bank 1",
+    },
+    DtcCatalogEntry {
+        code: "P0430",
+        title_plain: "Catalytic converter efficiency below target on bank 2",
+        title_technical: "Catalyst System Efficiency Below Threshold (Bank 2)",
+        subsystem_label: "Auxiliary Emission Controls",
+        keywords: "catalyst catalytic converter o2 oxygen sensor exhaust bank 2",
+    },
+    DtcCatalogEntry {
+        code: "P0128",
+        title_plain: "Engine coolant stayed cooler than normal operating temperature",
+        title_technical: "Coolant Thermostat Below Regulating Temperature",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "thermostat coolant temperature ect cold warm up",
+    },
+    DtcCatalogEntry {
+        code: "P0455",
+        title_plain: "Large fuel vapor containment system leak detected",
+        title_technical: "EVAP Emission System Leak Detected (Gross Leak)",
+        subsystem_label: "Auxiliary Emission Controls",
+        keywords: "evap fuel cap gas cap vapor purge leak",
+    },
+    DtcCatalogEntry {
+        code: "P0456",
+        title_plain: "Very small fuel vapor containment system leak detected",
+        title_technical: "EVAP Emission System Leak Detected (Very Small Leak)",
+        subsystem_label: "Auxiliary Emission Controls",
+        keywords: "evap fuel cap gas cap vapor purge small leak",
+    },
+    DtcCatalogEntry {
+        code: "P0101",
+        title_plain: "Mass airflow sensor reading out of expected range",
+        title_technical: "Mass or Volume Air Flow Circuit Range / Performance",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "maf mass airflow intake sensor air flow",
+    },
+    DtcCatalogEntry {
+        code: "P0106",
+        title_plain: "Intake manifold pressure sensor reading out of expected range",
+        title_technical: "Manifold Absolute Pressure / Barometric Pressure Circuit Range",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "map baro manifold pressure sensor intake koeo",
+    },
+    DtcCatalogEntry {
+        code: "P0562",
+        title_plain: "Vehicle electrical system voltage dropped too low while running",
+        title_technical: "System Voltage Low",
+        subsystem_label: "Vehicle Speed Control and Idle Control System",
+        keywords: "voltage battery alternator charging low power electrical",
+    },
+    DtcCatalogEntry {
+        code: "P2135",
+        title_plain: "Dual throttle position sensors disagreed with each other",
+        title_technical: "Throttle / Pedal Position Sensor A/B Voltage Correlation",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "throttle tps pedal correlation limp mode reduced power",
+    },
+    DtcCatalogEntry {
+        code: "P0087",
+        title_plain: "Fuel rail pressure dropped too low under load",
+        title_technical: "Fuel Rail / System Pressure Too Low",
+        subsystem_label: "Fuel and Air Metering",
+        keywords: "fuel rail pressure hpfp pump low pressure sag",
+    },
+];
+
+/// Searches the built-in MIT-safe generic OBD-II catalog by code prefix or
+/// symptom keyword (case-insensitive, zero regex).
+#[must_use]
+pub fn search_dtc_catalog(query: &str, limit: usize) -> Vec<DtcCatalogEntry> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let needle = query.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return GENERIC_DTC_CATALOG.iter().take(limit).cloned().collect();
+    }
+
+    let mut ranked: Vec<(u8, &DtcCatalogEntry)> = Vec::new();
+    for entry in GENERIC_DTC_CATALOG {
+        let code_low = entry.code.to_ascii_lowercase();
+        let score = if code_low == needle {
+            0
+        } else if code_low.starts_with(&needle) {
+            1
+        } else if entry.keywords.contains(&needle) {
+            2
+        } else if entry.title_technical.to_ascii_lowercase().contains(&needle)
+            || entry.title_plain.to_ascii_lowercase().contains(&needle)
+            || entry.subsystem_label.to_ascii_lowercase().contains(&needle)
+        {
+            3
+        } else {
+            continue;
+        };
+        ranked.push((score, entry));
+    }
+
+    ranked.sort_by_key(|(score, _)| *score);
+    ranked
+        .into_iter()
+        .take(limit)
+        .map(|(_, entry)| entry.clone())
+        .collect()
+}
+
+/// Splits a comma-, semicolon-, or whitespace-separated trouble code list into
+/// `(valid_canonical_codes, invalid_tokens)` while preserving order and
+/// deduplicating valid codes.
+#[must_use]
+pub fn parse_dtc_list(raw: &str) -> (Vec<String>, Vec<String>) {
+    let mut valid = Vec::new();
+    let mut invalid = Vec::new();
+    for token in raw.split(|c: char| c == ',' || c == ';' || c.is_ascii_whitespace()) {
+        let trimmed = token.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(parsed) = parse_dtc(trimmed) {
+            push_unique(&mut valid, parsed.canonical);
+        } else {
+            push_unique(&mut invalid, trimmed.to_ascii_uppercase());
+        }
+    }
+    (valid, invalid)
+}
+
+/// Relationship between two trouble codes' causal fault windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DtcCorrelationKind {
+    /// Both trouble codes triggered during an overlapping time span.
+    Overlapping,
+    /// The primary code triggered shortly before the secondary code (potential
+    /// root cause preceding a downstream symptom).
+    Preceding,
+}
+
+/// Cross-code causal window correlation between two evaluated DTCs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DtcCorrelation {
+    /// Leading or first canonical DTC code.
+    pub primary_code: String,
+    /// Concurrent or following canonical DTC code.
+    pub secondary_code: String,
+    /// Whether the fault windows overlapped or occurred sequentially.
+    pub kind: DtcCorrelationKind,
+    /// Inclusive zero-based start frame of the combined correlated span.
+    pub start_frame: usize,
+    /// Inclusive zero-based end frame of the combined correlated span.
+    pub end_frame: usize,
+    /// Start timestamp in seconds of the correlated span.
+    pub start_s: f64,
+    /// End timestamp in seconds of the correlated span.
+    pub end_s: f64,
+    /// How many seconds `primary_code` started before `secondary_code` (`>= 0.0`).
+    pub lead_seconds: f64,
+    /// Plain English correlation summary (zero abbreviations).
+    pub summary_plain: String,
+    /// Shop-technician correlation summary.
+    pub summary_technical: String,
+}
+
+/// Combined multi-DTC evaluation uniting matched channels, missing sensors,
+/// per-code evaluations, and cross-code window correlations.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MultiDtcEvaluation {
+    /// Individual per-code evaluations in input order.
+    pub evaluations: Vec<DtcEvaluation>,
+    /// Deduplicated union of matched channel IDs across all active codes.
+    pub matched_channel_ids: Vec<String>,
+    /// Deduplicated union of missing sensor names across all active codes.
+    pub missing_sensors: Vec<String>,
+    /// Detected overlapping or sequential fault-window correlations across codes.
+    pub correlations: Vec<DtcCorrelation>,
+}
+
+const MAX_SEQUENTIAL_GAP_S: f64 = 15.0;
+
+/// Evaluates multiple OBD-II / UDS trouble codes together, uniting matched
+/// channels and detecting overlapping or sequential causal fault windows.
+///
+/// Returns `None` if `codes` contains no valid trouble codes.
+#[must_use]
+pub fn evaluate_dtcs(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    codes: &[String],
+) -> Option<MultiDtcEvaluation> {
+    let mut evaluations = Vec::new();
+    let mut seen_codes = Vec::new();
+    let mut matched_channel_ids = Vec::new();
+    let mut missing_sensors = Vec::new();
+
+    for raw in codes {
+        let Some(eval) = evaluate_dtc(session, analysis, raw) else {
+            continue;
+        };
+        if seen_codes.iter().any(|c| c == &eval.parsed.canonical) {
+            continue;
+        }
+        seen_codes.push(eval.parsed.canonical.clone());
+        for ch in &eval.matched_channel_ids {
+            push_unique(&mut matched_channel_ids, ch.clone());
+        }
+        for missing in &eval.missing_sensors {
+            push_unique(&mut missing_sensors, missing.clone());
+        }
+        evaluations.push(eval);
+    }
+
+    if evaluations.is_empty() {
+        return None;
+    }
+
+    let correlations = correlate_dtc_windows(&evaluations);
+
+    Some(MultiDtcEvaluation {
+        evaluations,
+        matched_channel_ids,
+        missing_sensors,
+        correlations,
+    })
+}
+
+fn correlate_dtc_windows(evaluations: &[DtcEvaluation]) -> Vec<DtcCorrelation> {
+    let mut correlations = Vec::new();
+
+    for i in 0..evaluations.len() {
+        for j in (i + 1)..evaluations.len() {
+            let eval_a = &evaluations[i];
+            let eval_b = &evaluations[j];
+            if eval_a.windows.is_empty() || eval_b.windows.is_empty() {
+                continue;
+            }
+            if let Some(best) = best_window_correlation(eval_a, eval_b) {
+                correlations.push(best);
+            }
+        }
+    }
+
+    correlations
+}
+
+fn best_window_correlation(
+    eval_a: &DtcEvaluation,
+    eval_b: &DtcEvaluation,
+) -> Option<DtcCorrelation> {
+    let mut best: Option<(u8, f64, DtcCorrelation)> = None;
+
+    for wa in &eval_a.windows {
+        for wb in &eval_b.windows {
+            let (first_code, first_w, second_code, second_w) = if wa.start_frame <= wb.start_frame {
+                (&eval_a.parsed.canonical, wa, &eval_b.parsed.canonical, wb)
+            } else {
+                (&eval_b.parsed.canonical, wb, &eval_a.parsed.canonical, wa)
+            };
+
+            if let Some((rank, dist, corr)) =
+                classify_window_pair(first_code, first_w, second_code, second_w)
+            {
+                let replace = match &best {
+                    None => true,
+                    Some((best_rank, best_dist, _)) => {
+                        rank < *best_rank || (rank == *best_rank && dist < *best_dist)
+                    }
+                };
+                if replace {
+                    best = Some((rank, dist, corr));
+                }
+            }
+        }
+    }
+
+    best.map(|(_, _, corr)| corr)
+}
+
+fn classify_window_pair(
+    first_code: &str,
+    first_w: &DtcWindow,
+    second_code: &str,
+    second_w: &DtcWindow,
+) -> Option<(u8, f64, DtcCorrelation)> {
+    let overlaps =
+        first_w.start_frame <= second_w.end_frame && second_w.start_frame <= first_w.end_frame;
+    let gap_s = (second_w.start_s - first_w.end_s).max(0.0);
+    let lead_s = (second_w.start_s - first_w.start_s).max(0.0);
+
+    if overlaps && lead_s >= 0.5 {
+        let start_frame = first_w.start_frame.min(second_w.start_frame);
+        let end_frame = first_w.end_frame.max(second_w.end_frame);
+        let start_s = first_w.start_s.min(second_w.start_s);
+        let end_s = first_w.end_s.max(second_w.end_s);
+        Some((
+            0,
+            lead_s,
+            DtcCorrelation {
+                primary_code: first_code.to_owned(),
+                secondary_code: second_code.to_owned(),
+                kind: DtcCorrelationKind::Preceding,
+                start_frame,
+                end_frame,
+                start_s,
+                end_s,
+                lead_seconds: lead_s,
+                summary_plain: format!(
+                    "{first_code} started {lead_s:.1} seconds before {second_code} and overlapped (possible root cause leading into downstream symptom)"
+                ),
+                summary_technical: format!(
+                    "{first_code} preceded {second_code} by {lead_s:.1}s with overlapping fault windows ({start_s:.1}s to {end_s:.1}s)"
+                ),
+            },
+        ))
+    } else if overlaps {
+        let start_frame = first_w.start_frame.max(second_w.start_frame);
+        let end_frame = first_w.end_frame.min(second_w.end_frame);
+        let start_s = first_w.start_s.max(second_w.start_s);
+        let end_s = first_w.end_s.min(second_w.end_s);
+        Some((
+            1,
+            0.0,
+            DtcCorrelation {
+                primary_code: first_code.to_owned(),
+                secondary_code: second_code.to_owned(),
+                kind: DtcCorrelationKind::Overlapping,
+                start_frame,
+                end_frame,
+                start_s,
+                end_s,
+                lead_seconds: 0.0,
+                summary_plain: format!(
+                    "{first_code} and {second_code} happened at the same time from {start_s:.1} seconds to {end_s:.1} seconds"
+                ),
+                summary_technical: format!(
+                    "Concurrent {first_code} + {second_code} fault window overlap ({start_s:.1}s to {end_s:.1}s)"
+                ),
+            },
+        ))
+    } else if gap_s <= MAX_SEQUENTIAL_GAP_S {
+        let start_frame = first_w.start_frame;
+        let end_frame = second_w.end_frame;
+        let start_s = first_w.start_s;
+        let end_s = second_w.end_s;
+        Some((
+            2,
+            gap_s,
+            DtcCorrelation {
+                primary_code: first_code.to_owned(),
+                secondary_code: second_code.to_owned(),
+                kind: DtcCorrelationKind::Preceding,
+                start_frame,
+                end_frame,
+                start_s,
+                end_s,
+                lead_seconds: lead_s,
+                summary_plain: format!(
+                    "{first_code} happened {gap_s:.1} seconds before {second_code} (possible sequence from root cause to follow-on fault)"
+                ),
+                summary_technical: format!(
+                    "Sequential fault progression: {first_code} followed {gap_s:.1}s later by {second_code} ({start_s:.1}s to {end_s:.1}s)"
+                ),
+            },
+        ))
+    } else {
+        None
+    }
+}
