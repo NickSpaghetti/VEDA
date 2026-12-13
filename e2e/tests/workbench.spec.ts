@@ -20,7 +20,7 @@ test("uploads recording, renders matte Floating Islands workbench, presets, regi
   await page.fill('input[name="title"]', "E2E Workbench Session");
   await page.setInputFiles('input[name="recording"]', fixtureTc);
   await page.click('button[type="submit"]');
-  await page.waitForURL(/\/sessions\/\d+/);
+  await page.waitForURL(/\/sessions\/[0-9a-z]{12}/);
 
   // 3. Synchronized uPlot canvas lanes, Drive Story, and 4 inline spec meters render cleanly.
   await expect(page.locator("#wb-lanes canvas").first()).toBeVisible();
@@ -72,7 +72,7 @@ test("uploads recording, renders matte Floating Islands workbench, presets, regi
 
   // 10. Navigate from session workbench directly into per-session Binary Inspector.
   const sessionUrl = page.url();
-  const match = sessionUrl.match(/\/sessions\/(\d+)/);
+  const match = sessionUrl.match(/\/sessions\/([0-9a-z]{12})/);
   expect(match).not.toBeNull();
   await page.goto(`/sessions/${match![1]}/inspector`);
   await expect(page.locator("#hex-viewport .hb").first()).toBeVisible();

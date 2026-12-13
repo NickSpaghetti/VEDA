@@ -100,49 +100,49 @@ pub mod web {
 
     /// Builds a concrete session detail URL (`/sessions/{id}`).
     #[must_use]
-    pub fn session_url(id: i64) -> String {
+    pub fn session_url(id: &str) -> String {
         format!("/sessions/{id}")
     }
 
     /// Builds a concrete session series URL (`/sessions/{id}/series`).
     #[must_use]
-    pub fn session_series_url(id: i64) -> String {
+    pub fn session_series_url(id: &str) -> String {
         format!("/sessions/{id}/series")
     }
 
     /// Builds a concrete session bins URL (`/sessions/{id}/bins`).
     #[must_use]
-    pub fn session_bins_url(id: i64) -> String {
+    pub fn session_bins_url(id: &str) -> String {
         format!("/sessions/{id}/bins")
     }
 
     /// Builds a concrete session sidebar URL (`/sessions/{id}/sidebar`).
     #[must_use]
-    pub fn session_sidebar_url(id: i64) -> String {
+    pub fn session_sidebar_url(id: &str) -> String {
         format!("/sessions/{id}/sidebar")
     }
 
     /// Builds a concrete session DTC filter URL (`/sessions/{id}/dtc`).
     #[must_use]
-    pub fn session_dtc_url(id: i64) -> String {
+    pub fn session_dtc_url(id: &str) -> String {
         format!("/sessions/{id}/dtc")
     }
 
     /// Builds a concrete session export URL (`/sessions/{id}/export/{format}`).
     #[must_use]
-    pub fn session_export_url(id: i64, format: &str) -> String {
+    pub fn session_export_url(id: &str, format: &str) -> String {
         format!("/sessions/{id}/export/{format}")
     }
 
     /// Builds a concrete session inspector URL (`/sessions/{id}/inspector`).
     #[must_use]
-    pub fn session_inspector_url(id: i64) -> String {
+    pub fn session_inspector_url(id: &str) -> String {
         format!("/sessions/{id}/inspector")
     }
 
     /// Builds a concrete session inspector slice URL (`/sessions/{id}/inspector/slice`).
     #[must_use]
-    pub fn session_inspector_slice_url(id: i64) -> String {
+    pub fn session_inspector_slice_url(id: &str) -> String {
         format!("/sessions/{id}/inspector/slice")
     }
 
@@ -185,19 +185,19 @@ pub mod api_v1 {
 
     /// Builds `POST /api/v1/sessions/{id}/reports`.
     #[must_use]
-    pub fn session_reports_url(id: i64) -> String {
+    pub fn session_reports_url(id: &str) -> String {
         format!("/api/v1/sessions/{id}/reports")
     }
 
     /// Builds `GET /api/v1/sessions/{id}/analysis`.
     #[must_use]
-    pub fn session_analysis_url(id: i64) -> String {
+    pub fn session_analysis_url(id: &str) -> String {
         format!("/api/v1/sessions/{id}/analysis")
     }
 
     /// Builds `GET /api/v1/sessions/{id}/export/{format}`.
     #[must_use]
-    pub fn session_export_url(id: i64, format: &str) -> String {
+    pub fn session_export_url(id: &str, format: &str) -> String {
         format!("/api/v1/sessions/{id}/export/{format}")
     }
 }

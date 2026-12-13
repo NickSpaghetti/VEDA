@@ -27,6 +27,7 @@ use crate::charts::{
     HighlightView, SeriesQuery, build_chart_series, build_highlights, list_channel_summaries,
     select_trim_bins,
 };
+use crate::public_id;
 use crate::realtime::{ReportPublishedEvent, publish_report_update, subscribe_report_updates};
 use crate::routes::{env_keys, views, web};
 use crate::schema::{diagnostic_reports, diagnostic_sessions, telemetry_blobs, vehicles};
@@ -133,7 +134,7 @@ pub struct SidebarQuery {
 
 #[derive(Debug, FromRow)]
 struct VehicleRow {
-    id: i64,
+    public_id: String,
     name: String,
     make: Option<String>,
     model: Option<String>,
@@ -143,7 +144,7 @@ struct VehicleRow {
 
 #[derive(Debug, Serialize)]
 struct VehicleView {
-    id: i64,
+    id: String,
     name: String,
     summary: String,
     protocol: String,
@@ -151,7 +152,7 @@ struct VehicleView {
 
 #[derive(Debug, FromRow)]
 struct SessionListRow {
-    id: i64,
+    public_id: String,
     title: String,
     original_filename: String,
     source_format: String,
@@ -162,7 +163,7 @@ struct SessionListRow {
 
 #[derive(Debug, Serialize)]
 struct SessionListView {
-    id: i64,
+    id: String,
     title: String,
     original_filename: String,
     source_format: String,
@@ -174,6 +175,7 @@ struct SessionListView {
 #[derive(Debug, FromRow)]
 struct SessionDetailRow {
     id: i64,
+    public_id: String,
     title: String,
     original_filename: String,
     source_format: String,
@@ -193,7 +195,7 @@ struct BlobRow {
 
 #[derive(Debug, Serialize)]
 struct SessionDetailView {
-    id: i64,
+    id: String,
     title: String,
     original_filename: String,
     source_format: String,
@@ -297,10 +299,13 @@ pub async fn api_v1_sessions_store(
 /// # Errors
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
-pub async fn api_v1_sessions_analysis(RoutePath(id): RoutePath<i64>) -> laravel::Result<Response> {
+pub async fn api_v1_sessions_analysis(
+    RoutePath(id): RoutePath<String>,
+) -> laravel::Result<Response> {
     let row = db::table(diagnostic_sessions::TABLE)
         .select([
             diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -311,7 +316,7 @@ pub async fn api_v1_sessions_analysis(RoutePath(id): RoutePath<i64>) -> laravel:
             diagnostic_sessions::NORMALIZED_BLOB_ID,
             diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col(diagnostic_sessions::ID).eq(id))
+        .filter(col(diagnostic_sessions::PUBLIC_ID).eq(id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
@@ -328,7 +333,7 @@ pub async fn api_v1_sessions_analysis(RoutePath(id): RoutePath<i64>) -> laravel:
 
 #[derive(Debug, Serialize)]
 struct IngestedSession {
-    id: i64,
+    id: String,
     title: String,
     source_format: String,
     frame_count: i64,
@@ -357,7 +362,7 @@ fn json_response<T: Serialize>(status: StatusCode, payload: &T) -> Response {
 pub async fn home() -> laravel::Result<View> {
     let rows = db::table(diagnostic_sessions::TABLE)
         .select([
-            diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -372,7 +377,7 @@ pub async fn home() -> laravel::Result<View> {
     let sessions: Vec<SessionListView> = rows
         .into_iter()
         .map(|r| SessionListView {
-            id: r.id,
+            id: r.public_id,
             title: r.title,
             original_filename: r.original_filename,
             source_format: r.source_format.to_ascii_uppercase(),
@@ -432,6 +437,7 @@ pub async fn vehicles_store(request: Request) -> laravel::Result<Response> {
 
     let now = current_timestamp_string();
     let values = Values::new()
+        .set(vehicles::PUBLIC_ID, public_id::new_vehicle_id())
         .set(vehicles::NAME, name)
         .set(vehicles::MAKE, trim_opt(form.make))
         .set(vehicles::MODEL, trim_opt(form.model))
@@ -468,7 +474,7 @@ pub async fn sessions_new() -> laravel::Result<View> {
 /// Returns a [`laravel::Error`] if database writes or I/O fail.
 pub async fn sessions_store(Valid(form): Valid<UploadSessionInput>) -> laravel::Result<Response> {
     match ingest_session_upload(form).await? {
-        Ok(created) => Ok(Redirect::to(web::session_url(created.id)).into_response()),
+        Ok(created) => Ok(Redirect::to(web::session_url(&created.id)).into_response()),
         Err(message) => render_upload_error(&message).await,
     }
 }
@@ -502,12 +508,7 @@ async fn ingest_session_upload(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or_else(|| filename.clone(), ToOwned::to_owned);
-    let explicit_vehicle_id: Option<i64> = form
-        .vehicle_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| s.parse::<i64>().ok());
+    let explicit_vehicle_id = resolve_vehicle_pk(form.vehicle_id.as_deref()).await?;
 
     ingest_parsed_session(
         filename,
@@ -521,8 +522,23 @@ async fn ingest_session_upload(
     .map(Ok)
 }
 
+async fn resolve_vehicle_pk(raw: Option<&str>) -> laravel::Result<Option<i64>> {
+    let Some(token) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if let Some(found) = db::table(vehicles::TABLE)
+        .select([vehicles::ID])
+        .filter(col(vehicles::PUBLIC_ID).eq(token))
+        .first::<VehicleIdRow>()
+        .await?
+    {
+        return Ok(Some(found.id));
+    }
+    Ok(None)
+}
+
 /// Ingests an in-memory `.TC` recording (such as a synthesized fault draft from `/inspector`)
-/// into content-addressed blob storage and `diagnostic_sessions`, returning its new session ID.
+/// into content-addressed blob storage and `diagnostic_sessions`, returning its prefixed `NanoID`.
 ///
 /// # Errors
 ///
@@ -531,7 +547,7 @@ pub(crate) async fn ingest_raw_tc_session(
     filename: &str,
     title: &str,
     raw_bytes: &[u8],
-) -> laravel::Result<Result<i64, String>> {
+) -> laravel::Result<Result<String, String>> {
     let clean_name = sanitize_filename(filename);
     let session = match parse_tc(raw_bytes) {
         Ok(s) => s,
@@ -599,8 +615,10 @@ async fn ingest_parsed_session(
         .and_then(|last| session.timestamp_ms(FrameIndex::new(last)))
         .map_or(0_i64, i64::from);
 
+    let session_public_id = public_id::new_session_id();
     let now = current_timestamp_string();
     let values = Values::new()
+        .set(diagnostic_sessions::PUBLIC_ID, session_public_id.clone())
         .set(diagnostic_sessions::VEHICLE_ID, vehicle_id)
         .set(diagnostic_sessions::TITLE, title.clone())
         .set(diagnostic_sessions::ORIGINAL_FILENAME, filename)
@@ -618,12 +636,12 @@ async fn ingest_parsed_session(
         .set(diagnostic_sessions::CREATED_AT, now.clone())
         .set(diagnostic_sessions::UPDATED_AT, now);
 
-    let session_id = db::table(diagnostic_sessions::TABLE)
+    let _session_pk = db::table(diagnostic_sessions::TABLE)
         .insert_get_id(values, diagnostic_sessions::ID)
         .await?;
 
     Ok(IngestedSession {
-        id: session_id,
+        id: session_public_id,
         title,
         source_format: source_format.as_str().to_owned(),
         frame_count,
@@ -691,6 +709,7 @@ async fn auto_match_or_create_vehicle_from_vin(
     let new_id = db::table(vehicles::TABLE)
         .insert_get_id(
             Values::new()
+                .set(vehicles::PUBLIC_ID, public_id::new_vehicle_id())
                 .set(vehicles::NAME, display_name)
                 .set(vehicles::MAKE, decoded.make)
                 .set(vehicles::MODEL, model)
@@ -723,8 +742,8 @@ struct ReportRow {
 
 #[derive(Debug, Serialize)]
 struct PublishedReportResponse {
-    id: i64,
-    session_id: i64,
+    id: String,
+    session_id: String,
     share_token: String,
     share_url: String,
     urgency: String,
@@ -754,10 +773,10 @@ struct ReportMetaView {
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
 pub async fn api_v1_reports_store(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     body: String,
 ) -> laravel::Result<Response> {
-    let (_row, session, _analysis) = load_session_and_analysis(id).await?;
+    let (row, session, _analysis) = load_session_and_analysis(&id).await?;
     let outcome = validate_report_json(&session, &body, ValidationOptions::default());
 
     if !outcome.valid {
@@ -776,14 +795,16 @@ pub async fn api_v1_reports_store(
     let report_blob_id =
         upsert_blob_record(&blob.sha256, blob.byte_size, &blob.relative_path).await?;
 
-    let share_token = generate_share_token(id, &blob.sha256);
+    let report_public_id = public_id::new_report_id();
+    let share_token = generate_share_token(row.id, &blob.sha256);
     let urgency_code = report.urgency.as_str().to_owned();
     let urgency_label = report.urgency.label().to_owned();
     let finding_count = i64::try_from(report.findings.len()).unwrap_or(0);
     let now = current_timestamp_string();
 
     let values = Values::new()
-        .set(diagnostic_reports::SESSION_ID, id)
+        .set(diagnostic_reports::PUBLIC_ID, report_public_id.clone())
+        .set(diagnostic_reports::SESSION_ID, row.id)
         .set(diagnostic_reports::REPORT_BLOB_ID, report_blob_id)
         .set(diagnostic_reports::SHARE_TOKEN, share_token.clone())
         .set(
@@ -799,13 +820,13 @@ pub async fn api_v1_reports_store(
         .set(diagnostic_reports::CREATED_AT, now.clone())
         .set(diagnostic_reports::UPDATED_AT, now);
 
-    let report_id = db::table(diagnostic_reports::TABLE)
+    let _report_pk = db::table(diagnostic_reports::TABLE)
         .insert_get_id(values, diagnostic_reports::ID)
         .await?;
 
     let share_url = web::report_url(&share_token);
     publish_report_update(ReportPublishedEvent {
-        session_id: id,
+        session_id: row.public_id.clone(),
         share_token: share_token.clone(),
         urgency_label,
         urgency_code: urgency_code.clone(),
@@ -814,8 +835,8 @@ pub async fn api_v1_reports_store(
     Ok(json_response(
         StatusCode::CREATED,
         &PublishedReportResponse {
-            id: report_id,
-            session_id: id,
+            id: report_public_id,
+            session_id: row.public_id,
             share_token,
             share_url,
             urgency: urgency_code,
@@ -852,7 +873,8 @@ pub async fn reports_show(
         .or_abort(404)?;
 
     let register = normalize_register(query.register.as_deref(), &report_row.default_register);
-    render_workbench_view(report_row.session_id, Some(report_row), register, true).await
+    let (row, session, analysis) = load_session_and_analysis_by_pk(report_row.session_id).await?;
+    render_workbench_view(row, session, analysis, Some(report_row), register, true).await
 }
 
 /// Returns a Hypermedia HTML fragment for the shareable report sidebar swapped
@@ -879,8 +901,11 @@ pub async fn reports_sidebar(
         .or_abort(404)?;
 
     let register = normalize_register(query.register.as_deref(), &report_row.default_register);
+    let (row, session, analysis) = load_session_and_analysis_by_pk(report_row.session_id).await?;
     render_sidebar_fragment(
-        report_row.session_id,
+        &row.public_id,
+        &session,
+        &analysis,
         Some(report_row),
         query.tab.as_deref(),
         register,
@@ -891,13 +916,13 @@ pub async fn reports_sidebar(
 /// Live WebSocket endpoint pushing real-time refresh events whenever an agent
 /// validates and publishes a report for `session_id` (`GET /ws/sessions/{id}/reports`).
 pub async fn ws_session_reports(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     ws: WebSocketUpgrade,
 ) -> axum::response::Response {
     ws.on_upgrade(move |socket| handle_report_ws(socket, id))
 }
 
-async fn handle_report_ws(mut socket: WebSocket, session_id: i64) {
+async fn handle_report_ws(mut socket: WebSocket, session_id: String) {
     let mut rx = subscribe_report_updates();
     while let Ok(event) = rx.recv().await {
         if event.session_id != session_id {
@@ -928,31 +953,34 @@ async fn handle_report_ws(mut socket: WebSocket, session_id: i64) {
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on query failure.
 pub async fn sessions_show(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<SidebarQuery>,
 ) -> laravel::Result<View> {
-    let latest_report = load_latest_report_row(id).await?;
+    let (row, session, analysis) = load_session_and_analysis(&id).await?;
+    let latest_report = load_latest_report_row(row.id).await?;
     let default_reg = latest_report
         .as_ref()
         .map_or(ReadingRegister::Technical.as_str(), |r| {
             r.default_register.as_str()
         });
     let register = normalize_register(query.register.as_deref(), default_reg);
-    render_workbench_view(id, latest_report, register, false).await
+    render_workbench_view(row, session, analysis, latest_report, register, false).await
 }
 
 async fn render_workbench_view(
-    id: i64,
+    row: SessionDetailRow,
+    session: Session,
+    analysis: SessionAnalysis,
     report_row: Option<ReportRow>,
     register: ReadingRegister,
     is_shared_link: bool,
 ) -> laravel::Result<View> {
-    let (row, session, analysis) = load_session_and_analysis(id).await?;
+    let public_id = row.public_id.clone();
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
 
     let session_view = SessionDetailView {
-        id: row.id,
+        id: row.public_id,
         title: row.title,
         original_filename: row.original_filename,
         source_format: row.source_format.to_ascii_uppercase(),
@@ -978,19 +1006,19 @@ async fn render_workbench_view(
         if is_shared_link {
             web::report_sidebar_url(&r.share_token)
         } else {
-            web::session_sidebar_url(id)
+            web::session_sidebar_url(&public_id)
         }
     } else {
-        web::session_sidebar_url(id)
+        web::session_sidebar_url(&public_id)
     };
     let dtc_base_url = if let Some(ref r) = report_row {
         if is_shared_link {
             web::report_dtc_url(&r.share_token)
         } else {
-            web::session_dtc_url(id)
+            web::session_dtc_url(&public_id)
         }
     } else {
-        web::session_dtc_url(id)
+        web::session_dtc_url(&public_id)
     };
     let session_fault_codes: Vec<String> = session
         .faults()
@@ -1029,10 +1057,10 @@ async fn render_workbench_view(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on failure.
 pub async fn sessions_dtc(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<DtcQuery>,
 ) -> laravel::Result<Response> {
-    let (_row, session, analysis) = load_session_and_analysis(id).await?;
+    let (_row, session, analysis) = load_session_and_analysis(&id).await?;
     Ok(evaluate_dtc_response(
         &session,
         &analysis,
@@ -1063,7 +1091,7 @@ pub async fn reports_dtc(
         .await?
         .or_abort(404)?;
 
-    let (_row, session, analysis) = load_session_and_analysis(report_row.session_id).await?;
+    let (_row, session, analysis) = load_session_and_analysis_by_pk(report_row.session_id).await?;
     Ok(evaluate_dtc_response(
         &session,
         &analysis,
@@ -1095,10 +1123,10 @@ fn evaluate_dtc_response(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
 pub async fn sessions_series(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<SeriesQuery>,
 ) -> laravel::Result<Response> {
-    let (_row, session, analysis) = load_session_and_analysis(id).await?;
+    let (_row, session, analysis) = load_session_and_analysis(&id).await?;
     let payload = build_chart_series(&session, &analysis, &query);
     Ok(json_response(StatusCode::OK, &payload))
 }
@@ -1110,10 +1138,10 @@ pub async fn sessions_series(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
 pub async fn sessions_bins(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<BinsQuery>,
 ) -> laravel::Result<View> {
-    let (_row, _session, analysis) = load_session_and_analysis(id).await?;
+    let (_row, _session, analysis) = load_session_and_analysis(&id).await?;
     let axis = query
         .by
         .as_deref()
@@ -1141,33 +1169,43 @@ pub async fn sessions_bins(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on I/O failure.
 pub async fn sessions_sidebar(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<SidebarQuery>,
 ) -> laravel::Result<View> {
-    let latest_report = load_latest_report_row(id).await?;
+    let (row, session, analysis) = load_session_and_analysis(&id).await?;
+    let latest_report = load_latest_report_row(row.id).await?;
     let default_reg = latest_report
         .as_ref()
         .map_or(ReadingRegister::Technical.as_str(), |r| {
             r.default_register.as_str()
         });
     let register = normalize_register(query.register.as_deref(), default_reg);
-    render_sidebar_fragment(id, latest_report, query.tab.as_deref(), register).await
+    render_sidebar_fragment(
+        &row.public_id,
+        &session,
+        &analysis,
+        latest_report,
+        query.tab.as_deref(),
+        register,
+    )
+    .await
 }
 
 async fn render_sidebar_fragment(
-    id: i64,
+    public_id: &str,
+    session: &Session,
+    analysis: &SessionAnalysis,
     report_row: Option<ReportRow>,
     tab: Option<&str>,
     register: ReadingRegister,
 ) -> laravel::Result<View> {
-    let (_row, session, analysis) = load_session_and_analysis(id).await?;
     let active_tab = tab.map_or(SidebarTab::Report, SidebarTab::parse);
 
     let (summary_text, highlights, report_meta) =
-        project_report_or_deterministic(&session, &analysis, report_row.as_ref(), register).await?;
-    let channels = list_channel_summaries(&session);
+        project_report_or_deterministic(session, analysis, report_row.as_ref(), register).await?;
+    let channels = list_channel_summaries(session);
     let default_axis = BinAxis::Airflow;
-    let (bins_title, bins_unit, raw_bins) = select_trim_bins(&analysis, default_axis);
+    let (bins_title, bins_unit, raw_bins) = select_trim_bins(analysis, default_axis);
     let airflow_bins = map_trim_bins(raw_bins);
     let baro_label = analysis
         .koeo_map_baro
@@ -1177,7 +1215,7 @@ async fn render_sidebar_fragment(
     Ok(view(
         views::SESSIONS_SIDEBAR,
         data! {
-            session_id => id,
+            session_id => public_id,
             active_tab => active_tab.as_str(),
             analysis => analysis,
             summary_text => summary_text,
@@ -1364,11 +1402,12 @@ fn normalize_register(requested: Option<&str>, fallback: &str) -> ReadingRegiste
 }
 
 async fn load_session_and_analysis(
-    id: i64,
+    public_id: &str,
 ) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
     let row = db::table(diagnostic_sessions::TABLE)
         .select([
             diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -1379,11 +1418,42 @@ async fn load_session_and_analysis(
             diagnostic_sessions::NORMALIZED_BLOB_ID,
             diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col(diagnostic_sessions::ID).eq(id))
+        .filter(col(diagnostic_sessions::PUBLIC_ID).eq(public_id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
 
+    hydrate_session_and_analysis(row).await
+}
+
+async fn load_session_and_analysis_by_pk(
+    pk: i64,
+) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
+    let row = db::table(diagnostic_sessions::TABLE)
+        .select([
+            diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
+            diagnostic_sessions::RAW_BLOB_ID,
+            diagnostic_sessions::NORMALIZED_BLOB_ID,
+            diagnostic_sessions::ANALYSIS_BLOB_ID,
+        ])
+        .filter(col(diagnostic_sessions::ID).eq(pk))
+        .first::<SessionDetailRow>()
+        .await?
+        .or_abort(404)?;
+
+    hydrate_session_and_analysis(row).await
+}
+
+async fn hydrate_session_and_analysis(
+    row: SessionDetailRow,
+) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let analysis_sha256 = lookup_blob_sha256(row.analysis_blob_id).await?;
     let store = BlobStore::from_env();
@@ -1514,11 +1584,12 @@ fn build_deterministic_summary(analysis: &SessionAnalysis, register: ReadingRegi
 ///
 /// Returns `404` if the session or format is unknown, or a [`laravel::Error`] on failure.
 pub async fn sessions_export(
-    RoutePath((id, format)): RoutePath<(i64, String)>,
+    RoutePath((id, format)): RoutePath<(String, String)>,
 ) -> laravel::Result<Response> {
     let row = db::table(diagnostic_sessions::TABLE)
         .select([
             diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -1529,7 +1600,7 @@ pub async fn sessions_export(
             diagnostic_sessions::NORMALIZED_BLOB_ID,
             diagnostic_sessions::ANALYSIS_BLOB_ID,
         ])
-        .filter(col(diagnostic_sessions::ID).eq(id))
+        .filter(col(diagnostic_sessions::PUBLIC_ID).eq(&id))
         .first::<SessionDetailRow>()
         .await?
         .or_abort(404)?;
@@ -1569,7 +1640,7 @@ pub async fn sessions_export(
 async fn load_vehicle_views() -> laravel::Result<Vec<VehicleView>> {
     let rows = db::table(vehicles::TABLE)
         .select([
-            vehicles::ID,
+            vehicles::PUBLIC_ID,
             vehicles::NAME,
             vehicles::MAKE,
             vehicles::MODEL,
@@ -1599,7 +1670,7 @@ async fn load_vehicle_views() -> laravel::Result<Vec<VehicleView>> {
                 parts.join(" ")
             };
             VehicleView {
-                id: r.id,
+                id: r.public_id,
                 name: r.name,
                 summary,
                 protocol: r.protocol.to_ascii_uppercase(),

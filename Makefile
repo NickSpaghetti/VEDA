@@ -59,7 +59,7 @@ DOCKER_RUN := docker run --rm $(NAME_FLAG) --user ${UID}:${GID} \
 	build build-base build-dev build-stage clean remove which-image \
 	shell shell-base shell-dev shell-build shell-prod run \
 	compile test lint fmt fmt-check audit scan secrets-check no-regex ci \
-	contracts-generate contracts-check aspire-up aspire-down perf-gate e2e lighthouse \
+	contracts-generate contracts-check aspire-up aspire-down perf-gate e2e lighthouse backup-db restore-db \
 	tui web mcp design-up design-down aspire-up aspire-down \
 	install-hooks push release-image release
 
@@ -186,8 +186,40 @@ lighthouse: ${PROD_DEP} ## Run Lighthouse CI mobile audit (performance >= 95, CL
 	CID=$$(docker run -d --rm --memory=64m --cpus=0.5 -p 127.0.0.1:18083:8000 -v "$$DATA_DIR:/data" -e APP_ENV=local -e APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= -e SESSION_DRIVER=memory -e CACHE_STORE=memory -e DB_CONNECTION=sqlite -e DATABASE_URL=sqlite:///data/veda.sqlite -e VEDA_BLOB_DIR=/data/blobs ${IMAGE_FULL_NAME}:local serve --host 0.0.0.0 --port 8000); \
 	trap "docker stop $$CID >/dev/null 2>&1 || true; rm -rf $$DATA_DIR" EXIT; \
 	for _ in $$(seq 1 40); do curl -fsS http://127.0.0.1:18083/health >/dev/null 2>&1 && break; sleep 0.25; done; \
-	curl -fsS -X POST http://127.0.0.1:18083/api/v1/sessions -F "title=LHCI Session" -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" >/dev/null; \
-	docker run --rm --network host -v "$(CURDIR)/e2e:/work" -w /work mcr.microsoft.com/playwright:v1.52.0-noble bash -lc 'CHROME_PATH=$$(find /ms-playwright -path "*/chrome-linux/chrome" | head -n 1) npx --yes @lhci/cli@0.14.0 autorun --config=lighthouserc.json --collect.chromePath="$$CHROME_PATH" --collect.settings.chromeFlags="--no-sandbox --headless=new --disable-gpu" --collect.url=http://127.0.0.1:18083/ --collect.url=http://127.0.0.1:18083/sessions/1 --collect.url=http://127.0.0.1:18083/inspector'
+	SID=$$(curl -fsS -X POST http://127.0.0.1:18083/api/v1/sessions -F "title=LHCI Session" -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])'); \
+	docker run --rm --network host -v "$(CURDIR)/e2e:/work" -w /work mcr.microsoft.com/playwright:v1.52.0-noble bash -lc "CHROME_PATH=\$$(find /ms-playwright -path '*/chrome-linux/chrome' | head -n 1) npx --yes @lhci/cli@0.14.0 autorun --config=lighthouserc.json --collect.chromePath=\"\$$CHROME_PATH\" --collect.settings.chromeFlags='--no-sandbox --headless=new --disable-gpu' --collect.url=http://127.0.0.1:18083/ --collect.url=http://127.0.0.1:18083/sessions/$${SID} --collect.url=http://127.0.0.1:18083/inspector"
+
+##@ Database Backups
+
+BACKUP ?=
+DB_VOLUME ?= veda_veda_app_data
+DB_BACKUP_DIR := $(CURDIR)/.db-backup
+
+backup-db: ## Back up veda.sqlite and blobs from the Docker volume into git-ignored .db-backup/
+	@mkdir -p "$(DB_BACKUP_DIR)"
+	@STAMP=$$(date +%Y%m%d-%H%M%S); \
+	OUT="veda-$${STAMP}.tar.gz"; \
+	docker run --rm -v "$(DB_VOLUME):/data:ro" -v "$(DB_BACKUP_DIR):/backup" debian:bookworm-slim \
+		tar -czf "/backup/$${OUT}" -C /data .; \
+	echo "Saved backup: .db-backup/$${OUT}"
+
+restore-db: ## Restore veda.sqlite and blobs from .db-backup/ (override with BACKUP=.db-backup/file.tar.gz)
+	@ARCHIVE="$(BACKUP)"; \
+	if [ -z "$$ARCHIVE" ]; then \
+		ARCHIVE=$$(ls -1t "$(DB_BACKUP_DIR)"/veda-*.tar.gz 2>/dev/null | head -n 1); \
+	fi; \
+	if [ -z "$$ARCHIVE" ] || [ ! -f "$$ARCHIVE" ]; then \
+		echo "No backup archive found in .db-backup/ (run 'make backup-db' first or pass BACKUP=path)" >&2; \
+		exit 1; \
+	fi; \
+	BASENAME=$$(basename "$$ARCHIVE"); \
+	DIRNAME=$$(cd "$$(dirname "$$ARCHIVE")" && pwd); \
+	echo "Restoring $$ARCHIVE into $(DB_VOLUME)..."; \
+	docker compose --profile app stop veda-web >/dev/null 2>&1 || true; \
+	docker run --rm -v "$(DB_VOLUME):/data" -v "$$DIRNAME:/backup:ro" debian:bookworm-slim \
+		sh -c "rm -rf /data/* && tar -xzf /backup/$${BASENAME} -C /data && chmod -R a+rwX /data"; \
+	docker compose --profile app up -d veda-web; \
+	echo "Restored $$ARCHIVE and restarted veda-web."
 
 ##@ Applications
 

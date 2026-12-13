@@ -61,19 +61,20 @@ done
 curl -fsS "http://127.0.0.1:${PORT}/health" >/dev/null
 
 echo "[perf-gate] Ingesting fixtures/sample_lsx9.tc..."
-curl -fsS -X POST "http://127.0.0.1:${PORT}/api/v1/sessions" \
+INGEST_JSON=$(curl -fsS -X POST "http://127.0.0.1:${PORT}/api/v1/sessions" \
   -F "title=Perf Gate Fixture" \
-  -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc" >/dev/null
+  -F "recording=@fixtures/sample_lsx9.tc;filename=sample_lsx9.tc")
+SESSION_ID=$(printf '%s' "$INGEST_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
 
 # Warm up SQLite pool and OS page cache before measuring steady-state latency.
 for _ in $(seq 1 5); do
-  curl -fsS "http://127.0.0.1:${PORT}/sessions/1/series" >/dev/null
+  curl -fsS "http://127.0.0.1:${PORT}/sessions/${SESSION_ID}/series" >/dev/null
 done
 
-echo "[perf-gate] Benchmarking /sessions/1/series with oha (200 reqs, c=4)..."
+echo "[perf-gate] Benchmarking /sessions/${SESSION_ID}/series with oha (200 reqs, c=4)..."
 OHA_JSON=$(docker run --rm --network host "${OHA_IMAGE:-ghcr.io/hatoo/oha@sha256:9e8cd7468794d692acda410de42738aa1d2fa0268a5c56d1d58581874ee2b0eb}" \
   -n 200 -c 4 --no-tui --output-format json \
-  "http://127.0.0.1:${PORT}/sessions/1/series")
+  "http://127.0.0.1:${PORT}/sessions/${SESSION_ID}/series")
 
 P95_SEC=$(printf '%s' "$OHA_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["latencyPercentiles"]["p95"])')
 P95_MS=$(python3 -c "print(f'{float(${P95_SEC})*1000:.2f}')")

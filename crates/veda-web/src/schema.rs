@@ -5,6 +5,8 @@
 
 /// Common primary key column name across tables.
 pub const ID: &str = "id";
+/// Common prefixed `NanoID` public identifier column name.
+pub const PUBLIC_ID: &str = "public_id";
 /// Common creation timestamp column name across tables.
 pub const CREATED_AT: &str = "created_at";
 /// Common update timestamp column name across tables.
@@ -16,6 +18,8 @@ pub mod vehicles {
     pub const TABLE: &str = "vehicles";
     /// Primary key column.
     pub const ID: &str = super::ID;
+    /// Prefixed `NanoID` public identifier column (`veh_*`).
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Display name column.
     pub const NAME: &str = "name";
     /// Manufacturer make column.
@@ -72,6 +76,8 @@ pub mod diagnostic_sessions {
     pub const TABLE: &str = "diagnostic_sessions";
     /// Primary key column.
     pub const ID: &str = super::ID;
+    /// Prefixed `NanoID` public identifier column (`ses_*`).
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Optional foreign key to `vehicles.id`.
     pub const VEHICLE_ID: &str = "vehicle_id";
     /// Session display title column.
@@ -106,6 +112,8 @@ pub mod diagnostic_reports {
     pub const TABLE: &str = "diagnostic_reports";
     /// Primary key column.
     pub const ID: &str = super::ID;
+    /// Prefixed `NanoID` public identifier column (`rpt_*`).
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Foreign key to `diagnostic_sessions.id`.
     pub const SESSION_ID: &str = "session_id";
     /// Foreign key to report JSON blob in `telemetry_blobs`.
