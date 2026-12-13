@@ -1,4 +1,4 @@
-//! Creates the `diagnostic_sessions` table referencing vehicles and telemetry blobs.
+//! Creates the `diagnostic_sessions` table with prefixed `NanoID` `public_id`.
 
 use laravel::db::Transaction;
 
@@ -11,6 +11,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("diagnostic_sessions", |table| {
             table.id();
+            table.string("public_id").unique();
             table
                 .foreign_id("vehicle_id")
                 .nullable()

@@ -1,5 +1,5 @@
-//! Creates the `diagnostic_reports` table storing validated report metadata
-//! and opaque share tokens, referencing immutable JSON blobs in `telemetry_blobs`.
+//! Creates the `diagnostic_reports` table storing validated report metadata,
+//! prefixed `NanoID` `public_id`, and opaque share tokens.
 
 use laravel::db::Transaction;
 
@@ -12,6 +12,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("diagnostic_reports", |table| {
             table.id();
+            table.string("public_id").unique();
             table
                 .foreign_id("session_id")
                 .references("diagnostic_sessions")

@@ -833,7 +833,7 @@
   <script>
   (function () {
     const root = document.getElementById("insp-root");
-    const sessionId = root.dataset.sessionId ? Number(root.dataset.sessionId) : null;
+    const sessionId = root.dataset.sessionId || null;
     const activeFormat = root.dataset.activeFormat || "raw";
     const seed = JSON.parse(document.getElementById("veda-inspector-seed").textContent || "{}");
 

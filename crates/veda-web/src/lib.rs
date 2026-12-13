@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod charts;
 pub mod handlers;
 pub mod inspector;
+pub mod public_id;
 pub mod realtime;
 pub mod routes;
 pub mod schema;

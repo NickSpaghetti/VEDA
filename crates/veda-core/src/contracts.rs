@@ -395,7 +395,7 @@ pub fn openapi_spec_json() -> Value {
                                     "required": ["recording"],
                                     "properties": {
                                         "title": { "type": "string" },
-                                        "vehicle_id": { "type": "integer" },
+                                        "vehicle_id": { "type": "string", "pattern": "^[0-9a-z]{12}$" },
                                         "recording": { "type": "string", "format": "binary" }
                                     }
                                 }
@@ -420,7 +420,7 @@ pub fn openapi_spec_json() -> Value {
                                             "analysis_sha256"
                                         ],
                                         "properties": {
-                                            "id": { "type": "integer" },
+                                            "id": { "type": "string", "pattern": "^[0-9a-z]{12}$" },
                                             "title": { "type": "string" },
                                             "source_format": { "type": "string", "enum": ["tc", "csv"] },
                                             "frame_count": { "type": "integer", "minimum": 0 },
@@ -446,7 +446,7 @@ pub fn openapi_spec_json() -> Value {
                             "name": "id",
                             "in": "path",
                             "required": true,
-                            "schema": { "type": "integer", "minimum": 1 }
+                            "schema": { "type": "string", "pattern": "^[0-9a-z]{12}$" }
                         }
                     ],
                     "responses": {
@@ -471,7 +471,7 @@ pub fn openapi_spec_json() -> Value {
                             "name": "id",
                             "in": "path",
                             "required": true,
-                            "schema": { "type": "integer", "minimum": 1 }
+                            "schema": { "type": "string", "pattern": "^[0-9a-z]{12}$" }
                         },
                         {
                             "name": "format",
@@ -495,7 +495,7 @@ pub fn openapi_spec_json() -> Value {
                             "name": "id",
                             "in": "path",
                             "required": true,
-                            "schema": { "type": "integer", "minimum": 1 }
+                            "schema": { "type": "string", "pattern": "^[0-9a-z]{12}$" }
                         }
                     ],
                     "requestBody": {
@@ -523,8 +523,8 @@ pub fn openapi_spec_json() -> Value {
                                             "report_sha256"
                                         ],
                                         "properties": {
-                                            "id": { "type": "integer" },
-                                            "session_id": { "type": "integer" },
+                                            "id": { "type": "string", "pattern": "^[0-9a-z]{12}$" },
+                                            "session_id": { "type": "string", "pattern": "^[0-9a-z]{12}$" },
                                             "share_token": { "type": "string", "minLength": 16 },
                                             "share_url": { "type": "string" },
                                             "urgency": { "type": "string", "enum": ["info", "monitor", "service_soon", "stop_driving"] },

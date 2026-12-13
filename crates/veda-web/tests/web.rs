@@ -14,6 +14,7 @@ use laravel::db;
 use laravel::http::client::Attachment;
 use laravel::testing::prelude::*;
 use veda_core::ReadingRegister;
+use veda_web::public_id;
 use veda_web::routes::{api_v1, env_keys, web};
 use veda_web::settings::{MapDisplayMode, SettingKey, WindowMode};
 
@@ -86,9 +87,12 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         )
         .form([("title", "Sanitized LSX9 Pull")])
         .await;
-    first_upload.assert_redirect_to("/sessions/1");
+    first_upload.assert_redirect();
+    let first_url = first_upload.header("location").unwrap_or("").to_owned();
+    let first_id = first_url.trim_start_matches("/sessions/");
+    assert!(public_id::is_valid(first_id));
 
-    app.get("/sessions/1")
+    app.get(&first_url)
         .await
         .assert_ok()
         .assert_see("Sanitized LSX9 Pull")
@@ -96,48 +100,59 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         .assert_see("Blob Provenance");
 
     // Re-uploading the identical .TC bytes must deduplicate both raw and normalized blobs.
-    app.post("/sessions")
+    let dup_upload = app
+        .post("/sessions")
         .attach(
             "recording",
             Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
         )
         .form([("title", "Duplicate LSX9 Pull")])
-        .await
-        .assert_redirect_to("/sessions/2");
+        .await;
+    dup_upload.assert_redirect();
+    let dup_id = dup_upload
+        .header("location")
+        .unwrap_or("")
+        .trim_start_matches("/sessions/");
+    assert!(public_id::is_valid(dup_id));
 
     let blob_count = db::table("telemetry_blobs").count().await?;
     assert_eq!(blob_count, 3);
 
     // Upload OBD-II CSV fixture as well.
     let csv_bytes = fs::read(fixtures_dir().join("sample_obd2.csv"))?;
-    app.post("/sessions")
+    let csv_upload = app
+        .post("/sessions")
         .attach(
             "recording",
             Attachment::from_data(csv_bytes, "sample_obd2.csv"),
         )
         .form([("title", "OBD2 CSV Sample")])
-        .await
-        .assert_redirect_to("/sessions/3");
+        .await;
+    csv_upload.assert_redirect();
+    let csv_url = csv_upload.header("location").unwrap_or("").to_owned();
+    assert!(public_id::is_valid(
+        csv_url.trim_start_matches("/sessions/")
+    ));
 
-    app.get("/sessions/3")
+    app.get(&csv_url)
         .await
         .assert_ok()
         .assert_see("OBD2 CSV Sample")
         .assert_see("CSV");
 
     // Open-standard exports (CSV, JSON, ASAM MDF4) all work from blob storage.
-    app.get("/sessions/1/export/csv")
+    app.get(web::session_export_url(first_id, "csv"))
         .await
         .assert_ok()
-        .assert_download("veda-session-1.csv");
-    app.get("/sessions/1/export/json")
+        .assert_download(&format!("veda-session-{first_id}.csv"));
+    app.get(web::session_export_url(first_id, "json"))
         .await
         .assert_ok()
-        .assert_download("veda-session-1.json");
-    app.get("/sessions/1/export/mf4")
+        .assert_download(&format!("veda-session-{first_id}.json"));
+    app.get(web::session_export_url(first_id, "mf4"))
         .await
         .assert_ok()
-        .assert_download("veda-session-1.mf4");
+        .assert_download(&format!("veda-session-{first_id}.mf4"));
 
     // Corrupt upload returns 422 hypermedia error without crashing.
     app.post("/sessions")
@@ -174,7 +189,8 @@ async fn data_api_v1_endpoints_honor_openapi_contract(app: Application) -> larav
         .assert_json_path("source_format", "tc")
         .assert_json_path("frame_count", 5);
 
-    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+    let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
+    assert!(public_id::is_valid(&session_id));
     app.get(format!("/api/v1/sessions/{session_id}/analysis"))
         .await
         .assert_ok()
@@ -205,7 +221,8 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
         .form([("title", "Workbench Chart Test")])
         .await;
     created.assert_created();
-    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+    let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
+    assert!(public_id::is_valid(&session_id));
 
     // Read-only viewport LTTB series endpoint returns numeric lanes, minimap, and regions.
     let series = app
@@ -277,7 +294,8 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
         .form([("title", "Validated Report Fixture")])
         .await;
     created.assert_created();
-    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+    let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
+    assert!(public_id::is_valid(&session_id));
 
     // Find a real numeric channel and its first finite sample from the fixture so our valid report passes guardrails.
     let mut anchor_channel = String::new();
@@ -474,7 +492,8 @@ async fn binary_inspector_playground_and_session_inspection_work(
         .form([("title", "Inspector Session")])
         .await;
     created.assert_created();
-    let session_id = created.json()["id"].as_i64().unwrap_or(1);
+    let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
+    assert!(public_id::is_valid(&session_id));
 
     app.get(format!("/sessions/{session_id}/inspector"))
         .await
@@ -584,9 +603,9 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
         .json();
     let session_id = opened
         .get("session_id")
-        .and_then(serde_json::Value::as_i64)
-        .unwrap_or(0);
-    assert!(session_id > 0);
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    assert!(public_id::is_valid(session_id));
     let redirect_url = opened
         .get("redirect_url")
         .and_then(serde_json::Value::as_str)

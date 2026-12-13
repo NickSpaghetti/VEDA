@@ -187,7 +187,7 @@ pub struct HexSlicePayload {
 
 #[derive(Debug, FromRow)]
 struct SessionSummaryRow {
-    id: i64,
+    public_id: String,
     title: String,
     original_filename: String,
     source_format: String,
@@ -209,7 +209,7 @@ struct BlobShaRow {
 
 #[derive(Debug, Serialize)]
 struct SidebarSessionItem {
-    id: i64,
+    id: String,
     title: String,
     filename: String,
     source_format: String,
@@ -233,7 +233,7 @@ pub async fn inspector_index() -> laravel::Result<View> {
         views::INSPECTOR_INDEX,
         data! {
             sessions => sessions,
-            active_session_id => Option::<i64>::None,
+            active_session_id => Option::<String>::None,
             active_format => InspectorFormat::Raw.as_str(),
             back_to_charts_url => web::HOME,
             initial_payload_json => payload_json,
@@ -248,11 +248,12 @@ pub async fn inspector_index() -> laravel::Result<View> {
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on failure.
 pub async fn session_inspector(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<InspectorQuery>,
 ) -> laravel::Result<View> {
     let sessions = list_sidebar_sessions().await?;
-    let (filename, active_format, bytes) = load_session_binary(id, query.format.as_deref()).await?;
+    let (filename, active_format, bytes) =
+        load_session_binary(&id, query.format.as_deref()).await?;
     let offset = query.offset.unwrap_or(0);
     let len = query
         .len
@@ -266,9 +267,9 @@ pub async fn session_inspector(
         views::INSPECTOR_INDEX,
         data! {
             sessions => sessions,
-            active_session_id => Some(id),
+            active_session_id => Some(id.clone()),
             active_format => active_format.as_str(),
-            back_to_charts_url => web::session_url(id),
+            back_to_charts_url => web::session_url(&id),
             initial_payload_json => payload_json,
             synthetic_faults => synthetic_fault_options(),
         },
@@ -281,10 +282,10 @@ pub async fn session_inspector(
 ///
 /// Returns `404` if the session does not exist or a [`laravel::Error`] on failure.
 pub async fn session_inspector_slice(
-    RoutePath(id): RoutePath<i64>,
+    RoutePath(id): RoutePath<String>,
     Query(query): Query<InspectorQuery>,
 ) -> laravel::Result<Response> {
-    let (_, _, bytes) = load_session_binary(id, query.format.as_deref()).await?;
+    let (_, _, bytes) = load_session_binary(&id, query.format.as_deref()).await?;
     let total_len = bytes.len();
     let offset = query.offset.unwrap_or(0).min(total_len);
     let len = query
@@ -388,8 +389,8 @@ pub async fn inspector_open_in_workbench(
         );
 
     match crate::handlers::ingest_raw_tc_session(&filename, &title, &bytes).await? {
-        Ok(session_id) => {
-            let mut redirect_url = web::session_url(session_id);
+        Ok(session_public_id) => {
+            let mut redirect_url = web::session_url(&session_public_id);
             if let Some(code) = clean_dtc {
                 use core::fmt::Write;
                 let _ = write!(&mut redirect_url, "?dtc={code}");
@@ -397,7 +398,7 @@ pub async fn inspector_open_in_workbench(
             Ok((
                 StatusCode::CREATED,
                 Json(serde_json::json!({
-                    "session_id": session_id,
+                    "session_id": session_public_id,
                     "redirect_url": redirect_url,
                 })),
             )
@@ -499,7 +500,7 @@ fn build_inspector_payload(
 async fn list_sidebar_sessions() -> laravel::Result<Vec<SidebarSessionItem>> {
     let rows = db::table(diagnostic_sessions::TABLE)
         .select([
-            diagnostic_sessions::ID,
+            diagnostic_sessions::PUBLIC_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -513,7 +514,7 @@ async fn list_sidebar_sessions() -> laravel::Result<Vec<SidebarSessionItem>> {
     Ok(rows
         .into_iter()
         .map(|r| SidebarSessionItem {
-            id: r.id,
+            id: r.public_id,
             title: r.title,
             filename: r.original_filename,
             source_format: r.source_format,
@@ -523,7 +524,7 @@ async fn list_sidebar_sessions() -> laravel::Result<Vec<SidebarSessionItem>> {
 }
 
 async fn load_session_binary(
-    id: i64,
+    public_id: &str,
     format: Option<&str>,
 ) -> laravel::Result<(String, InspectorFormat, Vec<u8>)> {
     let row = db::table(diagnostic_sessions::TABLE)
@@ -533,7 +534,7 @@ async fn load_session_binary(
             diagnostic_sessions::SOURCE_FORMAT,
             diagnostic_sessions::RAW_BLOB_ID,
         ])
-        .filter(col(diagnostic_sessions::ID).eq(id))
+        .filter(col(diagnostic_sessions::PUBLIC_ID).eq(public_id))
         .first::<SessionBlobRow>()
         .await?
         .or_abort(404)?;
