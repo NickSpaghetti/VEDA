@@ -25,7 +25,7 @@ Run `make ci` before you open a PR or ask to commit. It executes the same checks
 1. `make no-regex`: Fails if `regex`, `fancy-regex`, or `pcre2` appears in any workspace `Cargo.toml` or under `crates/`.
 2. `make fmt-check`: Runs `cargo fmt --all -- --check`.
 3. `make lint`: Runs `cargo clippy --workspace --all-targets -- -D warnings`.
-4. `make test`: Runs `cargo test --workspace` (unit tests, golden fixture tests, and guardrail rejection tests).
+4. `make test`: Runs `cargo test --workspace` (unit, integration, `tear-pbt` property/concurrency, golden fixture, and guardrail tests — see [Testing.md](Testing.md)).
 5. `make audit`: Runs `cargo audit --db /tmp/advisory-db` and fails on known RustSec advisories.
 6. `make scan`: Runs a digest-pinned Trivy filesystem scan for `HIGH` and `CRITICAL` vulnerabilities, misconfigurations, and secrets.
 

@@ -112,8 +112,17 @@ const HTMX_JS: &str = include_str!("../resources/static/htmx.min.js");
 /// Query parameters for `GET /sessions/{id}/dtc` and `GET /reports/{token}/dtc`.
 #[derive(Debug, Default, Deserialize)]
 pub struct DtcQuery {
-    /// 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`) code.
+    /// Single 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`) code.
     pub code: Option<String>,
+    /// Comma- or space-separated list of multiple trouble codes (`P0171,P0300`).
+    pub codes: Option<String>,
+}
+
+/// Query parameters for `GET /dtc/suggest`.
+#[derive(Debug, Default, Deserialize)]
+pub struct DtcSuggestQuery {
+    /// Code prefix or symptom keyword (e.g. `P017`, `lean`, `boost`, `misfire`).
+    pub q: Option<String>,
 }
 
 /// Query parameters for `GET /sessions/{id}/bins`.
@@ -1062,9 +1071,16 @@ async fn render_workbench_view(
     ))
 }
 
-/// Evaluates a 5-character OBD-II or 7-character UDS trouble code against a
-/// session and returns matched diagnostic channels and causal frame windows
-/// (`GET /sessions/{id}/dtc?code=P0171`).
+/// Returns matching generic OBD-II catalog entries for Workbench autocomplete
+/// (`GET /dtc/suggest?q=lean`).
+pub async fn dtc_suggest(Query(query): Query<DtcSuggestQuery>) -> Response {
+    let items = veda_core::dtc::search_dtc_catalog(query.q.as_deref().unwrap_or_default(), 8);
+    json_response(StatusCode::OK, &serde_json::json!({ "items": items }))
+}
+
+/// Evaluates one or more 5-character OBD-II or 7-character UDS trouble codes
+/// against a session and returns matched diagnostic channels, causal frame
+/// windows, and cross-code correlations (`GET /sessions/{id}/dtc?codes=P0171,P0300`).
 ///
 /// # Errors
 ///
@@ -1074,15 +1090,11 @@ pub async fn sessions_dtc(
     Query(query): Query<DtcQuery>,
 ) -> laravel::Result<Response> {
     let (_row, session, analysis) = load_session_and_analysis(&id).await?;
-    Ok(evaluate_dtc_response(
-        &session,
-        &analysis,
-        query.code.as_deref(),
-    ))
+    Ok(evaluate_dtc_response(&session, &analysis, &query))
 }
 
-/// Evaluates a trouble code against the session backing a shared report
-/// (`GET /reports/{token}/dtc?code=P0171`).
+/// Evaluates one or more trouble codes against the session backing a shared
+/// report (`GET /reports/{token}/dtc?codes=P0171,P0300`).
 ///
 /// # Errors
 ///
@@ -1105,19 +1117,37 @@ pub async fn reports_dtc(
         .or_abort(404)?;
 
     let (_row, session, analysis) = load_session_and_analysis_by_pk(report_row.session_id).await?;
-    Ok(evaluate_dtc_response(
-        &session,
-        &analysis,
-        query.code.as_deref(),
-    ))
+    Ok(evaluate_dtc_response(&session, &analysis, &query))
 }
 
 fn evaluate_dtc_response(
     session: &Session,
     analysis: &SessionAnalysis,
-    raw_code: Option<&str>,
+    query: &DtcQuery,
 ) -> Response {
-    let code = raw_code.unwrap_or_default().trim();
+    if let Some(raw_codes) = query.codes.as_deref() {
+        let (valid, invalid) = veda_core::dtc::parse_dtc_list(raw_codes);
+        if valid.is_empty() {
+            return json_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({
+                    "error": "Enter one or more valid 5-character OBD-II or 7-character UDS trouble codes (e.g. P0171, P0300).",
+                    "invalid": invalid,
+                }),
+            );
+        }
+        return match veda_core::dtc::evaluate_dtcs(session, analysis, &valid) {
+            Some(multi) => json_response(StatusCode::OK, &multi),
+            None => json_response(
+                StatusCode::BAD_REQUEST,
+                &serde_json::json!({
+                    "error": "Could not evaluate the requested trouble codes."
+                }),
+            ),
+        };
+    }
+
+    let code = query.code.as_deref().unwrap_or_default().trim();
     match veda_core::dtc::evaluate_dtc(session, analysis, code) {
         Some(eval) => json_response(StatusCode::OK, &eval),
         None => json_response(

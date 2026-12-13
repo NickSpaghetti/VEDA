@@ -2,10 +2,11 @@
 //! OEM subsystem fallback, Top-12 causal predicates, and synthetic `.TC` fault round-trips.
 
 use veda_core::dtc::{
-    DtcDomain, DtcScope, DtcSubsystem, SyntheticFaultKind, evaluate_dtc, from_wire_u16,
-    from_wire_uds, parse_dtc, synthesize_fault_draft,
+    DtcCorrelationKind, DtcDomain, DtcScope, DtcSubsystem, SyntheticFaultKind, evaluate_dtc,
+    evaluate_dtcs, from_wire_u16, from_wire_uds, parse_dtc, parse_dtc_list, search_dtc_catalog,
+    synthesize_fault_draft,
 };
-use veda_core::inspect::build_tc_draft;
+use veda_core::inspect::{DraftChannel, TcDraftSpec, build_tc_draft};
 use veda_core::{analyze_session, parse_tc};
 
 #[test]
@@ -119,4 +120,124 @@ fn oem_specific_code_falls_back_to_subsystem_channels_with_context_note() {
             assert_eq!(eval.windows.len(), 0);
         }
     }
+}
+
+#[test]
+fn catalog_search_and_multi_dtc_list_parsing_work() {
+    let lean_hits = search_dtc_catalog("lean", 8);
+    assert!(lean_hits.iter().any(|e| e.code == "P0171"));
+    assert!(lean_hits.iter().any(|e| e.code == "P0174"));
+
+    let prefix_hits = search_dtc_catalog("P017", 4);
+    assert_eq!(prefix_hits.len(), 4);
+    assert!(prefix_hits.iter().all(|e| e.code.starts_with("P017")));
+
+    let boost_hits = search_dtc_catalog("boost", 5);
+    assert_eq!(boost_hits.first().map(|e| e.code), Some("P0299"));
+
+    let (valid, invalid) = parse_dtc_list("P0171, p0300; P0171 BADCODE");
+    assert_eq!(valid, vec!["P0171".to_owned(), "P0300".to_owned()]);
+    assert_eq!(invalid, vec!["BADCODE".to_owned()]);
+}
+
+#[test]
+fn multi_dtc_evaluation_unions_channels_and_detects_sequential_correlation() {
+    // 20 frames at 1s spacing:
+    // - Frames 2..8: lean trim spike (STFT +12%, LTFT +8% => +20% total trim) -> P0171
+    // - Frames 6..12: cylinder misfire counter increments -> P0300 starting after P0171
+    let n = 20usize;
+    let runtime: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+    let rpm: Vec<String> = vec!["1500".to_owned(); n];
+    let stft: Vec<String> = (0..n)
+        .map(|i| {
+            if (2..=8).contains(&i) {
+                "12.0".to_owned()
+            } else {
+                "1.0".to_owned()
+            }
+        })
+        .collect();
+    let ltft: Vec<String> = (0..n)
+        .map(|i| {
+            if (2..=8).contains(&i) {
+                "8.0".to_owned()
+            } else {
+                "0.5".to_owned()
+            }
+        })
+        .collect();
+    let misfire: Vec<String> = (0..n)
+        .map(|i| {
+            if i < 6 {
+                "0".to_owned()
+            } else if i <= 12 {
+                (i - 5).to_string()
+            } else {
+                "7".to_owned()
+            }
+        })
+        .collect();
+
+    let draft = TcDraftSpec {
+        magic: "LSX9".to_owned(),
+        dongle_serial: "0000000000000000".to_owned(),
+        vin: String::new(),
+        channels: vec![
+            DraftChannel {
+                name: "Time Since Engine Start".to_owned(),
+                unit: "S".to_owned(),
+                values: runtime,
+            },
+            DraftChannel {
+                name: "Engine RPM".to_owned(),
+                unit: "rpm".to_owned(),
+                values: rpm,
+            },
+            DraftChannel {
+                name: "Short Term Fuel Trim Bank 1".to_owned(),
+                unit: "%".to_owned(),
+                values: stft,
+            },
+            DraftChannel {
+                name: "Long Term Fuel Trim Bank 1".to_owned(),
+                unit: "%".to_owned(),
+                values: ltft,
+            },
+            DraftChannel {
+                name: "Misfire Count".to_owned(),
+                unit: "count".to_owned(),
+                values: misfire,
+            },
+        ],
+    };
+
+    let bytes = build_tc_draft(&draft);
+    let parsed = parse_tc(&bytes);
+    assert!(parsed.is_ok(), "combined fault draft must parse");
+    let Ok(session) = parsed else {
+        return;
+    };
+    let analysis = analyze_session(&session);
+
+    let multi_opt = evaluate_dtcs(
+        &session,
+        &analysis,
+        &["P0171".to_owned(), "P0300".to_owned()],
+    );
+    assert!(multi_opt.is_some(), "multi-DTC evaluation must succeed");
+    let Some(multi) = multi_opt else {
+        return;
+    };
+
+    assert_eq!(multi.evaluations.len(), 2);
+    assert!(multi.matched_channel_ids.len() >= 3);
+    assert!(
+        !multi.correlations.is_empty(),
+        "expected P0171 -> P0300 correlation"
+    );
+    let corr = &multi.correlations[0];
+    assert_eq!(corr.primary_code, "P0171");
+    assert_eq!(corr.secondary_code, "P0300");
+    assert_eq!(corr.kind, DtcCorrelationKind::Preceding);
+    assert!(corr.lead_seconds >= 1.0);
 }

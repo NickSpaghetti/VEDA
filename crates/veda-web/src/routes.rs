@@ -67,6 +67,8 @@ pub mod web {
     pub const SESSION_SIDEBAR: &str = "/sessions/{id}/sidebar";
     /// Session DTC code-to-graph evaluation route pattern.
     pub const SESSION_DTC: &str = "/sessions/{id}/dtc";
+    /// Generic OBD-II autocomplete suggestion route.
+    pub const DTC_SUGGEST: &str = "/dtc/suggest";
     /// Session open-standard export route pattern.
     pub const SESSION_EXPORT: &str = "/sessions/{id}/export/{format}";
     /// Shared report view route pattern.

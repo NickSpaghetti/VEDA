@@ -11,7 +11,10 @@ use core::fmt;
 
 use serde::{Deserialize, Serialize};
 
-pub use eval::{DtcEvaluation, DtcWindow, evaluate_dtc};
+pub use eval::{
+    DtcCatalogEntry, DtcCorrelation, DtcCorrelationKind, DtcEvaluation, DtcWindow,
+    MultiDtcEvaluation, evaluate_dtc, evaluate_dtcs, parse_dtc_list, search_dtc_catalog,
+};
 pub use synth::{SyntheticFaultKind, synthesize_fault_draft};
 
 /// SAE J2012 first-character vehicle system domain.

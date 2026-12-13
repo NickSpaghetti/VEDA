@@ -892,7 +892,7 @@
 
   <div class="wb-body">
     <aside class="wb-sidebar" aria-label="Diagnostic summary and controls">
-      <div class="wb-dtc-box no-print" style="margin-bottom:0.65rem;">
+      <div class="wb-dtc-box no-print" style="margin-bottom:0.65rem;position:relative;">
         <form
           id="wb-dtc-form"
           onsubmit="event.preventDefault(); window.vedaWorkbench && window.vedaWorkbench.applyDtcFilter();"
@@ -902,17 +902,19 @@
             type="search"
             id="wb-dtc-input"
             class="mono"
-            placeholder="Filter trouble code (e.g. P0171)"
-            aria-label="Filter by diagnostic trouble code"
+            placeholder="Code or symptom (e.g. P0171, lean)"
+            aria-label="Filter by diagnostic trouble code or symptom"
+            aria-autocomplete="list"
+            aria-controls="wb-dtc-suggest"
             autocomplete="off"
             spellcheck="false"
-            style="flex:1;min-width:0;border:0;border-radius:8px;background:var(--surface-2);color:var(--text);padding:0.42rem 0.6rem;font-size:0.78rem;text-transform:uppercase;"
+            style="flex:1;min-width:0;border:0;border-radius:8px;background:var(--surface-2);color:var(--text);padding:0.42rem 0.6rem;font-size:0.78rem;"
           >
           <button
             type="submit"
             class="wb-seg-btn"
             style="background:var(--surface-2);color:var(--text);padding:0.42rem 0.65rem;flex:0 0 auto;"
-          >Filter</button>
+          >Add</button>
           <button
             type="button"
             id="wb-dtc-clear"
@@ -921,6 +923,16 @@
             onclick="window.vedaWorkbench && window.vedaWorkbench.clearDtcFilter()"
           >Clear</button>
         </form>
+        <div
+          id="wb-dtc-suggest"
+          role="listbox"
+          aria-label="Trouble code suggestions"
+          style="display:none;position:absolute;left:0;right:0;top:2.35rem;z-index:30;border-radius:10px;background:var(--surface-2);padding:0.3rem;max-height:15rem;overflow-y:auto;"
+        ></div>
+        <div
+          id="wb-dtc-chips"
+          style="display:none;flex-wrap:wrap;gap:0.3rem;margin-top:0.45rem;"
+        ></div>
         {% if session_fault_codes | length > 0 %}
         <div style="display:flex;flex-wrap:wrap;gap:0.3rem;margin-top:0.4rem;">
           {% for code in session_fault_codes %}
@@ -1154,7 +1166,22 @@
     pinnedLaneIdx: null,
     contextIdx: null,
     initialPinFrame: urlPinParam,
+    activeDtcCodes: [],
+    activeDtcEval: null,
+    dtcSuggestItems: [],
+    dtcSuggestIdx: -1,
   };
+
+  const DTC_PALETTE = [
+    { stroke: "#d9822b", fill: "rgba(217, 130, 43, 0.13)" },
+    { stroke: "#5b9bd5", fill: "rgba(91, 155, 213, 0.13)" },
+    { stroke: "#c95b63", fill: "rgba(201, 91, 99, 0.13)" },
+    { stroke: "#5ea87c", fill: "rgba(94, 168, 124, 0.13)" },
+  ];
+
+  function dtcColor(index) {
+    return DTC_PALETTE[index % DTC_PALETTE.length];
+  }
 
   function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -1727,6 +1754,45 @@
                 }
               }
 
+              // Multi-DTC per-code causal window overlay across synchronized waveforms.
+              if (
+                state.windowMode !== "off" &&
+                state.activeDtcEval &&
+                Array.isArray(state.activeDtcEval.evaluations) &&
+                state.payload
+              ) {
+                const useFrameX = state.xAxisMode === "frames";
+                state.activeDtcEval.evaluations.forEach((ev, codeIdx) => {
+                  if (!Array.isArray(ev.windows) || ev.windows.length === 0) return;
+                  const col = dtcColor(codeIdx);
+                  const codeLabel = ev.parsed ? ev.parsed.canonical : "";
+                  ev.windows.forEach((dw) => {
+                    const v0 = useFrameX ? dw.start_frame : dw.start_s;
+                    const v1 = useFrameX ? dw.end_frame : dw.end_s;
+                    const dx0 = Math.max(left, u.valToPos(v0, "x", true));
+                    const dx1 = Math.min(left + width, u.valToPos(v1, "x", true));
+                    if (dx1 <= dx0) return;
+                    ctx.fillStyle = col.fill;
+                    ctx.fillRect(dx0, top, dx1 - dx0, height);
+                    ctx.strokeStyle = col.stroke;
+                    ctx.lineWidth = 1;
+                    ctx.setLineDash([3, 3]);
+                    ctx.beginPath();
+                    ctx.moveTo(dx0, top);
+                    ctx.lineTo(dx0, top + height);
+                    ctx.moveTo(dx1, top);
+                    ctx.lineTo(dx1, top + height);
+                    ctx.stroke();
+                    ctx.setLineDash([]);
+                    if (codeLabel && dx1 - dx0 >= 28) {
+                      ctx.fillStyle = col.stroke;
+                      ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+                      ctx.fillText(codeLabel, dx0 + 4, top + 11 + (codeIdx % 2) * 11);
+                    }
+                  });
+                });
+              }
+
               // Physical reference baseline (dashed).
               if (lane.baseline) {
                 const yPos = u.valToPos(lane.baseline.value, "y", true);
@@ -2242,62 +2308,52 @@
     },
     async applyDtcFilter(explicitCode) {
       const input = document.getElementById("wb-dtc-input");
-      const card = document.getElementById("wb-dtc-card");
-      const clearBtn = document.getElementById("wb-dtc-clear");
-      const raw = (explicitCode !== undefined ? explicitCode : (input ? input.value : "")).trim().toUpperCase();
-      if (!raw) {
+      const rawInput = (explicitCode !== undefined ? explicitCode : (input ? input.value : "")).trim();
+      hideDtcSuggest();
+
+      if (rawInput) {
+        const tokens = rawInput
+          .split(/[\s,;]+/)
+          .map((t) => t.trim().toUpperCase())
+          .filter(Boolean);
+        let added = false;
+        tokens.forEach((tok) => {
+          if (!state.activeDtcCodes.includes(tok)) {
+            state.activeDtcCodes.push(tok);
+            added = true;
+          }
+        });
+        if (input) input.value = "";
+        if (!added && state.activeDtcEval) return;
+      }
+
+      if (state.activeDtcCodes.length === 0) {
         this.clearDtcFilter();
         return;
       }
-      if (input) input.value = raw;
-      const dtcBase = rootEl.dataset.dtcBase || `/sessions/${sessionId}/dtc`;
-      try {
-        const res = await fetch(`${dtcBase}?code=${encodeURIComponent(raw)}`);
-        const data = await res.json();
-        if (!res.ok) {
-          state.activeDtcEval = null;
-          if (clearBtn) clearBtn.style.display = "inline-block";
-          if (card) {
-            card.style.display = "block";
-            card.innerHTML = `<div style="color:var(--danger);font-weight:600;">${escapeHtml(data.error || "Invalid trouble code.")}</div>`;
-          }
-          return;
-        }
-        if (!state.preDtcChannels) {
-          state.preDtcChannels = state.selectedChannels ? [...state.selectedChannels] : null;
-        }
-        state.activeDtcEval = data;
-        if (clearBtn) clearBtn.style.display = "inline-block";
-        renderDtcCard(data);
-        if (Array.isArray(data.matched_channel_ids) && data.matched_channel_ids.length > 0) {
-          state.selectedChannels = data.matched_channel_ids.slice();
-          const chList = document.getElementById("wb-channel-list");
-          if (chList) {
-            const active = new Set(state.selectedChannels);
-            chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
-              cb.checked = active.has(cb.value);
-            });
-          }
-        }
-        if (Array.isArray(data.windows) && data.windows.length > 0) {
-          const w0 = data.windows[0];
-          state.selectedWindow = { startFrame: w0.start_frame, endFrame: w0.end_frame };
-        }
-        fetchSeries();
-      } catch (_) {
-        if (card) {
-          card.style.display = "block";
-          card.innerHTML = `<div style="color:var(--danger);">Could not evaluate trouble code.</div>`;
-        }
+
+      await evaluateActiveDtcs();
+    },
+    async removeDtcCode(code) {
+      const target = String(code || "").toUpperCase();
+      state.activeDtcCodes = state.activeDtcCodes.filter((c) => c !== target);
+      if (state.activeDtcCodes.length === 0) {
+        this.clearDtcFilter();
+        return;
       }
+      await evaluateActiveDtcs();
     },
     clearDtcFilter() {
       const input = document.getElementById("wb-dtc-input");
       const card = document.getElementById("wb-dtc-card");
+      const chips = document.getElementById("wb-dtc-chips");
       const clearBtn = document.getElementById("wb-dtc-clear");
+      hideDtcSuggest();
       if (input) input.value = "";
       if (card) { card.style.display = "none"; card.innerHTML = ""; }
+      if (chips) { chips.style.display = "none"; chips.innerHTML = ""; }
       if (clearBtn) clearBtn.style.display = "none";
+      state.activeDtcCodes = [];
       state.activeDtcEval = null;
       if (state.preDtcChannels !== undefined) {
         state.selectedChannels = state.preDtcChannels ? state.preDtcChannels.slice() : null;
@@ -2402,61 +2458,286 @@
       .replace(/"/g, "&quot;");
   }
 
+  function hideDtcSuggest() {
+    const box = document.getElementById("wb-dtc-suggest");
+    if (box) {
+      box.style.display = "none";
+      box.innerHTML = "";
+    }
+    state.dtcSuggestItems = [];
+    state.dtcSuggestIdx = -1;
+  }
+
+  function renderDtcSuggest() {
+    const box = document.getElementById("wb-dtc-suggest");
+    if (!box) return;
+    const items = state.dtcSuggestItems;
+    if (!Array.isArray(items) || items.length === 0) {
+      box.style.display = "none";
+      box.innerHTML = "";
+      return;
+    }
+    const isPlain = (rootEl.dataset.register || "technical") === "plain";
+    box.innerHTML = items
+      .map((item, idx) => {
+        const title = isPlain ? item.title_plain : item.title_technical;
+        const activeBg = idx === state.dtcSuggestIdx ? "var(--surface)" : "transparent";
+        const already = state.activeDtcCodes.includes(item.code);
+        return `
+          <button
+            type="button"
+            role="option"
+            aria-selected="${idx === state.dtcSuggestIdx ? "true" : "false"}"
+            data-dtc-code="${escapeHtml(item.code)}"
+            style="display:flex;align-items:baseline;justify-content:space-between;gap:0.5rem;width:100%;text-align:left;border:0;border-radius:8px;padding:0.4rem 0.5rem;background:${activeBg};color:var(--text);cursor:pointer;font-size:0.75rem;"
+          >
+            <span class="mono" style="font-weight:700;flex:0 0 auto;">${escapeHtml(item.code)}</span>
+            <span style="flex:1;min-width:0;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(title)}</span>
+            ${already ? '<span class="mono" style="font-size:0.66rem;color:var(--text-3);flex:0 0 auto;">Active</span>' : ""}
+          </button>
+        `;
+      })
+      .join("");
+    box.style.display = "block";
+    box.querySelectorAll("[data-dtc-code]").forEach((btn) => {
+      btn.addEventListener("mousedown", (evt) => {
+        evt.preventDefault();
+        const code = btn.getAttribute("data-dtc-code");
+        if (code && window.vedaWorkbench) {
+          window.vedaWorkbench.applyDtcFilter(code);
+        }
+      });
+    });
+  }
+
+  let dtcSuggestTimer = null;
+  function scheduleDtcSuggest(query) {
+    clearTimeout(dtcSuggestTimer);
+    dtcSuggestTimer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/dtc/suggest?q=${encodeURIComponent(query || "")}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        state.dtcSuggestItems = Array.isArray(data.items) ? data.items : [];
+        state.dtcSuggestIdx = -1;
+        renderDtcSuggest();
+      } catch (_) {
+        hideDtcSuggest();
+      }
+    }, 60);
+  }
+
+  function renderDtcChips() {
+    const chipsEl = document.getElementById("wb-dtc-chips");
+    if (!chipsEl) return;
+    if (!state.activeDtcCodes.length) {
+      chipsEl.style.display = "none";
+      chipsEl.innerHTML = "";
+      return;
+    }
+    chipsEl.innerHTML = state.activeDtcCodes
+      .map((code, idx) => {
+        const col = dtcColor(idx);
+        return `
+          <span
+            class="mono"
+            style="display:inline-flex;align-items:center;gap:0.35rem;padding:0.2rem 0.45rem;border-radius:999px;background:var(--surface-2);color:var(--text);font-size:0.72rem;font-weight:600;"
+          >
+            <span style="width:7px;height:7px;border-radius:999px;background:${col.stroke};display:inline-block;"></span>
+            <span>${escapeHtml(code)}</span>
+            <button
+              type="button"
+              aria-label="Remove ${escapeHtml(code)}"
+              onclick="window.vedaWorkbench && window.vedaWorkbench.removeDtcCode('${escapeHtml(code)}')"
+              style="border:0;background:transparent;color:var(--text-3);cursor:pointer;padding:0 0.1rem;font-size:0.82rem;line-height:1;"
+            >&times;</button>
+          </span>
+        `;
+      })
+      .join("");
+    chipsEl.style.display = "flex";
+  }
+
+  async function evaluateActiveDtcs() {
+    const card = document.getElementById("wb-dtc-card");
+    const clearBtn = document.getElementById("wb-dtc-clear");
+    const dtcBase = rootEl.dataset.dtcBase || `/sessions/${sessionId}/dtc`;
+    const joined = state.activeDtcCodes.join(",");
+    try {
+      const res = await fetch(`${dtcBase}?codes=${encodeURIComponent(joined)}`);
+      const data = await res.json();
+      if (!res.ok) {
+        state.activeDtcEval = null;
+        if (clearBtn) clearBtn.style.display = "inline-block";
+        renderDtcChips();
+        if (card) {
+          card.style.display = "block";
+          card.innerHTML = `<div style="color:var(--danger);font-weight:600;">${escapeHtml(data.error || "Invalid trouble code.")}</div>`;
+        }
+        return;
+      }
+      if (!state.preDtcChannels) {
+        state.preDtcChannels = state.selectedChannels ? [...state.selectedChannels] : null;
+      }
+      if (Array.isArray(data.evaluations)) {
+        state.activeDtcCodes = data.evaluations.map((ev) => ev.parsed.canonical);
+      }
+      state.activeDtcEval = data;
+      if (clearBtn) clearBtn.style.display = "inline-block";
+      renderDtcChips();
+      renderDtcCard(data);
+      if (Array.isArray(data.matched_channel_ids) && data.matched_channel_ids.length > 0) {
+        state.selectedChannels = data.matched_channel_ids.slice();
+        const chList = document.getElementById("wb-channel-list");
+        if (chList) {
+          const active = new Set(state.selectedChannels);
+          chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            cb.checked = active.has(cb.value);
+          });
+        }
+      }
+      if (Array.isArray(data.correlations) && data.correlations.length > 0) {
+        const c0 = data.correlations[0];
+        state.selectedWindow = { startFrame: c0.start_frame, endFrame: c0.end_frame };
+      } else if (Array.isArray(data.evaluations)) {
+        const firstWin = data.evaluations
+          .flatMap((ev) => (Array.isArray(ev.windows) ? ev.windows : []))
+          .at(0);
+        if (firstWin) {
+          state.selectedWindow = { startFrame: firstWin.start_frame, endFrame: firstWin.end_frame };
+        }
+      }
+      fetchSeries();
+    } catch (_) {
+      if (card) {
+        card.style.display = "block";
+        card.innerHTML = `<div style="color:var(--danger);">Could not evaluate trouble codes.</div>`;
+      }
+    }
+  }
+
   function renderDtcCard(data) {
     const card = document.getElementById("wb-dtc-card");
-    if (!card || !data || !data.parsed) return;
+    if (!card || !data) return;
     const isPlain = (rootEl.dataset.register || "technical") === "plain";
-    const title = isPlain ? data.title_plain : data.title_technical;
-    const explanation = isPlain ? data.explanation_plain : data.explanation_technical;
-    const p = data.parsed;
+    const evaluations = Array.isArray(data.evaluations)
+      ? data.evaluations
+      : (data.parsed ? [data] : []);
+    if (evaluations.length === 0) return;
 
-    let html = `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;margin-bottom:0.35rem;">
-        <span class="mono" style="font-weight:700;font-size:0.86rem;color:var(--text);">${escapeHtml(p.canonical)}</span>
-        <span class="mono" style="font-size:0.68rem;color:var(--text-2);">${escapeHtml(p.domain_label)} | ${escapeHtml(p.scope_label)}</span>
-      </div>
-      <div style="font-weight:600;color:var(--text);margin-bottom:0.25rem;">${escapeHtml(title)}</div>
-      <div style="color:var(--text-2);margin-bottom:0.35rem;">${escapeHtml(explanation)}</div>
-      <div class="mono" style="font-size:0.7rem;color:var(--text-3);margin-bottom:0.4rem;">Subsystem: ${escapeHtml(p.subsystem_label)}</div>
-    `;
+    let html = "";
 
-    if (data.oem_context_note) {
-      html += `<div style="padding:0.45rem 0.55rem;border-radius:8px;background:var(--surface);color:var(--text-2);font-size:0.74rem;margin-bottom:0.45rem;">${escapeHtml(data.oem_context_note)}</div>`;
-    }
-
-    if (Array.isArray(data.missing_sensors) && data.missing_sensors.length > 0) {
-      html += `<div style="font-size:0.72rem;color:var(--text-3);margin-bottom:0.45rem;">Not recorded in this log: ${escapeHtml(data.missing_sensors.join(", "))}</div>`;
-    }
-
-    if (Array.isArray(data.windows) && data.windows.length > 0) {
+    if (Array.isArray(data.correlations) && data.correlations.length > 0) {
+      html += `<div style="margin-bottom:0.65rem;padding:0.55rem 0.6rem;border-radius:8px;background:var(--surface);">`;
+      html += `<div style="font-size:0.72rem;font-weight:700;color:var(--text);margin-bottom:0.35rem;">Correlated Fault Sequence</div>`;
       html += `<div style="display:flex;flex-direction:column;gap:0.35rem;">`;
-      data.windows.forEach((w, idx) => {
-        const range = `${Number(w.start_s).toFixed(1)}s to ${Number(w.end_s).toFixed(1)}s`;
+      data.correlations.forEach((corr) => {
+        const summary = isPlain ? corr.summary_plain : corr.summary_technical;
+        const range = `${Number(corr.start_s).toFixed(1)}s to ${Number(corr.end_s).toFixed(1)}s`;
+        const tag = corr.kind === "preceding" ? "Sequence" : "Overlap";
         html += `
           <button
             type="button"
             class="wb-finding"
-            style="text-align:left;padding:0.45rem 0.55rem;"
-            onclick="window.vedaWorkbench && window.vedaWorkbench.jumpToDtcWindow(${Number(w.start_frame)}, ${Number(w.end_frame)})"
+            style="text-align:left;padding:0.42rem 0.5rem;"
+            onclick="window.vedaWorkbench && window.vedaWorkbench.jumpToDtcWindow(${Number(corr.start_frame)}, ${Number(corr.end_frame)})"
           >
-            <div style="display:flex;justify-content:space-between;gap:0.4rem;font-size:0.74rem;font-weight:600;color:var(--text);">
-              <span>Window ${idx + 1} (${escapeHtml(range)})</span>
-              <span class="mono" style="color:var(--warn);">${escapeHtml(w.peak_summary)}</span>
+            <div style="display:flex;justify-content:space-between;gap:0.4rem;font-size:0.73rem;font-weight:600;color:var(--text);">
+              <span class="mono">${escapeHtml(corr.primary_code)} -> ${escapeHtml(corr.secondary_code)}</span>
+              <span class="mono" style="color:var(--warn);">${escapeHtml(tag)} (${escapeHtml(range)})</span>
             </div>
-            <div style="font-size:0.72rem;color:var(--text-2);margin-top:0.15rem;">${escapeHtml(w.pattern_note)}</div>
+            <div style="font-size:0.72rem;color:var(--text-2);margin-top:0.15rem;">${escapeHtml(summary)}</div>
           </button>
         `;
       });
-      html += `</div>`;
-    } else if (!data.oem_context_note) {
-      html += `<div style="padding:0.4rem 0.55rem;border-radius:8px;background:var(--surface);color:var(--ok);font-size:0.74rem;">No frames matched ${escapeHtml(p.canonical)} in this recording.</div>`;
+      html += `</div></div>`;
     }
+
+    evaluations.forEach((ev, idx) => {
+      const p = ev.parsed;
+      const col = dtcColor(idx);
+      const title = isPlain ? ev.title_plain : ev.title_technical;
+      const explanation = isPlain ? ev.explanation_plain : ev.explanation_technical;
+      const topPad = idx > 0 ? "margin-top:0.65rem;padding-top:0.65rem;" : "";
+
+      html += `<div style="${topPad}">`;
+      html += `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;margin-bottom:0.3rem;">
+          <span class="mono" style="display:inline-flex;align-items:center;gap:0.35rem;font-weight:700;font-size:0.84rem;color:var(--text);">
+            <span style="width:8px;height:8px;border-radius:999px;background:${col.stroke};display:inline-block;"></span>
+            ${escapeHtml(p.canonical)}
+          </span>
+          <span class="mono" style="font-size:0.68rem;color:var(--text-2);">${escapeHtml(p.domain_label)} | ${escapeHtml(p.scope_label)}</span>
+        </div>
+        <div style="font-weight:600;color:var(--text);margin-bottom:0.2rem;">${escapeHtml(title)}</div>
+        <div style="color:var(--text-2);margin-bottom:0.3rem;">${escapeHtml(explanation)}</div>
+        <div class="mono" style="font-size:0.7rem;color:var(--text-3);margin-bottom:0.35rem;">Subsystem: ${escapeHtml(p.subsystem_label)}</div>
+      `;
+
+      if (ev.oem_context_note) {
+        html += `<div style="padding:0.42rem 0.52rem;border-radius:8px;background:var(--surface);color:var(--text-2);font-size:0.74rem;margin-bottom:0.4rem;">${escapeHtml(ev.oem_context_note)}</div>`;
+      }
+
+      if (Array.isArray(ev.missing_sensors) && ev.missing_sensors.length > 0) {
+        html += `<div style="font-size:0.72rem;color:var(--text-3);margin-bottom:0.4rem;">Not recorded in this log: ${escapeHtml(ev.missing_sensors.join(", "))}</div>`;
+      }
+
+      if (Array.isArray(ev.windows) && ev.windows.length > 0) {
+        html += `<div style="display:flex;flex-direction:column;gap:0.32rem;">`;
+        ev.windows.forEach((w, wIdx) => {
+          const range = `${Number(w.start_s).toFixed(1)}s to ${Number(w.end_s).toFixed(1)}s`;
+          html += `
+            <button
+              type="button"
+              class="wb-finding"
+              style="text-align:left;padding:0.42rem 0.52rem;"
+              onclick="window.vedaWorkbench && window.vedaWorkbench.jumpToDtcWindow(${Number(w.start_frame)}, ${Number(w.end_frame)})"
+            >
+              <div style="display:flex;justify-content:space-between;gap:0.4rem;font-size:0.73rem;font-weight:600;color:var(--text);">
+                <span>Window ${wIdx + 1} (${escapeHtml(range)})</span>
+                <span class="mono" style="color:var(--warn);">${escapeHtml(w.peak_summary)}</span>
+              </div>
+              <div style="font-size:0.72rem;color:var(--text-2);margin-top:0.15rem;">${escapeHtml(w.pattern_note)}</div>
+            </button>
+          `;
+        });
+        html += `</div>`;
+      } else if (!ev.oem_context_note) {
+        html += `<div style="padding:0.4rem 0.52rem;border-radius:8px;background:var(--surface);color:var(--ok);font-size:0.74rem;">No frames matched ${escapeHtml(p.canonical)} in this recording.</div>`;
+      }
+      html += `</div>`;
+    });
 
     card.innerHTML = html;
     card.style.display = "block";
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    const dtcInput = document.getElementById("wb-dtc-input");
+    if (dtcInput) {
+      dtcInput.addEventListener("focus", () => scheduleDtcSuggest(dtcInput.value));
+      dtcInput.addEventListener("input", () => scheduleDtcSuggest(dtcInput.value));
+      dtcInput.addEventListener("blur", () => setTimeout(hideDtcSuggest, 120));
+      dtcInput.addEventListener("keydown", (evt) => {
+        const items = state.dtcSuggestItems;
+        if (!items.length) return;
+        if (evt.key === "ArrowDown") {
+          evt.preventDefault();
+          state.dtcSuggestIdx = (state.dtcSuggestIdx + 1) % items.length;
+          renderDtcSuggest();
+        } else if (evt.key === "ArrowUp") {
+          evt.preventDefault();
+          state.dtcSuggestIdx = (state.dtcSuggestIdx - 1 + items.length) % items.length;
+          renderDtcSuggest();
+        } else if (evt.key === "Escape") {
+          hideDtcSuggest();
+        } else if (evt.key === "Enter" && state.dtcSuggestIdx >= 0 && items[state.dtcSuggestIdx]) {
+          evt.preventDefault();
+          window.vedaWorkbench && window.vedaWorkbench.applyDtcFilter(items[state.dtcSuggestIdx].code);
+        }
+      });
+    }
+
     const params = new URLSearchParams(window.location.search);
     const initialDtc = params.get("dtc");
     if (initialDtc) {

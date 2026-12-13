@@ -647,6 +647,45 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
             .is_some_and(|c| !c.is_empty())
     );
 
+    // 5. Autocomplete catalog endpoint returns matching codes by symptom keyword.
+    let suggest: serde_json::Value = app
+        .get(format!("{}?q=lean", web::DTC_SUGGEST))
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        suggest
+            .get("items")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|items| items
+                .iter()
+                .any(|item| item.get("code").and_then(serde_json::Value::as_str) == Some("P0171")))
+    );
+
+    // 6. Combined multi-DTC evaluation via ?codes=P0171,P0300 returns both evaluations
+    //    and deduplicated union of matched channels.
+    let multi: serde_json::Value = app
+        .get(format!(
+            "{}?codes=P0171,P0300",
+            web::session_dtc_url(session_id)
+        ))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        multi
+            .get("evaluations")
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    assert!(
+        multi
+            .get("matched_channel_ids")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|c| !c.is_empty())
+    );
+
     // 5. Invalid code returns 400 Bad Request with actionable message.
     app.get(format!(
         "{}?code=NOTACODE",
