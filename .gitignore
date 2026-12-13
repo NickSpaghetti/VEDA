@@ -36,3 +36,6 @@ e2e/playwright-report/
 
 # Local SQLite + blob database backups
 .db-backup/
+
+# Tear property-based testing saved failure tapes
+.tear-failures/

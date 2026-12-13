@@ -3605,6 +3605,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tear-pbt"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=ddecb8dcef31f320f67fc771985454e550497307#ddecb8dcef31f320f67fc771985454e550497307"
+dependencies = [
+ "serde_json",
+ "tear-pbt-core",
+ "tear-pbt-macros",
+]
+
+[[package]]
+name = "tear-pbt-core"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=ddecb8dcef31f320f67fc771985454e550497307#ddecb8dcef31f320f67fc771985454e550497307"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tear-pbt-macros"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=ddecb8dcef31f320f67fc771985454e550497307#ddecb8dcef31f320f67fc771985454e550497307"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "tempfile"
 version = "3.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4203,6 +4232,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tear-pbt",
 ]
 
 [[package]]
@@ -4226,6 +4256,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tear-pbt",
  "tokio",
  "tracing-opentelemetry",
  "tracing-subscriber",

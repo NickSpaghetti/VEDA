@@ -16,6 +16,7 @@ sha2.workspace = true
 [dev-dependencies]
 dhat.workspace = true
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["std"] }
+tear-pbt.workspace = true
 
 [lints]
 workspace = true
