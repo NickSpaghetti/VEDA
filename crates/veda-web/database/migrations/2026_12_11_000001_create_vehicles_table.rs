@@ -18,7 +18,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.integer("year").nullable();
             table.string("protocol");
             table.text("notes").nullable();
-            table.string("vin_fingerprint").nullable();
+            table.string("vin_fingerprint").nullable().unique();
             table.string("vin_prefix").nullable();
             table.string("vin_wmi").nullable();
             table.string("trim").nullable();

@@ -385,14 +385,21 @@ pub async fn upsert_setting(key: SettingKey, value: &str) -> laravel::Result<()>
             .filter(col(app_settings::KEY).eq(key_str))
             .update(Values::new().set(app_settings::VALUE, value))
             .await?;
-    } else {
-        db::table(app_settings::TABLE)
-            .insert(
-                Values::new()
-                    .set(app_settings::KEY, key_str)
-                    .set(app_settings::VALUE, value),
-            )
+    } else if let Err(err) = db::table(app_settings::TABLE)
+        .insert(
+            Values::new()
+                .set(app_settings::KEY, key_str)
+                .set(app_settings::VALUE, value),
+        )
+        .await
+    {
+        let updated = db::table(app_settings::TABLE)
+            .filter(col(app_settings::KEY).eq(key_str))
+            .update(Values::new().set(app_settings::VALUE, value))
             .await?;
+        if updated == 0 {
+            return Err(err);
+        }
     }
     Ok(())
 }

@@ -21,5 +21,8 @@ opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true
 opentelemetry-otlp.workspace = true
 
+[dev-dependencies]
+tear-pbt.workspace = true
+
 [lints]
 workspace = true

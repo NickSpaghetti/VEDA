@@ -706,7 +706,7 @@ async fn auto_match_or_create_vehicle_from_vin(
     };
 
     let now = current_timestamp_string();
-    let new_id = db::table(vehicles::TABLE)
+    let insert_res = db::table(vehicles::TABLE)
         .insert_get_id(
             Values::new()
                 .set(vehicles::PUBLIC_ID, public_id::new_vehicle_id())
@@ -715,7 +715,7 @@ async fn auto_match_or_create_vehicle_from_vin(
                 .set(vehicles::MODEL, model)
                 .set(vehicles::YEAR, decoded.model_year.map(i64::from))
                 .set(vehicles::PROTOCOL, VehicleProtocolCode::Obd2.as_str())
-                .set(vehicles::VIN_FINGERPRINT, fingerprint)
+                .set(vehicles::VIN_FINGERPRINT, fingerprint.clone())
                 .set(vehicles::VIN_PREFIX, decoded.masked_prefix)
                 .set(vehicles::VIN_WMI, decoded.wmi)
                 .set(vehicles::TRIM, trim)
@@ -726,9 +726,22 @@ async fn auto_match_or_create_vehicle_from_vin(
                 .set(vehicles::UPDATED_AT, now),
             vehicles::ID,
         )
-        .await?;
+        .await;
 
-    Ok(Some(new_id))
+    match insert_res {
+        Ok(new_id) => Ok(Some(new_id)),
+        Err(err) => {
+            if let Some(existing) = db::table(vehicles::TABLE)
+                .select([vehicles::ID])
+                .filter(col(vehicles::VIN_FINGERPRINT).eq(fingerprint.as_str()))
+                .first::<VehicleIdRow>()
+                .await?
+            {
+                return Ok(Some(existing.id));
+            }
+            Err(err)
+        }
+    }
 }
 
 #[derive(Debug, FromRow)]
@@ -1704,9 +1717,23 @@ async fn upsert_blob_record(
         .set(telemetry_blobs::CREATED_AT, now.clone())
         .set(telemetry_blobs::UPDATED_AT, now);
 
-    db::table(telemetry_blobs::TABLE)
+    match db::table(telemetry_blobs::TABLE)
         .insert_get_id(values, telemetry_blobs::ID)
         .await
+    {
+        Ok(id) => Ok(id),
+        Err(err) => {
+            if let Some(existing) = db::table(telemetry_blobs::TABLE)
+                .select([telemetry_blobs::ID, telemetry_blobs::SHA256])
+                .filter(col(telemetry_blobs::SHA256).eq(sha256))
+                .first::<BlobRow>()
+                .await?
+            {
+                return Ok(existing.id);
+            }
+            Err(err)
+        }
+    }
 }
 
 async fn lookup_blob_sha256(blob_id: i64) -> laravel::Result<String> {

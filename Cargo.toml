@@ -32,6 +32,7 @@ opentelemetry = "0.33"
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["trace", "http-proto", "reqwest-blocking-client", "reqwest-rustls"] }
 dhat = "0.3"
+tear-pbt = { git = "https://github.com/anomalyco/tear", rev = "ddecb8dcef31f320f67fc771985454e550497307" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
