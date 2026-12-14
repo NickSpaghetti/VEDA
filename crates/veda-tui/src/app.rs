@@ -1424,7 +1424,17 @@ struct UiWidgets {
 /// Mounts the compact Ghostty Apple Dark VEDA TUI onto `app` and wires Neovim keybindings.
 #[must_use]
 pub fn build_tui(app: &App, initial: TuiState) -> Rc<RefCell<TuiState>> {
-    let palette = Palette::apple_dark();
+    build_tui_with_palette(app, initial, Palette::apple_dark())
+}
+
+/// Mounts the VEDA TUI onto `app` using a resolved [`Palette`] (from TOML config,
+/// `VEDA_THEME`, or `--theme`).
+#[must_use]
+pub fn build_tui_with_palette(
+    app: &App,
+    initial: TuiState,
+    palette: Palette,
+) -> Rc<RefCell<TuiState>> {
     let state = Rc::new(RefCell::new(initial));
     let widgets = build_widgets(app, palette);
 

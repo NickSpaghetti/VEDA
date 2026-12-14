@@ -10,7 +10,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use opentui::prelude::*;
 use veda_tui::{
-    TuiState, build_tui, load_session_in_process, load_validated_report, sanitize_for_terminal,
+    TuiState, build_tui_with_palette, load_palette, load_session_in_process, load_validated_report,
+    sanitize_for_terminal,
 };
 
 #[derive(Debug, Parser)]
@@ -24,6 +25,13 @@ struct Cli {
     /// Optional path to a second .TC or .CSV recording for side-by-side delta comparison.
     #[arg(long)]
     compare: Option<PathBuf>,
+    /// Theme preset or user-defined `[themes.<name>]` from `~/.config/veda/config.toml`
+    /// (overrides `VEDA_THEME` and config file).
+    #[arg(long)]
+    theme: Option<String>,
+    /// Optional path to a custom TOML theme config file (defaults to `~/.config/veda/config.toml`).
+    #[arg(long)]
+    config: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -83,6 +91,8 @@ fn main() -> ExitCode {
         TuiState::launcher(cwd)
     };
 
+    let palette = load_palette(cli.theme.as_deref(), cli.config.as_deref());
+
     let app = match App::new(AppOptions::default()) {
         Ok(a) => a,
         Err(err) => {
@@ -91,7 +101,7 @@ fn main() -> ExitCode {
         }
     };
 
-    let _state = build_tui(&app, initial_state);
+    let _state = build_tui_with_palette(&app, initial_state, palette);
     if let Err(err) = app.run() {
         let _ = writeln!(io::stderr(), "OpenTUI runtime error: {err}");
         return ExitCode::FAILURE;
