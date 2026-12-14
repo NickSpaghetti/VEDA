@@ -88,8 +88,9 @@ pub mod vin;
 
 #[doc(inline)]
 pub use analysis::{
-    BinAxis, CanonicalChannel, EvapTrimSplit, PeakReading, SensorParity, SessionAnalysis, TrimBin,
-    analyze_session, is_closed_loop_frame, resolve_canonical_channel,
+    BinAxis, CanonicalChannel, DrivingPhase, DrivingRegion, EvapTrimSplit, PeakReading,
+    SensorParity, SessionAnalysis, TrimBin, analyze_session, classify_driving_phases,
+    is_closed_loop_frame, resolve_canonical_channel,
 };
 #[doc(inline)]
 pub use channel::{CategoricalColumn, Channel, ChannelId, ChannelValues};

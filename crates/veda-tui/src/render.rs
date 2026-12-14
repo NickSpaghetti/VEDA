@@ -7,8 +7,8 @@
 use std::fmt::Write as _;
 
 use veda_core::{
-    Channel, ChannelValues, DiagnosticReport, EvidenceAnchor, FindingCategory, FrameIndex, Session,
-    SessionAnalysis, TrimBin,
+    Channel, ChannelValues, DiagnosticReport, DrivingRegion, EvidenceAnchor, FindingCategory,
+    FrameIndex, Session, SessionAnalysis, TrimBin,
 };
 
 use crate::app::Register;
@@ -102,6 +102,40 @@ pub fn build_channel_chart(
     chart_rows: usize,
     max_width: usize,
 ) -> ChannelChart {
+    build_channel_chart_lane(
+        session,
+        selected_ch_idx,
+        cursor_frame,
+        view_window,
+        evidence_window,
+        cached_window,
+        register,
+        chart_rows,
+        max_width,
+        true,
+    )
+}
+
+/// Renders a single Braille chart lane, optionally omitting the bottom X-axis
+/// ruler/ticks so stacked pinned lanes share one aligned time axis at the bottom.
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "pure lane formatter resolves cache, empty states, and optional X-axis in one pass"
+)]
+pub fn build_channel_chart_lane(
+    session: &Session,
+    selected_ch_idx: Option<usize>,
+    cursor_frame: usize,
+    view_window: Option<(usize, usize)>,
+    evidence_window: Option<(usize, usize)>,
+    cached_window: Option<Option<&SampledWindow>>,
+    register: Register,
+    chart_rows: usize,
+    max_width: usize,
+    show_x_axis: bool,
+) -> ChannelChart {
     let rows = match chart_rows {
         0..=4 => 3,
         5..=6 => 5,
@@ -190,7 +224,7 @@ pub fn build_channel_chart(
         }
     };
 
-    build_numeric_chart_from_window(
+    let mut chart = build_numeric_chart_from_window(
         session,
         ch,
         sampled,
@@ -206,7 +240,76 @@ pub fn build_channel_chart(
         color_slot,
         ts_s,
         &time_str,
-    )
+    );
+    if !show_x_axis {
+        // Keep only the `rows` Braille plot lines (drop the bottom 2 X-axis lines).
+        chart.body = chart.body.lines().take(rows).collect::<Vec<_>>().join("\n");
+    }
+    chart
+}
+
+/// Renders a compact 1-line driving-phase `REGIONS` strip aligned 1-to-1 with
+/// the Braille chart's horizontal plot columns for the active `view_window`.
+#[must_use]
+pub fn render_regions_track(
+    session: &Session,
+    regions: &[DrivingRegion],
+    view_window: Option<(usize, usize)>,
+    cursor_frame: usize,
+    register: Register,
+    max_width: usize,
+) -> String {
+    let plot_width = max_width.saturating_sub(12).min(MAX_PLOT_WIDTH);
+    if plot_width < 4 || regions.is_empty() || session.frame_count() == 0 {
+        return truncate_ascii(" REGIONS  (no driving phases detected)", max_width);
+    }
+
+    let (win_start, win_end, _) = resolve_view_window(session.frame_count(), view_window);
+    let mut strip: Vec<char> = vec!['─'; plot_width];
+
+    for region in regions {
+        let rs = region.start_frame.as_usize();
+        let re = region.end_frame.as_usize();
+        if re < win_start || rs > win_end {
+            continue;
+        }
+        let clipped_s = rs.max(win_start);
+        let clipped_e = re.min(win_end);
+        let col_s = frame_to_col(clipped_s, win_start, win_end, plot_width);
+        let col_e = frame_to_col(clipped_e, win_start, win_end, plot_width);
+        if col_s < plot_width {
+            strip[col_s] = '│';
+        }
+        let span = col_e.saturating_sub(col_s).saturating_add(1);
+        let label = match register {
+            Register::Plain => region.phase.plain_label(),
+            Register::Tech => region.phase.short_label(),
+        };
+        let chars: Vec<char> = label.chars().collect();
+        if span >= chars.len() + 2 {
+            let offset = col_s + (span - chars.len()) / 2;
+            for (k, ch) in chars.into_iter().enumerate() {
+                if offset + k < plot_width {
+                    strip[offset + k] = ch;
+                }
+            }
+        } else if span >= 2
+            && let Some(&first) = chars.first()
+            && col_s + 1 < plot_width
+        {
+            strip[col_s + 1] = first;
+        }
+    }
+
+    if cursor_frame >= win_start && cursor_frame <= win_end {
+        let cur_col = frame_to_col(cursor_frame, win_start, win_end, plot_width);
+        if cur_col < plot_width {
+            strip[cur_col] = '▼';
+        }
+    }
+
+    let track: String = strip.into_iter().collect();
+    truncate_ascii(&format!(" REGIONS  {track}"), max_width)
 }
 
 #[expect(
