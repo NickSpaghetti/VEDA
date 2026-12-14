@@ -15,7 +15,8 @@ pub mod render;
 #[doc(inline)]
 pub use app::{
     ActivePane, InputMode, LayoutTier, MAX_REPORT_BYTES, MAX_SESSION_BYTES, Register, Screen,
-    TuiError, TuiState, build_tui, load_session_in_process, load_validated_report,
+    TuiError, TuiState, build_tui, build_tui_with_palette, load_session_in_process,
+    load_validated_report,
 };
 #[doc(inline)]
 pub use keymap::{HelpEntry, TuiAction, build_neovim_keymap, help_entries};
@@ -25,7 +26,10 @@ pub use launcher::{
     list_launcher_entries, suggest_paths,
 };
 #[doc(inline)]
-pub use palette::Palette;
+pub use palette::{
+    ColorOverrides, MAX_CONFIG_BYTES, Palette, ThemeConfig, default_config_path, load_palette,
+    load_palette_with_env, parse_hex_color,
+};
 #[doc(inline)]
 pub use render::{
     BinView, CHART_ROWS, ChannelChart, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart,

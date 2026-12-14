@@ -512,3 +512,119 @@ fn side_by_side_recording_comparison_shows_deltas_in_both_registers()
 
     Ok(())
 }
+
+#[test]
+fn toml_theme_config_supports_presets_named_themes_overrides_and_malformed_hex_fallbacks() {
+    use opentui::prelude::Color;
+    use veda_tui::{Palette, ThemeConfig, parse_hex_color};
+
+    // Valid & malformed hex parsing (zero regex).
+    assert_eq!(
+        parse_hex_color("#1a1b26"),
+        Some(Color::rgb(0x1a, 0x1b, 0x26))
+    );
+    assert_eq!(
+        parse_hex_color("c0caf5"),
+        Some(Color::rgb(0xc0, 0xca, 0xf5))
+    );
+    assert_eq!(parse_hex_color("#zzzzzz"), None);
+    assert_eq!(parse_hex_color("#123"), None);
+    assert_eq!(parse_hex_color(""), None);
+
+    // Missing/empty config falls back cleanly to apple-dark.
+    let empty = ThemeConfig::parse_toml("");
+    assert_eq!(Palette::resolve(&empty, None, None), Palette::apple_dark());
+    assert_eq!(
+        Palette::resolve(&empty, Some("apple-light"), None),
+        Palette::apple_light()
+    );
+
+    // Named user theme + partial overrides (both hyphenated and underscored keys)
+    // + malformed hex safely ignored.
+    let raw = r##"
+theme = "tokyo-night"
+surface-1 = "#24283b"
+
+[colors]
+trace_0 = "#e0af68"
+trace-1 = "#nothex"
+
+[themes.tokyo-night]
+background = "#1a1b26"
+foreground = "#c0caf5"
+trace-2 = "#9ece6a"
+"##;
+    let cfg = ThemeConfig::parse_toml(raw);
+    let resolved = Palette::resolve(&cfg, None, None);
+    assert_eq!(resolved.bg, Color::rgb(0x1a, 0x1b, 0x26));
+    assert_eq!(resolved.text, Color::rgb(0xc0, 0xca, 0xf5));
+    assert_eq!(resolved.surface_1, Color::rgb(0x24, 0x28, 0x3b));
+    assert_eq!(resolved.c_trim, Color::rgb(0xe0, 0xaf, 0x68));
+    assert_eq!(resolved.c_lam, Color::rgb(0x9e, 0xce, 0x6a));
+    // Malformed `trace-1 = "#nothex"` falls back cleanly to apple-dark's c_map.
+    assert_eq!(resolved.c_map, Palette::apple_dark().c_map);
+
+    // Precedence: --theme > VEDA_THEME > config.theme (empty/whitespace ignored per tier).
+    let via_empty_env = Palette::resolve(&cfg, None, Some("   "));
+    assert_eq!(via_empty_env, resolved);
+    let via_empty_cli = Palette::resolve(&cfg, Some(""), None);
+    assert_eq!(via_empty_cli, resolved);
+    let via_env = Palette::resolve(&cfg, None, Some("apple-light"));
+    assert_eq!(via_env.bg, Palette::apple_light().bg);
+    let via_cli = Palette::resolve(&cfg, Some("apple-dark"), Some("apple-light"));
+    assert_eq!(via_cli.bg, Palette::apple_dark().bg);
+
+    // Case-insensitive named theme lookup & explicit `base = "apple-light"` without
+    // false positives on names like "moonlight".
+    let mixed = ThemeConfig::parse_toml(
+        r##"
+[themes.Moonlight]
+background = "#101018"
+
+[themes.Paper]
+base = "apple-light"
+accent = "#ff5500"
+"##,
+    );
+    let moon = Palette::resolve(&mixed, Some("moonlight"), None);
+    assert_eq!(moon.bg, Color::rgb(0x10, 0x10, 0x18));
+    assert_eq!(moon.text, Palette::apple_dark().text);
+    let paper = Palette::resolve(&mixed, Some("PAPER"), None);
+    assert_eq!(paper.bg, Palette::apple_light().bg);
+    assert_eq!(paper.accent, Color::rgb(0xff, 0x55, 0x00));
+
+    // File loader security bounds: missing file, directory, non-UTF-8, and oversized file.
+    let tmp = std::env::temp_dir().join(format!("veda_tui_cfg_test_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let _ = std::fs::create_dir_all(&tmp);
+
+    assert_eq!(
+        veda_tui::load_palette_with_env(None, None, Some(&tmp.join("missing.toml"))),
+        Palette::apple_dark()
+    );
+    assert_eq!(
+        veda_tui::load_palette_with_env(None, None, Some(&tmp)),
+        Palette::apple_dark()
+    );
+    let bad_utf8 = tmp.join("bad_utf8.toml");
+    let _ = std::fs::write(&bad_utf8, [0xffu8, 0xfe, 0xfd]);
+    assert_eq!(
+        veda_tui::load_palette_with_env(None, None, Some(&bad_utf8)),
+        Palette::apple_dark()
+    );
+    let oversized = tmp.join("oversized.toml");
+    let big = format!(
+        "theme = \"apple-light\"\n# {}\n",
+        "a".repeat(usize::try_from(veda_tui::MAX_CONFIG_BYTES).unwrap_or(65_536) + 16)
+    );
+    let _ = std::fs::write(&oversized, big);
+    assert_eq!(
+        veda_tui::load_palette_with_env(None, None, Some(&oversized)),
+        Palette::apple_dark()
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    // Syntax-broken TOML falls back safely to apple-dark without panicking.
+    let broken = ThemeConfig::parse_toml("theme = [unterminated");
+    assert_eq!(Palette::resolve(&broken, None, None), Palette::apple_dark());
+}
