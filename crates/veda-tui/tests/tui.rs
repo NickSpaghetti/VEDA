@@ -455,3 +455,60 @@ fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dy
 
     Ok(())
 }
+
+#[test]
+fn side_by_side_recording_comparison_shows_deltas_in_both_registers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let bytes_a = veda_core::inspect::build_tc_draft(&veda_core::dtc::synthesize_fault_draft(
+        veda_core::dtc::SyntheticFaultKind::P0171LeanIdle,
+    ));
+    let bytes_b = veda_core::inspect::build_tc_draft(&veda_core::dtc::synthesize_fault_draft(
+        veda_core::dtc::SyntheticFaultKind::P0172RichMixture,
+    ));
+    let session_a = veda_core::parse_tc(&bytes_a)?;
+    let session_b = veda_core::parse_tc(&bytes_b)?;
+
+    let app = TestApp::new(110, 32);
+    let state = build_tui(
+        &app,
+        TuiState::new("drive_a.tc".to_owned(), session_a)
+            .with_comparison_session("drive_b.tc".to_owned(), session_b),
+    );
+
+    // Shop Tech register shows `vs` in top bar, stacked [A:] / [B:] waveforms,
+    // DELTA (B-A) in [3], and COMPARISON SUMMARY in [4].
+    let tech_text = app.render().text();
+    assert!(tech_text.contains("drive_a.tc vs drive_b.tc"));
+    assert!(tech_text.contains("[A:drive_a.tc]"));
+    assert!(tech_text.contains("[B:drive_b.tc]"));
+    assert!(tech_text.contains("[COMPARE]"));
+    assert!(tech_text.contains("DELTA (B-A)"));
+    assert!(tech_text.contains("COMPARISON SUMMARY"));
+
+    // Toggle to Plain English (`r`) -> zero abbreviations, CHANGE column and Plain summary.
+    app.press("r");
+    let plain_text = app.render().text();
+    assert!(plain_text.contains("DRIVE A"));
+    assert!(plain_text.contains("CHANGE"));
+    assert!(plain_text.contains("Drive A (drive_a.tc) vs Drive B (drive_b.tc)"));
+
+    // Pressing `c` opens the interactive launcher in COMPARE LAUNCHER mode.
+    app.press("c");
+    assert_eq!(state.borrow().screen, Screen::Launcher);
+    assert!(state.borrow().launcher_compare_mode);
+    let launcher_text = app.render().text();
+    assert!(launcher_text.contains("COMPARE LAUNCHER"));
+    app.press("escape");
+    assert_eq!(state.borrow().screen, Screen::Workbench);
+    assert!(!state.borrow().launcher_compare_mode);
+
+    // `:uncompare` exits comparison mode cleanly.
+    app.press(":");
+    app.type_text("uncompare");
+    app.press("return");
+    assert!(state.borrow().compare_session.is_none());
+    let single_text = app.render().text();
+    assert!(!single_text.contains("COMPARISON SUMMARY"));
+
+    Ok(())
+}

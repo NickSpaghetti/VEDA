@@ -72,6 +72,8 @@ pub enum TuiAction {
     CycleBinView,
     /// Open the interactive session launcher and file picker (`<Space>o` / `:open`).
     OpenLauncher,
+    /// Open the interactive launcher in side-by-side comparison mode (`c` / `:compare`).
+    OpenCompareLauncher,
     /// Toggle the `?` / `:help` / `<leader>h` keybinding overlay.
     ToggleHelp,
     /// Confirm selection, open file/dir, or jump to finding evidence (`enter`).
@@ -169,6 +171,11 @@ pub const fn help_entries() -> &'static [HelpEntry] {
         },
         HelpEntry {
             group: "Files & Reports",
+            keys: "c / :compare",
+            description: "Compare second recording side-by-side",
+        },
+        HelpEntry {
+            group: "Files & Reports",
             keys: "? / Esc / q",
             description: "Toggle help / close overlay / quit",
         },
@@ -219,6 +226,7 @@ where
         ("view.register", "r", TuiAction::ToggleRegister),
         ("view.bins", "b", TuiAction::CycleBinView),
         ("view.launcher", "<leader>o", TuiAction::OpenLauncher),
+        ("view.compare", "c", TuiAction::OpenCompareLauncher),
         ("view.help", "?", TuiAction::ToggleHelp),
         ("view.help_leader", "<leader>h", TuiAction::ToggleHelp),
         ("action.confirm", "return", TuiAction::Confirm),

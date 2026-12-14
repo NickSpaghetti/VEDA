@@ -546,6 +546,335 @@ pub fn render_diagnostic_bins(
     }
 }
 
+/// Renders side-by-side fuel-trim bin deltas between a primary recording (`A`)
+/// and a comparison recording (`B`) in `[PLAIN]` or `[TECH]` register.
+#[must_use]
+pub fn render_comparison_bins(
+    primary: &SessionAnalysis,
+    compare: &SessionAnalysis,
+    primary_name: &str,
+    compare_name: &str,
+    view: BinView,
+    register: Register,
+    max_width: usize,
+) -> String {
+    let bins_a: &[TrimBin] = match view {
+        BinView::Airflow => &primary.trim_by_airflow,
+        BinView::Map => &primary.trim_by_map,
+        BinView::Rpm => &primary.trim_by_rpm,
+    };
+    let bins_b: &[TrimBin] = match view {
+        BinView::Airflow => &compare.trim_by_airflow,
+        BinView::Map => &compare.trim_by_map,
+        BinView::Rpm => &compare.trim_by_rpm,
+    };
+
+    if bins_a.is_empty() && bins_b.is_empty() {
+        return truncate_ascii(
+            match register {
+                Register::Plain => " No fuel balance data available in either drive.",
+                Register::Tech => " No Closed-Loop fuel-trim bins in either session.",
+            },
+            max_width,
+        );
+    }
+
+    let mut labels: Vec<&str> = Vec::new();
+    for b in bins_a.iter().chain(bins_b.iter()) {
+        let lbl: &str = &b.label;
+        if !labels.contains(&lbl) {
+            labels.push(lbl);
+        }
+    }
+
+    let a_short = truncate_ascii(primary_name, 14);
+    let b_short = truncate_ascii(compare_name, 14);
+    let mut lines = Vec::with_capacity(labels.len() + 2);
+    match register {
+        Register::Plain => {
+            lines.push(truncate_ascii(
+                &format!(" DRIVE A: {a_short}  vs  DRIVE B: {b_short}"),
+                max_width,
+            ));
+            lines.push(truncate_ascii(
+                " ENGINE LOAD       DRIVE A   DRIVE B    CHANGE",
+                max_width,
+            ));
+        }
+        Register::Tech => {
+            lines.push(truncate_ascii(
+                &format!(" A: {a_short}  vs  B: {b_short}"),
+                max_width,
+            ));
+            lines.push(truncate_ascii(
+                " BIN               A TOTAL   B TOTAL    DELTA (B-A)",
+                max_width,
+            ));
+        }
+    }
+
+    for label in labels {
+        let val_a = bins_a
+            .iter()
+            .find(|b| &*b.label == label)
+            .map(|b| b.mean_total);
+        let val_b = bins_b
+            .iter()
+            .find(|b| &*b.label == label)
+            .map(|b| b.mean_total);
+        let col_a = val_a.map_or_else(|| "     -".to_owned(), |v| format!("{v:+6.1}%"));
+        let col_b = val_b.map_or_else(|| "     -".to_owned(), |v| format!("{v:+6.1}%"));
+        let delta = match (val_a, val_b) {
+            (Some(a), Some(b)) => {
+                let d = b - a;
+                let improved = b.abs() + 1.0 < a.abs();
+                let worsened = b.abs() > a.abs() + 1.0;
+                match register {
+                    Register::Plain if d.abs() < 1.0 => " steady".to_owned(),
+                    Register::Plain if improved => format!(" {d:+.1}% (closer to normal)"),
+                    Register::Plain if worsened => format!(" {d:+.1}% (further off)"),
+                    Register::Plain => format!(" {d:+.1}%"),
+                    Register::Tech if d.abs() < 1.0 => format!("{d:+6.1}% (steady)"),
+                    Register::Tech if improved => format!("{d:+6.1}% (better)"),
+                    Register::Tech if worsened => format!("{d:+6.1}% (worse)"),
+                    Register::Tech => format!("{d:+6.1}%"),
+                }
+            }
+            _ => "      -".to_owned(),
+        };
+        let row_label = truncate_ascii(label, 16);
+        lines.push(truncate_ascii(
+            &format!(" {row_label:<16}  {col_a}   {col_b}   {delta}"),
+            max_width,
+        ));
+    }
+    lines.join("\n")
+}
+
+/// Renders side-by-side deterministic summary deltas (fuel-trim endpoints,
+/// key-on sensor parity, peak pressures, and EVAP split) in `[PLAIN]` or `[TECH]`.
+#[must_use]
+pub fn render_comparison_summary(
+    primary: &SessionAnalysis,
+    compare: &SessionAnalysis,
+    primary_name: &str,
+    compare_name: &str,
+    register: Register,
+    max_width: usize,
+) -> String {
+    let a_short = truncate_ascii(primary_name, 16);
+    let b_short = truncate_ascii(compare_name, 16);
+    match register {
+        Register::Plain => {
+            render_comparison_summary_plain(primary, compare, &a_short, &b_short, max_width)
+        }
+        Register::Tech => {
+            render_comparison_summary_tech(primary, compare, &a_short, &b_short, max_width)
+        }
+    }
+}
+
+fn push_metric_pair(
+    lines: &mut Vec<String>,
+    label: &str,
+    pair: (Option<f64>, Option<f64>),
+    unit: &str,
+    decimals: usize,
+    missing: &str,
+    max_width: usize,
+) {
+    let row = match pair {
+        (Some(va), Some(vb)) => {
+            let d = vb - va;
+            format!(" - {label}: A {va:.decimals$} vs B {vb:.decimals$} {unit} ({d:+.decimals$})")
+        }
+        (Some(va), None) => format!(" - {label}: A {va:.decimals$} {unit} | B {missing}"),
+        (None, Some(vb)) => format!(" - {label}: A {missing} | B {vb:.decimals$} {unit}"),
+        (None, None) => return,
+    };
+    lines.push(truncate_ascii(&row, max_width));
+}
+
+fn render_comparison_summary_plain(
+    primary: &SessionAnalysis,
+    compare: &SessionAnalysis,
+    a_short: &str,
+    b_short: &str,
+    max_width: usize,
+) -> String {
+    let mut lines = vec![truncate_ascii(
+        &format!(" Drive A ({a_short}) vs Drive B ({b_short})  [:uncompare to exit]"),
+        max_width,
+    )];
+    match (
+        primary.trim_by_airflow.first(),
+        compare.trim_by_airflow.first(),
+    ) {
+        (Some(a_idle), Some(b_idle)) => {
+            let d = b_idle.mean_total - a_idle.mean_total;
+            let verdict = if d.abs() < 1.0 {
+                "about the same"
+            } else if b_idle.mean_total.abs() < a_idle.mean_total.abs() {
+                "closer to normal"
+            } else {
+                "further from normal"
+            };
+            lines.push(truncate_ascii(
+                &format!(
+                    " - Idle fuel adjustment: A {:+.1}% vs B {:+.1}% ({d:+.1}%, {verdict}).",
+                    a_idle.mean_total, b_idle.mean_total
+                ),
+                max_width,
+            ));
+        }
+        (Some(a_idle), None) => lines.push(truncate_ascii(
+            &format!(
+                " - Idle fuel adjustment: A {:+.1}% | B not recorded.",
+                a_idle.mean_total
+            ),
+            max_width,
+        )),
+        (None, Some(b_idle)) => lines.push(truncate_ascii(
+            &format!(
+                " - Idle fuel adjustment: A not recorded | B {:+.1}%.",
+                b_idle.mean_total
+            ),
+            max_width,
+        )),
+        (None, None) => {}
+    }
+    push_metric_pair(
+        &mut lines,
+        "Key-on pressure match error",
+        (
+            primary.koeo_map_baro.as_ref().map(|k| k.abs_delta),
+            compare.koeo_map_baro.as_ref().map(|k| k.abs_delta),
+        ),
+        "kilopascals",
+        1,
+        "not recorded",
+        max_width,
+    );
+    push_metric_pair(
+        &mut lines,
+        "Peak intake pressure",
+        (
+            primary.boost_peak.as_ref().map(|p| p.value),
+            compare.boost_peak.as_ref().map(|p| p.value),
+        ),
+        "kilopascals",
+        1,
+        "not recorded",
+        max_width,
+    );
+    push_metric_pair(
+        &mut lines,
+        "Peak fuel pump pressure",
+        (
+            primary.frp_peak.as_ref().map(|p| p.value),
+            compare.frp_peak.as_ref().map(|p| p.value),
+        ),
+        "kilopascals",
+        0,
+        "not recorded",
+        max_width,
+    );
+    lines.join("\n")
+}
+
+fn render_comparison_summary_tech(
+    primary: &SessionAnalysis,
+    compare: &SessionAnalysis,
+    a_short: &str,
+    b_short: &str,
+    max_width: usize,
+) -> String {
+    let mut lines = vec![
+        truncate_ascii(
+            &format!(" Compare A ({a_short}) vs B ({b_short})  [:uncompare to exit]"),
+            max_width,
+        ),
+        truncate_ascii(
+            &format!(
+                " - Frames: A {} ({} CL) | B {} ({} CL)",
+                primary.frame_count,
+                primary.closed_loop_frames,
+                compare.frame_count,
+                compare.closed_loop_frames
+            ),
+            max_width,
+        ),
+    ];
+    match (
+        primary.trim_by_airflow.first(),
+        compare.trim_by_airflow.first(),
+    ) {
+        (Some(a_idle), Some(b_idle)) => {
+            let d = b_idle.mean_total - a_idle.mean_total;
+            let tag = if d.abs() < 1.0 {
+                "steady"
+            } else if b_idle.mean_total.abs() < a_idle.mean_total.abs() {
+                "better"
+            } else {
+                "worse"
+            };
+            lines.push(truncate_ascii(
+                &format!(
+                    " - Idle trim: A {:+.1}% | B {:+.1}% | delta {d:+.1}% ({tag})",
+                    a_idle.mean_total, b_idle.mean_total
+                ),
+                max_width,
+            ));
+        }
+        (Some(a_idle), None) => lines.push(truncate_ascii(
+            &format!(" - Idle trim: A {:+.1}% | B n/a", a_idle.mean_total),
+            max_width,
+        )),
+        (None, Some(b_idle)) => lines.push(truncate_ascii(
+            &format!(" - Idle trim: A n/a | B {:+.1}%", b_idle.mean_total),
+            max_width,
+        )),
+        (None, None) => {}
+    }
+    push_metric_pair(
+        &mut lines,
+        "KOEO |MAP-Baro|",
+        (
+            primary.koeo_map_baro.as_ref().map(|k| k.abs_delta),
+            compare.koeo_map_baro.as_ref().map(|k| k.abs_delta),
+        ),
+        "kPa",
+        1,
+        "n/a",
+        max_width,
+    );
+    push_metric_pair(
+        &mut lines,
+        "Boost peak",
+        (
+            primary.boost_peak.as_ref().map(|p| p.value),
+            compare.boost_peak.as_ref().map(|p| p.value),
+        ),
+        "kPa",
+        1,
+        "n/a",
+        max_width,
+    );
+    push_metric_pair(
+        &mut lines,
+        "FRP peak",
+        (
+            primary.frp_peak.as_ref().map(|p| p.value),
+            compare.frp_peak.as_ref().map(|p| p.value),
+        ),
+        "kPa",
+        0,
+        "n/a",
+        max_width,
+    );
+    lines.join("\n")
+}
+
 /// Renders validated report findings, or deterministic auto-annotations when no
 /// `report.json` is loaded, fitted to `max_width` and windowed to `max_rows`
 /// in `[PLAIN]` or `[TECH]` register.

@@ -21,6 +21,9 @@ struct Cli {
     /// Optional path to a diagnostic report JSON (validated on load via veda-core).
     #[arg(long)]
     report: Option<PathBuf>,
+    /// Optional path to a second .TC or .CSV recording for side-by-side delta comparison.
+    #[arg(long)]
+    compare: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -39,7 +42,7 @@ fn main() -> ExitCode {
                 }
             };
 
-            if let Some(report_path) = cli.report {
+            let mut state = if let Some(report_path) = cli.report {
                 match load_validated_report(&session, &report_path) {
                     Ok(report) => TuiState::new(name, session).with_validated_report(report),
                     Err(err) => {
@@ -51,13 +54,28 @@ fn main() -> ExitCode {
                 }
             } else {
                 TuiState::new(name, session)
+            };
+
+            if let Some(compare_path) = cli.compare {
+                match load_session_in_process(&compare_path) {
+                    Ok((cmp_name, cmp_session)) => {
+                        state = state.with_comparison_session(cmp_name, cmp_session);
+                    }
+                    Err(err) => {
+                        let clean = sanitize_for_terminal(&err.to_string());
+                        let _ = writeln!(io::stderr(), "veda-tui compare error: {clean}");
+                        return ExitCode::FAILURE;
+                    }
+                }
             }
+
+            state
         }
     } else {
-        if cli.report.is_some() {
+        if cli.report.is_some() || cli.compare.is_some() {
             let _ = writeln!(
                 io::stderr(),
-                "veda-tui error: --report requires an input .TC or .CSV session"
+                "veda-tui error: --report and --compare require an input .TC or .CSV session"
             );
             return ExitCode::FAILURE;
         }
