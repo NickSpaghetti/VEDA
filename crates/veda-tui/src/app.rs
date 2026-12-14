@@ -32,9 +32,9 @@ use crate::palette::Palette;
 use crate::render::{
     BinView, CHART_ROWS, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart,
     build_channel_chart_lane, channel_peak_frame, default_channel_index, finding_frame_range,
-    format_elapsed_ms, initial_cursor_frame, render_diagnostic_bins, render_findings,
-    render_regions_track, resolve_view_window, sample_window_buckets, sanitize_for_terminal,
-    scroll_window, truncate_ascii,
+    format_elapsed_ms, initial_cursor_frame, render_comparison_bins, render_comparison_summary,
+    render_diagnostic_bins, render_findings, render_regions_track, resolve_view_window,
+    sample_window_buckets, sanitize_for_terminal, scroll_window, truncate_ascii,
 };
 
 /// Maximum session file size (`.TC` or `.CSV`) accepted by the TUI loader (512 MiB).
@@ -364,6 +364,14 @@ pub struct TuiState {
     pub session: Option<Session>,
     /// Precomputed deterministic analysis for `session`.
     pub analysis: Option<SessionAnalysis>,
+    /// Optional comparison session display name (side-by-side delta mode).
+    pub compare_name: Option<String>,
+    /// Optional second loaded telemetry session for side-by-side comparison.
+    pub compare_session: Option<Session>,
+    /// Precomputed deterministic analysis for `compare_session`.
+    pub compare_analysis: Option<SessionAnalysis>,
+    /// When `true`, opening a `.TC`/`.CSV` from the launcher loads it as the comparison session.
+    pub launcher_compare_mode: bool,
     /// Validated diagnostic report, if loaded and verified by `veda_core::validate`.
     pub report: Option<DiagnosticReport>,
 
@@ -423,6 +431,10 @@ impl TuiState {
             session_name: String::new(),
             session: None,
             analysis: None,
+            compare_name: None,
+            compare_session: None,
+            compare_analysis: None,
+            launcher_compare_mode: false,
             report: None,
             selected_channel: 0,
             pinned_channels: Vec::new(),
@@ -463,6 +475,10 @@ impl TuiState {
             session_name: "(no session)".to_owned(),
             session: None,
             analysis: None,
+            compare_name: None,
+            compare_session: None,
+            compare_analysis: None,
+            launcher_compare_mode: false,
             report: None,
             selected_channel: 0,
             pinned_channels: Vec::new(),
@@ -567,6 +583,36 @@ impl TuiState {
         self
     }
 
+    /// Attaches a second recording for side-by-side deterministic delta comparison.
+    #[must_use]
+    pub fn with_comparison_session(mut self, name: String, session: Session) -> Self {
+        self.load_comparison_session(name, session);
+        self
+    }
+
+    /// Loads or replaces the comparison recording (`Drive B`) for side-by-side deltas.
+    pub fn load_comparison_session(&mut self, name: String, session: Session) {
+        let analysis = analyze_session(&session);
+        self.status_message = Some(format!(
+            "Comparing {} vs {name} (:uncompare to exit)",
+            self.session_name
+        ));
+        self.compare_name = Some(name);
+        self.compare_session = Some(session);
+        self.compare_analysis = Some(analysis);
+        self.launcher_compare_mode = false;
+        self.screen = Screen::Workbench;
+    }
+
+    /// Exits side-by-side comparison mode and returns to single-recording views.
+    pub fn clear_comparison(&mut self) {
+        self.compare_name = None;
+        self.compare_session = None;
+        self.compare_analysis = None;
+        self.launcher_compare_mode = false;
+        self.status_message = Some("Exited comparison mode".to_owned());
+    }
+
     /// Returns cached channel indices matching the active `/` filter query.
     #[must_use]
     pub fn filtered_channel_indices(&self) -> &[usize] {
@@ -609,6 +655,22 @@ impl TuiState {
             }
             TuiAction::OpenLauncher => {
                 self.show_help = false;
+                self.launcher_compare_mode = false;
+                self.filter_query.clear();
+                self.rebuild_filtered_channels();
+                self.launcher_entries = list_launcher_entries(&self.launcher_dir);
+                self.selected_entry = 0;
+                self.screen = Screen::Launcher;
+                return;
+            }
+            TuiAction::OpenCompareLauncher => {
+                if self.session.is_none() {
+                    self.status_message =
+                        Some("Load a primary .TC or .CSV session before comparing".to_owned());
+                    return;
+                }
+                self.show_help = false;
+                self.launcher_compare_mode = true;
                 self.filter_query.clear();
                 self.rebuild_filtered_channels();
                 self.launcher_entries = list_launcher_entries(&self.launcher_dir);
@@ -620,6 +682,7 @@ impl TuiState {
                 self.show_help = false;
                 self.mode = InputMode::Normal;
                 if self.screen == Screen::Launcher && self.session.is_some() {
+                    self.launcher_compare_mode = false;
                     self.screen = Screen::Workbench;
                 }
                 return;
@@ -1050,7 +1113,11 @@ impl TuiState {
 
         match load_session_in_process(&entry.path) {
             Ok((name, session)) => {
-                self.load_session(name, session);
+                if self.launcher_compare_mode && self.session.is_some() {
+                    self.load_comparison_session(name, session);
+                } else {
+                    self.load_session(name, session);
+                }
             }
             Err(err) => {
                 self.status_message = Some(sanitize_for_terminal(&err.to_string()));
@@ -1159,15 +1226,10 @@ impl TuiState {
                         let _ = self.command_buf.pop();
                     }
                     KeyCode::Enter => {
-                        let cmd = self.command_buf.trim().to_ascii_lowercase();
+                        let raw_cmd = self.command_buf.trim().to_owned();
                         self.command_buf.clear();
                         self.mode = InputMode::Normal;
-                        match cmd.as_str() {
-                            "help" | "h" => self.show_help = true,
-                            "open" | "o" => self.apply_action(TuiAction::OpenLauncher),
-                            "q" | "quit" => self.should_quit = true,
-                            _ => {}
-                        }
+                        self.execute_ex_command(&raw_cmd);
                     }
                     KeyCode::Char(ch) if plain_char => {
                         self.command_buf.push(ch);
@@ -1176,6 +1238,37 @@ impl TuiState {
                 }
                 true
             }
+        }
+    }
+
+    fn execute_ex_command(&mut self, raw_cmd: &str) {
+        if let Some(arg) = raw_cmd
+            .strip_prefix("compare ")
+            .or_else(|| raw_cmd.strip_prefix("cmp "))
+        {
+            let path = expand_tilde(arg.trim());
+            if self.session.is_none() {
+                self.status_message =
+                    Some("Load a primary .TC or .CSV session before comparing".to_owned());
+            } else {
+                match load_session_in_process(Path::new(&path)) {
+                    Ok((name, session)) => {
+                        self.load_comparison_session(name, session);
+                    }
+                    Err(err) => {
+                        self.status_message = Some(sanitize_for_terminal(&err.to_string()));
+                    }
+                }
+            }
+            return;
+        }
+        match raw_cmd.to_ascii_lowercase().as_str() {
+            "help" | "h" => self.show_help = true,
+            "open" | "o" => self.apply_action(TuiAction::OpenLauncher),
+            "compare" | "cmp" => self.apply_action(TuiAction::OpenCompareLauncher),
+            "uncompare" | "clear-compare" => self.clear_comparison(),
+            "q" | "quit" => self.should_quit = true,
+            _ => {}
         }
     }
 }
@@ -1893,10 +1986,13 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
         }
         Register::Tech => format!("F{}/{total_frames}", state.cursor_frame),
     };
+    let session_banner = match state.compare_name.as_deref() {
+        Some(cmp) => format!("{} vs {cmp}", state.session_name),
+        None => state.session_name.clone(),
+    };
     let top_text = truncate_ascii(
         &format!(
-            " VEDA TUI | {} | {pos_label} | {} | ? help",
-            state.session_name,
+            " VEDA TUI | {session_banner} | {pos_label} | {} | ? help",
             state.register.badge()
         ),
         metrics.cols.saturating_sub(1),
@@ -1982,9 +2078,14 @@ fn context_bottom_hint(state: &TuiState, is_compact: bool) -> &'static str {
 
 fn refresh_launcher(state: &TuiState, widgets: &UiWidgets, metrics: LayoutMetrics) {
     let max_w = metrics.cols.saturating_sub(1);
+    let hdr_prefix = if state.launcher_compare_mode {
+        "COMPARE LAUNCHER"
+    } else {
+        "SESSION LAUNCHER"
+    };
     widgets.launcher_hdr.set_text(truncate_ascii(
         &format!(
-            " SESSION LAUNCHER | {} (/ path + Tab autocomplete, Enter open)",
+            " {hdr_prefix} | {} (/ path + Tab autocomplete, Enter open)",
             state.launcher_dir.display()
         ),
         max_w,
@@ -2130,6 +2231,10 @@ fn refresh_workbench(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches REGIONS track, pinned lanes, compare lanes, or single-lane chart in one pass"
+)]
 fn refresh_chart(
     state: &mut TuiState,
     widgets: &UiWidgets,
@@ -2178,6 +2283,24 @@ fn refresh_chart(
         refresh_pinned_lanes(
             state,
             session,
+            widgets,
+            palette,
+            chart_bg,
+            metrics,
+            right_max_w,
+        );
+        return;
+    }
+
+    // Side-by-side waveform comparison: stack Drive A above Drive B for the selected channel.
+    if pinned_count == 0
+        && let Some(ref cmp_session) = state.compare_session
+    {
+        refresh_compare_lanes(
+            state,
+            session,
+            cmp_session,
+            selected_ch_idx,
             widgets,
             palette,
             chart_bg,
@@ -2330,17 +2453,160 @@ fn refresh_pinned_lanes(
         .visible(metrics.rows >= 14);
 }
 
-fn refresh_bins(state: &TuiState, widgets: &UiWidgets, bins_bg: Color, right_max_w: usize) {
-    let bins_title = if state.active_pane == ActivePane::Bins {
-        format!(" [3] {}  (b cycle)", state.bin_view.title(state.register))
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "renders stacked Drive A vs Drive B lanes for the active channel"
+)]
+fn refresh_compare_lanes(
+    state: &TuiState,
+    primary: &Session,
+    compare: &Session,
+    selected_ch_idx: Option<usize>,
+    widgets: &UiWidgets,
+    palette: Palette,
+    chart_bg: Color,
+    metrics: LayoutMetrics,
+    right_max_w: usize,
+) {
+    let lane_rows = 3usize;
+    let chart_a = build_channel_chart_lane(
+        primary,
+        selected_ch_idx,
+        state.cursor_frame,
+        state.view_window,
+        state.evidence_window,
+        None,
+        state.register,
+        lane_rows,
+        right_max_w,
+        true,
+    );
+    let a_name = truncate_ascii(&state.session_name, 14);
+    let a_hdr = format!(
+        " [2] [A:{a_name}] {}",
+        chart_a.title.trim_start_matches(" [2] ")
+    );
+    widgets
+        .chart_hdr
+        .set_text(truncate_ascii(&a_hdr, right_max_w))
+        .bg(chart_bg);
+    widgets
+        .chart_body
+        .set_text(chart_a.body)
+        .fg(palette.trace_color(0))
+        .height(5);
+
+    // Match the same sensor in Drive B by channel ID or lowercase label.
+    let cmp_ch_idx = selected_ch_idx
+        .and_then(|idx| primary.channels().get(idx))
+        .and_then(|ch_a| {
+            let id_a = ch_a.id().as_str();
+            let lbl_a = ch_a.label().to_ascii_lowercase();
+            compare
+                .channels()
+                .iter()
+                .position(|ch_b| ch_b.id().as_str() == id_a)
+                .or_else(|| {
+                    compare
+                        .channels()
+                        .iter()
+                        .position(|ch_b| ch_b.label().to_ascii_lowercase() == lbl_a)
+                })
+        });
+
+    let b_name = truncate_ascii(state.compare_name.as_deref().unwrap_or("Drive B"), 14);
+    if let Some(b_idx) = cmp_ch_idx {
+        let max_a = primary.frame_count().saturating_sub(1).max(1);
+        let max_b = compare.frame_count().saturating_sub(1);
+        let b_cursor = state
+            .cursor_frame
+            .saturating_mul(max_b)
+            .checked_div(max_a)
+            .unwrap_or(0)
+            .min(max_b);
+        let chart_b = build_channel_chart_lane(
+            compare,
+            Some(b_idx),
+            b_cursor,
+            None,
+            None,
+            None,
+            state.register,
+            lane_rows,
+            right_max_w,
+            true,
+        );
+        let b_hdr = format!(
+            " [B:{b_name}] {}",
+            chart_b.title.trim_start_matches(" [2] ")
+        );
+        widgets
+            .lane1_hdr
+            .set_text(truncate_ascii(&b_hdr, right_max_w))
+            .visible(true);
+        widgets
+            .lane1_body
+            .set_text(chart_b.body)
+            .fg(palette.trace_color(1))
+            .height(5)
+            .visible(true);
     } else {
-        format!(" [3] {}", state.bin_view.title(state.register))
+        widgets
+            .lane1_hdr
+            .set_text(truncate_ascii(
+                &format!(" [B:{b_name}] (channel not recorded in Drive B)"),
+                right_max_w,
+            ))
+            .visible(true);
+        widgets
+            .lane1_body
+            .set_text(" Select another channel in [1] to compare waveforms.")
+            .fg(palette.text_3)
+            .height(1)
+            .visible(true);
+    }
+    widgets.lane2_hdr.visible(false);
+    widgets.lane2_body.visible(false);
+    widgets
+        .chart_note
+        .set_text(truncate_ascii(
+            " Comparing Drive A (top) vs Drive B (bottom)  |  ↑↓ switch sensor  b cycle bins  :uncompare exit",
+            right_max_w,
+        ))
+        .visible(metrics.rows >= 14);
+}
+
+fn refresh_bins(state: &TuiState, widgets: &UiWidgets, bins_bg: Color, right_max_w: usize) {
+    let cmp_tag = if state.compare_analysis.is_some() {
+        " [COMPARE]"
+    } else {
+        ""
+    };
+    let bins_title = if state.active_pane == ActivePane::Bins {
+        format!(
+            " [3] {}{cmp_tag}  (b cycle)",
+            state.bin_view.title(state.register)
+        )
+    } else {
+        format!(" [3] {}{cmp_tag}", state.bin_view.title(state.register))
     };
     widgets
         .bins_hdr
         .set_text(truncate_ascii(&bins_title, right_max_w))
         .bg(bins_bg);
-    if let Some(ref analysis) = state.analysis {
+    if let (Some(primary), Some(compare)) = (&state.analysis, &state.compare_analysis) {
+        let cmp_name = state.compare_name.as_deref().unwrap_or("compare");
+        widgets.bins_body.set_text(render_comparison_bins(
+            primary,
+            compare,
+            &state.session_name,
+            cmp_name,
+            state.bin_view,
+            state.register,
+            right_max_w,
+        ));
+    } else if let Some(ref analysis) = state.analysis {
         widgets.bins_body.set_text(render_diagnostic_bins(
             analysis,
             state.bin_view,
@@ -2357,6 +2623,26 @@ fn refresh_findings(
     right_max_w: usize,
     max_rows: usize,
 ) {
+    if state.report.is_none()
+        && let (Some(primary), Some(compare)) = (&state.analysis, &state.compare_analysis)
+    {
+        let cmp_name = state.compare_name.as_deref().unwrap_or("compare");
+        let title = format!(" [4] COMPARISON SUMMARY {}", state.register.badge());
+        widgets
+            .findings_hdr
+            .set_text(truncate_ascii(&title, right_max_w))
+            .bg(findings_bg);
+        widgets.findings_body.set_text(render_comparison_summary(
+            primary,
+            compare,
+            &state.session_name,
+            cmp_name,
+            state.register,
+            right_max_w,
+        ));
+        return;
+    }
+
     let finding_title = if let Some(ref rep) = state.report {
         if state.active_pane == ActivePane::Findings {
             format!(

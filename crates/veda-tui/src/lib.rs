@@ -30,6 +30,7 @@ pub use palette::Palette;
 pub use render::{
     BinView, CHART_ROWS, ChannelChart, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart,
     channel_peak_frame, default_channel_index, format_elapsed_ms, initial_cursor_frame,
-    nice_axis_bounds, render_diagnostic_bins, render_findings, resolve_view_window,
-    sample_window_buckets, sanitize_for_terminal, scroll_window,
+    nice_axis_bounds, render_comparison_bins, render_comparison_summary, render_diagnostic_bins,
+    render_findings, render_regions_track, resolve_view_window, sample_window_buckets,
+    sanitize_for_terminal, scroll_window,
 };
