@@ -574,3 +574,206 @@ fn compute_evap_split(
         purge_active_mean_total: active_mean,
     })
 }
+
+/// Deterministic driving phase derived from `RPM`, `MAP`, `TPS`, and vehicle speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DrivingPhase {
+    /// Key-On Engine-Off (`RPM < 150`).
+    KeyOn,
+    /// Engine idling (`400..=1150 RPM` at low load or stationary).
+    Idle,
+    /// Steady cruising (`RPM > 1150` below acceleration/boost thresholds).
+    Cruise,
+    /// High-load naturally aspirated acceleration (`MAP >= 80% Baro` or high throttle / rising RPM).
+    Acceleration,
+    /// Positive forced-induction boost (`MAP >= Baro + 8 kPa`).
+    Boost,
+}
+
+impl DrivingPhase {
+    /// Compact uppercase tag for tight terminal `REGIONS` strips (`TECH` register).
+    #[must_use]
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::KeyOn => "KOEO",
+            Self::Idle => "IDLE",
+            Self::Cruise => "CRUISE",
+            Self::Acceleration => "ACCEL",
+            Self::Boost => "BOOST",
+        }
+    }
+
+    /// Plain English label with zero abbreviations.
+    #[must_use]
+    pub const fn plain_label(self) -> &'static str {
+        match self {
+            Self::KeyOn => "Key-On",
+            Self::Idle => "Idle",
+            Self::Cruise => "Cruise",
+            Self::Acceleration => "Accel",
+            Self::Boost => "Boost",
+        }
+    }
+}
+
+/// One contiguous driving-phase region detected across a [`Session`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrivingRegion {
+    /// Classified driving phase for this span.
+    pub phase: DrivingPhase,
+    /// Inclusive zero-based start frame.
+    pub start_frame: FrameIndex,
+    /// Inclusive zero-based end frame.
+    pub end_frame: FrameIndex,
+    /// Start timestamp in milliseconds.
+    pub start_ms: u32,
+    /// End timestamp in milliseconds.
+    pub end_ms: u32,
+}
+
+/// Classifies every frame of `session` into deterministic driving phases
+/// (`KeyOn`, `Idle`, `Cruise`, `Acceleration`, `Boost`) and merges contiguous
+/// spans into [`DrivingRegion`] entries.
+///
+/// Returns an empty `Vec` if `session` has zero frames or lacks both `RPM` and `MAP`.
+#[must_use]
+pub fn classify_driving_phases(
+    session: &Session,
+    analysis: &SessionAnalysis,
+) -> Vec<DrivingRegion> {
+    let n = session.frame_count();
+    if n == 0 {
+        return Vec::new();
+    }
+
+    let rpm_ch = resolve_canonical_channel(session, CanonicalChannel::Rpm);
+    let map_ch = resolve_canonical_channel(session, CanonicalChannel::Map);
+    if rpm_ch.is_none() && map_ch.is_none() {
+        return Vec::new();
+    }
+    let baro_ch = resolve_canonical_channel(session, CanonicalChannel::Baro);
+    let tps_ch = find_channel_by_keywords(session, &["throttle", "tps"]);
+    let vss_ch = find_channel_by_keywords(session, &["vehicle speed", "vss", "speed"]);
+
+    let baro_kpa = analysis
+        .koeo_map_baro
+        .as_ref()
+        .map(|k| k.reference_mean)
+        .or_else(|| {
+            baro_ch.and_then(|ch| {
+                let vals: Vec<f64> = (0..n)
+                    .filter_map(|i| ch.numeric_at(FrameIndex::new(i)).map(f64::from))
+                    .filter(|v| v.is_finite() && *v > 50.0 && *v < 120.0)
+                    .collect();
+                if vals.is_empty() {
+                    None
+                } else {
+                    Some(vals[vals.len() / 2])
+                }
+            })
+        })
+        .unwrap_or(101.3);
+
+    let mut per_frame: Vec<DrivingPhase> = Vec::with_capacity(n);
+    let mut prev_rpm: Option<f64> = None;
+
+    for i in 0..n {
+        let frame = FrameIndex::new(i);
+        let rpm = rpm_ch
+            .and_then(|c| c.numeric_at(frame))
+            .map(f64::from)
+            .filter(|v| v.is_finite());
+        let map = map_ch
+            .and_then(|c| c.numeric_at(frame))
+            .map(f64::from)
+            .filter(|v| v.is_finite());
+        let tps = tps_ch
+            .and_then(|c| c.numeric_at(frame))
+            .map(f64::from)
+            .filter(|v| v.is_finite());
+        let vss = vss_ch
+            .and_then(|c| c.numeric_at(frame))
+            .map(f64::from)
+            .filter(|v| v.is_finite());
+
+        let phase = classify_single_frame(rpm, prev_rpm, map, tps, vss, baro_kpa);
+        per_frame.push(phase);
+        if rpm.is_some() {
+            prev_rpm = rpm;
+        }
+    }
+
+    // Absorb isolated 1-frame noise blips between identical neighbors.
+    if n >= 3 {
+        for i in 1..(n - 1) {
+            if per_frame[i - 1] == per_frame[i + 1] && per_frame[i] != per_frame[i - 1] {
+                per_frame[i] = per_frame[i - 1];
+            }
+        }
+    }
+
+    let mut regions = Vec::new();
+    let mut start = 0usize;
+    while start < n {
+        let phase = per_frame[start];
+        let mut end = start;
+        while end + 1 < n && per_frame[end + 1] == phase {
+            end += 1;
+        }
+        let start_frame = FrameIndex::new(start);
+        let end_frame = FrameIndex::new(end);
+        regions.push(DrivingRegion {
+            phase,
+            start_frame,
+            end_frame,
+            start_ms: session.timestamp_ms(start_frame).unwrap_or(0),
+            end_ms: session.timestamp_ms(end_frame).unwrap_or(0),
+        });
+        start = end + 1;
+    }
+
+    regions
+}
+
+fn classify_single_frame(
+    rpm: Option<f64>,
+    prev_rpm: Option<f64>,
+    map: Option<f64>,
+    tps: Option<f64>,
+    vss: Option<f64>,
+    baro_kpa: f64,
+) -> DrivingPhase {
+    if rpm.is_some_and(|r| r < 150.0) {
+        return DrivingPhase::KeyOn;
+    }
+    if map.is_some_and(|m| m >= baro_kpa + 8.0) {
+        return DrivingPhase::Boost;
+    }
+    let rpm_rising = match (rpm, prev_rpm) {
+        (Some(cur), Some(prev)) => (cur - prev) >= 250.0,
+        _ => false,
+    };
+    let high_load = map.is_some_and(|m| m >= baro_kpa * 0.80)
+        || tps.is_some_and(|t| t >= 35.0)
+        || (rpm_rising && map.is_none_or(|m| m >= baro_kpa * 0.65));
+    if high_load && rpm.is_none_or(|r| r >= 1_200.0) {
+        return DrivingPhase::Acceleration;
+    }
+    let stationary_or_low_map =
+        vss.is_some_and(|v| v <= 3.0) || map.is_some_and(|m| m <= 48.0) || map.is_none();
+    if rpm.is_some_and(|r| (150.0..=1_150.0).contains(&r)) && stationary_or_low_map {
+        return DrivingPhase::Idle;
+    }
+    DrivingPhase::Cruise
+}
+
+fn find_channel_by_keywords<'a>(session: &'a Session, keywords: &[&str]) -> Option<&'a Channel> {
+    session.channels().iter().find(|ch| {
+        ch.values().as_numeric().is_some() && {
+            let id = ch.id().as_str().to_ascii_lowercase();
+            let lbl = ch.label().to_ascii_lowercase();
+            keywords.iter().any(|k| id.contains(k) || lbl.contains(k))
+        }
+    })
+}

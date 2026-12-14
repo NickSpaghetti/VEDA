@@ -218,3 +218,75 @@ fn lttb_downsamples_fifty_thousand_points_preserving_endpoints_and_spike() {
     assert_eq!(downsample_lttb(&points[..10], 2).len(), 2);
     assert_eq!(downsample_lttb(&points[..10], 20).len(), 10);
 }
+
+#[test]
+fn driving_phase_classifier_detects_key_on_idle_cruise_accel_and_boost()
+-> Result<(), Box<dyn std::error::Error>> {
+    use veda_core::{DrivingPhase, classify_driving_phases};
+
+    // 10 frames: 0-1 KeyOn, 2-3 Idle, 4-5 Cruise, 6-7 Acceleration, 8-9 Boost.
+    let timestamps: Vec<u32> = (0..10).map(|i| i * 1_000).collect();
+    let mut session = Session::new(
+        SessionMetadata::new(SourceFormat::Csv, VehicleProtocol::Obd2),
+        timestamps,
+    );
+    session.add_channel(Channel::numeric(
+        ChannelId::new("rpm")?,
+        "Engine RPM",
+        Unit::Rpm,
+        vec![
+            Some(0.0),
+            Some(0.0),
+            Some(750.0),
+            Some(780.0),
+            Some(2_100.0),
+            Some(2_150.0),
+            Some(3_000.0),
+            Some(3_400.0),
+            Some(4_200.0),
+            Some(4_500.0),
+        ],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("map")?,
+        "Intake MAP",
+        Unit::Kpa,
+        vec![
+            Some(100.0),
+            Some(100.0),
+            Some(32.0),
+            Some(33.0),
+            Some(55.0),
+            Some(56.0),
+            Some(88.0),
+            Some(92.0),
+            Some(165.0),
+            Some(172.0),
+        ],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("baro")?,
+        "Barometric Pressure",
+        Unit::Kpa,
+        vec![Some(100.0); 10],
+    ))?;
+
+    let analysis = analyze_session(&session);
+    let regions = classify_driving_phases(&session, &analysis);
+    let phases: Vec<DrivingPhase> = regions.iter().map(|r| r.phase).collect();
+    assert_eq!(
+        phases,
+        vec![
+            DrivingPhase::KeyOn,
+            DrivingPhase::Idle,
+            DrivingPhase::Cruise,
+            DrivingPhase::Acceleration,
+            DrivingPhase::Boost,
+        ]
+    );
+    assert_eq!(regions[0].start_frame, FrameIndex::new(0));
+    assert_eq!(regions[0].end_frame, FrameIndex::new(1));
+    assert_eq!(regions[4].start_frame, FrameIndex::new(8));
+    assert_eq!(regions[4].end_frame, FrameIndex::new(9));
+    Ok(())
+}

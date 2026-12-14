@@ -97,6 +97,8 @@ fn help_overlay_and_filter_work_consistently() -> Result<(), Box<dyn std::error:
         .collect::<Vec<_>>()
         .join("\n");
     assert!(full_text.contains("Keybindings"));
+    assert!(full_text.contains("ACTIVE PANE: [1] CHANNELS"));
+    assert!(full_text.contains("GRAPH & ZOOM"));
 
     app.press("escape");
     assert!(!state.borrow().show_help);
@@ -372,6 +374,84 @@ fn responsive_tiers_column_headers_and_selected_label_scroll()
     );
     assert!(!chart.body.contains('\r'));
     assert!(!chart.body.contains('\n'));
+
+    Ok(())
+}
+
+#[test]
+fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (name, session) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
+    let app = TestApp::new(110, 32);
+    let state = build_tui(&app, TuiState::new(name, session));
+
+    // Driving-phase REGIONS track is computed and rendered above the Braille chart.
+    assert_ne!(state.borrow().driving_regions.len(), 0);
+    let initial_text = app.render().text();
+    assert!(initial_text.contains("REGIONS"));
+
+    // Press Space in [1] CHANNELS to pin 3 channels into synchronized stacked lanes.
+    assert_eq!(state.borrow().active_pane, ActivePane::Channels);
+    app.press("space");
+    assert_eq!(state.borrow().pinned_channels.len(), 1);
+    app.press("j");
+    app.press("space");
+    assert_eq!(state.borrow().pinned_channels.len(), 2);
+    app.press("j");
+    app.press("space");
+    assert_eq!(state.borrow().pinned_channels.len(), 3);
+
+    // A 4th pin is cleanly rejected while keeping the 3 pinned lanes intact.
+    app.press("j");
+    app.press("space");
+    assert_eq!(state.borrow().pinned_channels.len(), 3);
+    assert!(
+        state
+            .borrow()
+            .status_message
+            .as_deref()
+            .is_some_and(|m| m.contains("Max 3"))
+    );
+
+    let stacked_text = app.render().text();
+    assert!(stacked_text.contains("PINNED (3/3)"));
+    assert!(stacked_text.contains("[P2]"));
+    assert!(stacked_text.contains("[P3]"));
+
+    // Synchronized scrub and zoom keep all pinned lanes aligned.
+    app.press("L");
+    let scrubbed = state.borrow().cursor_frame;
+    assert!(scrubbed > 0);
+
+    // Region jump `]r` and `[r` move the cursor between detected driving phases.
+    let region_count = state.borrow().driving_regions.len();
+    if region_count >= 2 {
+        app.press("]");
+        app.press("r");
+        let after_next = state.borrow().cursor_frame;
+        assert!(
+            state
+                .borrow()
+                .driving_regions
+                .iter()
+                .any(|r| r.start_frame.as_usize() == after_next)
+        );
+        app.press("[");
+        app.press("r");
+        let after_prev = state.borrow().cursor_frame;
+        assert!(
+            state
+                .borrow()
+                .driving_regions
+                .iter()
+                .any(|r| r.start_frame.as_usize() == after_prev)
+        );
+    }
+
+    // Pressing Space on an already-pinned channel unpins it.
+    app.press("k");
+    app.press("space");
+    assert_eq!(state.borrow().pinned_channels.len(), 2);
 
     Ok(())
 }

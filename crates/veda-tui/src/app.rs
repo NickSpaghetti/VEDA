@@ -17,9 +17,10 @@ use std::time::Duration;
 use opentui::input::{KeyCode, KeyEvent, Modifiers};
 use opentui::prelude::*;
 use veda_core::{
-    ChannelValues, CsvParseError, DiagnosticReport, FrameIndex, ReportContractError, Session,
-    SessionAnalysis, TcParseError, ValidationOptions, ValidationViolation, analyze_session,
-    parse_csv, parse_report_json, parse_tc, validate_report_json,
+    ChannelValues, CsvParseError, DiagnosticReport, DrivingRegion, FrameIndex, ReportContractError,
+    Session, SessionAnalysis, TcParseError, ValidationOptions, ValidationViolation,
+    analyze_session, classify_driving_phases, parse_csv, parse_report_json, parse_tc,
+    validate_report_json,
 };
 
 use crate::keymap::{TuiAction, build_neovim_keymap, help_entries};
@@ -29,10 +30,11 @@ use crate::launcher::{
 };
 use crate::palette::Palette;
 use crate::render::{
-    BinView, CHART_ROWS, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart, channel_peak_frame,
-    default_channel_index, finding_frame_range, format_elapsed_ms, initial_cursor_frame,
-    render_diagnostic_bins, render_findings, resolve_view_window, sample_window_buckets,
-    sanitize_for_terminal, scroll_window, truncate_ascii,
+    BinView, CHART_ROWS, MAX_PLOT_WIDTH, SampledWindow, build_channel_chart,
+    build_channel_chart_lane, channel_peak_frame, default_channel_index, finding_frame_range,
+    format_elapsed_ms, initial_cursor_frame, render_diagnostic_bins, render_findings,
+    render_regions_track, resolve_view_window, sample_window_buckets, sanitize_for_terminal,
+    scroll_window, truncate_ascii,
 };
 
 /// Maximum session file size (`.TC` or `.CSV`) accepted by the TUI loader (512 MiB).
@@ -40,6 +42,9 @@ pub const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
 
 /// Maximum diagnostic report JSON size accepted by the TUI loader (8 MiB).
 pub const MAX_REPORT_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Maximum number of simultaneously pinned channels rendered in stacked Braille lanes.
+pub const MAX_PINNED_CHANNELS: usize = 3;
 
 /// Concrete error type returned by `veda-tui` session and report loaders.
 #[derive(Debug)]
@@ -364,6 +369,10 @@ pub struct TuiState {
 
     /// Selected index within the currently filtered channel list.
     pub selected_channel: usize,
+    /// Pinned session channel indices rendered as synchronized stacked lanes (up to 3).
+    pub pinned_channels: Vec<usize>,
+    /// Deterministic driving-phase regions detected for the active session.
+    pub driving_regions: Vec<DrivingRegion>,
     /// Horizontal marquee tick for the currently selected channel label only.
     pub label_scroll_tick: usize,
     /// Active responsive layout tier (`Tall`, `Medium`, or `Compact`).
@@ -416,6 +425,8 @@ impl TuiState {
             analysis: None,
             report: None,
             selected_channel: 0,
+            pinned_channels: Vec::new(),
+            driving_regions: Vec::new(),
             label_scroll_tick: 0,
             layout_tier: LayoutTier::Tall,
             chart_plot_width: 60,
@@ -454,6 +465,8 @@ impl TuiState {
             analysis: None,
             report: None,
             selected_channel: 0,
+            pinned_channels: Vec::new(),
+            driving_regions: Vec::new(),
             label_scroll_tick: 0,
             layout_tier: LayoutTier::Tall,
             chart_plot_width: 60,
@@ -477,11 +490,14 @@ impl TuiState {
     /// Replaces the active telemetry session and resets all session-scoped state and caches.
     pub fn load_session(&mut self, name: String, session: Session) {
         let analysis = analyze_session(&session);
+        let driving_regions = classify_driving_phases(&session, &analysis);
         let default_ch = default_channel_index(&session);
         let start_frame = initial_cursor_frame(&session);
         self.session_name = name;
         self.session = Some(session);
         self.analysis = Some(analysis);
+        self.driving_regions = driving_regions;
+        self.pinned_channels.clear();
         self.report = None;
         self.selected_channel = default_ch;
         self.label_scroll_tick = 0;
@@ -764,6 +780,9 @@ impl TuiState {
             TuiAction::ZoomOut => self.zoom_out(max_frame),
             TuiAction::ZoomReset => self.view_window = None,
             TuiAction::JumpPeak => self.jump_to_channel_peak(max_frame),
+            TuiAction::TogglePin => self.toggle_pin_selected_channel(),
+            TuiAction::NextRegion => self.jump_to_region(true, max_frame),
+            TuiAction::PrevRegion => self.jump_to_region(false, max_frame),
             TuiAction::JumpTop => match self.active_pane {
                 ActivePane::Channels | ActivePane::Chart => {
                     self.selected_channel = 0;
@@ -897,6 +916,64 @@ impl TuiState {
         if let Some(peak_frame) = channel_peak_frame(session, ch_idx) {
             self.cursor_frame = peak_frame.min(max_frame);
             self.ensure_cursor_in_window(max_frame);
+        }
+    }
+
+    fn toggle_pin_selected_channel(&mut self) {
+        let filtered = self.filtered_channel_indices();
+        let Some(&ch_idx) = filtered.get(self.selected_channel) else {
+            return;
+        };
+        if let Some(pos) = self.pinned_channels.iter().position(|&c| c == ch_idx) {
+            self.pinned_channels.remove(pos);
+            let remaining = self.pinned_channels.len();
+            self.status_message = if remaining == 0 {
+                Some("Unpinned last channel (back to single-lane view)".to_owned())
+            } else {
+                Some(format!("Unpinned channel ({remaining} pinned)"))
+            };
+        } else if self.pinned_channels.len() < MAX_PINNED_CHANNELS {
+            self.pinned_channels.push(ch_idx);
+            let count = self.pinned_channels.len();
+            self.status_message = Some(format!(
+                "Pinned channel {count}/{MAX_PINNED_CHANNELS} (Space to unpin)"
+            ));
+        } else {
+            self.status_message = Some(format!(
+                "Max {MAX_PINNED_CHANNELS} pinned channels (unpin one with Space first)"
+            ));
+        }
+    }
+
+    fn jump_to_region(&mut self, forward: bool, max_frame: usize) {
+        if self.driving_regions.is_empty() {
+            self.status_message = Some("No driving phases detected in this session".to_owned());
+            return;
+        }
+        let target = if forward {
+            self.driving_regions
+                .iter()
+                .find(|r| r.start_frame.as_usize() > self.cursor_frame)
+                .or_else(|| self.driving_regions.first())
+                .copied()
+        } else {
+            self.driving_regions
+                .iter()
+                .rev()
+                .find(|r| r.start_frame.as_usize() < self.cursor_frame)
+                .or_else(|| self.driving_regions.last())
+                .copied()
+        };
+        if let Some(region) = target {
+            let start = region.start_frame.as_usize().min(max_frame);
+            let end = region.end_frame.as_usize().min(max_frame);
+            self.cursor_frame = start;
+            self.ensure_cursor_in_window(max_frame);
+            let label = match self.register {
+                Register::Plain => region.phase.plain_label(),
+                Register::Tech => region.phase.short_label(),
+            };
+            self.status_message = Some(format!("Phase: {label} (F{start}-F{end})"));
         }
     }
 
@@ -1231,7 +1308,12 @@ struct UiWidgets {
     right_pane: View,
     chart_section: View,
     chart_hdr: Text,
+    regions_bar: Text,
     chart_body: Text,
+    lane1_hdr: Text,
+    lane1_body: Text,
+    lane2_hdr: Text,
+    lane2_body: Text,
     chart_note: Text,
     bins_section: View,
     bins_hdr: Text,
@@ -1241,6 +1323,9 @@ struct UiWidgets {
     findings_body: Text,
     bottom_bar: Text,
     help_modal: View,
+    help_ctx_hdr: Text,
+    help_ctx_keys: Text,
+    help_ctx_desc: Text,
 }
 
 /// Mounts the compact Ghostty Apple Dark VEDA TUI onto `app` and wires Neovim keybindings.
@@ -1266,7 +1351,12 @@ struct RightPaneWidgets {
     right_pane: View,
     chart_section: View,
     chart_hdr: Text,
+    regions_bar: Text,
     chart_body: Text,
+    lane1_hdr: Text,
+    lane1_body: Text,
+    lane2_hdr: Text,
+    lane2_body: Text,
     chart_note: Text,
     bins_section: View,
     bins_hdr: Text,
@@ -1300,7 +1390,7 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         .fg(palette.text_3)
         .bg(palette.surface_1)
         .height(1);
-    let help_modal = build_help_modal(app, palette);
+    let (help_modal, help_ctx_hdr, help_ctx_keys, help_ctx_desc) = build_help_modal(app, palette);
 
     app.root()
         .column()
@@ -1326,7 +1416,12 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         right_pane: right.right_pane,
         chart_section: right.chart_section,
         chart_hdr: right.chart_hdr,
+        regions_bar: right.regions_bar,
         chart_body: right.chart_body,
+        lane1_hdr: right.lane1_hdr,
+        lane1_body: right.lane1_body,
+        lane2_hdr: right.lane2_hdr,
+        lane2_body: right.lane2_body,
         chart_note: right.chart_note,
         bins_section: right.bins_section,
         bins_hdr: right.bins_hdr,
@@ -1336,6 +1431,9 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         findings_body: right.findings_body,
         bottom_bar,
         help_modal,
+        help_ctx_hdr,
+        help_ctx_keys,
+        help_ctx_desc,
     }
 }
 
@@ -1367,6 +1465,10 @@ fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
         .fg(palette.text)
         .bg(palette.surface_1)
         .height(1);
+    let regions_bar = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1);
     #[expect(
         clippy::cast_possible_truncation,
         reason = "CHART_ROWS + 2 is a small constant (9)"
@@ -1376,6 +1478,26 @@ fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
         .fg(palette.c_trim)
         .bg(palette.bg)
         .height(chart_height);
+    let lane1_hdr = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1)
+        .visible(false);
+    let lane1_body = Text::new(app, "")
+        .fg(palette.c_map)
+        .bg(palette.bg)
+        .height(3)
+        .visible(false);
+    let lane2_hdr = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .height(1)
+        .visible(false);
+    let lane2_body = Text::new(app, "")
+        .fg(palette.c_lam)
+        .bg(palette.bg)
+        .height(5)
+        .visible(false);
     let chart_note = Text::new(app, "")
         .fg(palette.text_2)
         .bg(palette.surface_1)
@@ -1384,7 +1506,12 @@ fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
         .column()
         .bg(palette.bg)
         .child(&chart_hdr)
+        .child(&regions_bar)
         .child(&chart_body)
+        .child(&lane1_hdr)
+        .child(&lane1_body)
+        .child(&lane2_hdr)
+        .child(&lane2_body)
         .child(&chart_note);
 
     let bins_hdr = Text::new(app, "")
@@ -1422,7 +1549,12 @@ fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
         right_pane,
         chart_section,
         chart_hdr,
+        regions_bar,
         chart_body,
+        lane1_hdr,
+        lane1_body,
+        lane2_hdr,
+        lane2_body,
         chart_note,
         bins_section,
         bins_hdr,
@@ -1451,34 +1583,170 @@ fn build_launcher_view(app: &App, palette: Palette) -> (View, Text, Text) {
     (launcher_view, launcher_hdr, launcher_list)
 }
 
-fn build_help_modal(app: &App, palette: Palette) -> View {
-    let mut sections: Vec<String> = Vec::new();
-    let mut current_group = "";
+fn build_help_group_block(app: &App, palette: Palette, group_name: &str) -> View {
+    let mut keys = Vec::new();
+    let mut descs = Vec::new();
     for entry in help_entries() {
-        if entry.group != current_group {
-            if !sections.is_empty() {
-                sections.push(String::new());
-            }
-            sections.push(format!(" [{}]", entry.group));
-            current_group = entry.group;
+        if entry.group == group_name {
+            keys.push(entry.keys);
+            descs.push(entry.description);
         }
-        sections.push(format!("  {:<21} {}", entry.keys, entry.description));
     }
-    let help_lines = sections.join("\n");
-    let help_text = Text::new(
-        app,
-        format!("VEDA TUI Keybindings (Esc or ? to close)\n\n{help_lines}"),
-    )
-    .fg(palette.text)
-    .bg(palette.surface_2);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "each help group has at most 8 static rows"
+    )]
+    let row_count = keys.len().max(1) as u16;
+    let heading = Text::new(app, group_name.to_ascii_uppercase())
+        .fg(palette.text_3)
+        .bg(palette.surface_2)
+        .height(1);
+    let key_col = Text::new(app, keys.join("\n"))
+        .fg(palette.text)
+        .bg(palette.surface_2)
+        .width(12)
+        .height(row_count);
+    let desc_col = Text::new(app, descs.join("\n"))
+        .fg(palette.text_2)
+        .bg(palette.surface_2)
+        .width(34)
+        .height(row_count);
+    let table = View::new(app)
+        .row()
+        .bg(palette.surface_2)
+        .child(&key_col)
+        .child(&desc_col);
     View::new(app)
+        .column()
+        .bg(palette.surface_2)
+        .child(&heading)
+        .child(&table)
+}
+
+fn build_help_modal(app: &App, palette: Palette) -> (View, Text, Text, Text) {
+    let title_row = Text::new(app, "VEDA TUI Keybindings   (Esc or ? to close)")
+        .fg(palette.text)
+        .bg(palette.surface_2)
+        .height(1);
+
+    let help_ctx_hdr = Text::new(app, "")
+        .fg(palette.c_map)
+        .bg(palette.surface_1)
+        .height(1);
+    let help_ctx_keys = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_1)
+        .width(12)
+        .height(4);
+    let help_ctx_desc = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_1)
+        .width(78)
+        .height(4);
+    let ctx_table = View::new(app)
+        .row()
+        .bg(palette.surface_1)
+        .child(&help_ctx_keys)
+        .child(&help_ctx_desc);
+    let ctx_card = View::new(app)
+        .column()
+        .bg(palette.surface_1)
+        .padding(1)
+        .child(&help_ctx_hdr)
+        .child(&ctx_table);
+
+    let nav_block = build_help_group_block(app, palette, "Navigate");
+    let files_block = build_help_group_block(app, palette, "Files & Reports");
+    let graph_block = build_help_group_block(app, palette, "Graph & Zoom");
+
+    let left_col = View::new(app)
+        .column()
+        .bg(palette.surface_2)
+        .child(&nav_block)
+        .child(&Text::new(app, "").bg(palette.surface_2).height(1))
+        .child(&files_block);
+    let right_col = View::new(app)
+        .column()
+        .bg(palette.surface_2)
+        .child(&graph_block);
+    let ref_columns = View::new(app)
+        .row()
+        .bg(palette.surface_2)
+        .child(&left_col)
+        .child(
+            &Text::new(app, "  ")
+                .bg(palette.surface_2)
+                .width(2)
+                .height(1),
+        )
+        .child(&right_col);
+
+    let modal = View::new(app)
+        .column()
         .border(BorderStyle::Single)
         .title(" Help ")
         .bg(palette.surface_2)
         .padding(1)
         .absolute()
         .visible(false)
-        .child(&help_text)
+        .child(&title_row)
+        .child(&ctx_card)
+        .child(&Text::new(app, "").bg(palette.surface_2).height(1))
+        .child(&ref_columns);
+
+    (modal, help_ctx_hdr, help_ctx_keys, help_ctx_desc)
+}
+
+fn context_help_for(state: &TuiState) -> (&'static str, &'static [(&'static str, &'static str)]) {
+    if state.screen == Screen::Launcher {
+        return (
+            "ACTIVE VIEW: SESSION LAUNCHER",
+            &[
+                ("j/k  ↑/↓", "Move file or directory selection"),
+                ("/", "Type path (+ Tab bash autocomplete)"),
+                ("Enter", "Open .TC / .CSV session or verified report"),
+                ("← / h", "Go up to parent directory"),
+            ],
+        );
+    }
+    match state.active_pane {
+        ActivePane::Channels => (
+            "ACTIVE PANE: [1] CHANNELS",
+            &[
+                ("j/k  ↑/↓", "Select sensor channel"),
+                ("Space", "Pin / unpin stacked lane (up to 3)"),
+                ("/", "Filter channels by name or ID"),
+                ("p", "Jump cursor to selected channel peak"),
+            ],
+        ),
+        ActivePane::Chart => (
+            "ACTIVE PANE: [2] SIGNAL GRAPH",
+            &[
+                ("h/l  ←/→", "Scrub cursor 1 col (, / . for 1 frame)"),
+                ("+ / - / 0", "Zoom time window in / out / reset"),
+                ("]r / [r", "Jump to next / previous driving phase"),
+                ("p", "Jump cursor to channel peak"),
+            ],
+        ),
+        ActivePane::Bins => (
+            "ACTIVE PANE: [3] DIAGNOSTIC BINS",
+            &[
+                ("b", "Cycle Airflow / MAP / RPM bin tables"),
+                ("h/l  ←/→", "Scrub session time cursor"),
+                ("r", "Toggle Plain English / Shop Tech"),
+                ("Tab / 1-4", "Switch active pane"),
+            ],
+        ),
+        ActivePane::Findings => (
+            "ACTIVE PANE: [4] SUMMARY & REPORT",
+            &[
+                ("j/k  ↑/↓", "Select validated diagnostic finding"),
+                ("Enter", "Jump graph straight to finding evidence"),
+                ("r", "Toggle Plain English / Shop Tech"),
+                ("o / :open", "Load a verified report.json"),
+            ],
+        ),
+    }
 }
 
 fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, palette: Palette) {
@@ -1499,7 +1767,22 @@ fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, pal
         }
         let handled_text = state_for_key.borrow_mut().handle_text_mode_key(key);
         if !handled_text {
-            let _ = keymap.handle_key(key);
+            let pin_in_channels = {
+                let s = state_for_key.borrow();
+                s.screen == Screen::Workbench
+                    && s.mode == InputMode::Normal
+                    && !s.show_help
+                    && s.active_pane == ActivePane::Channels
+                    && key.code == KeyCode::Char(' ')
+                    && key.modifiers == Modifiers::NONE
+            };
+            if pin_in_channels {
+                state_for_key
+                    .borrow_mut()
+                    .apply_action(TuiAction::TogglePin);
+            } else {
+                let _ = keymap.handle_key(key);
+            }
         }
         let mut s = state_for_key.borrow_mut();
         refresh_ui(&mut s, &widgets_for_key, palette, metrics);
@@ -1655,6 +1938,22 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
         .bottom_bar
         .set_text(truncate_ascii(&bottom, metrics.cols.saturating_sub(1)))
         .fg(bottom_fg);
+    if state.show_help {
+        let (ctx_title, ctx_rows) = context_help_for(state);
+        let keys_str = ctx_rows
+            .iter()
+            .map(|(k, _)| *k)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let desc_str = ctx_rows
+            .iter()
+            .map(|(_, d)| *d)
+            .collect::<Vec<_>>()
+            .join("\n");
+        widgets.help_ctx_hdr.set_text(ctx_title);
+        widgets.help_ctx_keys.set_text(keys_str);
+        widgets.help_ctx_desc.set_text(desc_str);
+    }
     widgets.help_modal.visible(state.show_help);
 }
 
@@ -1664,10 +1963,10 @@ fn context_bottom_hint(state: &TuiState, is_compact: bool) -> &'static str {
     }
     match state.active_pane {
         ActivePane::Channels => {
-            " ↑↓ sensor  ←→ time  / filter  o open  r plain/tech  Tab/1-4 pane  ? help  q quit"
+            " ↑↓ sensor  Space pin  ←→ time  ]r/[r phase  / filter  o open  ? help  q quit"
         }
         ActivePane::Chart => {
-            " ←→ scrub  Shift+←→ fast  +/- zoom  0 reset  p peak  r plain/tech  ? help  q quit"
+            " ←→ scrub  Shift+←→ fast  +/- zoom  0 reset  p peak  ]r/[r phase  ? help  q quit"
         }
         ActivePane::Bins => {
             " b/↑↓ switch table  ←→ time  Tab/1-4 pane  r plain/tech  o open  ? help  q quit"
@@ -1844,7 +2143,10 @@ fn refresh_chart(
         .get(state.selected_channel)
         .copied();
     let plot_width = right_max_w.saturating_sub(12).min(MAX_PLOT_WIDTH);
-    if let Some(ch_idx) = selected_ch_idx
+    let pinned_count = state.pinned_channels.len();
+
+    if pinned_count == 0
+        && let Some(ch_idx) = selected_ch_idx
         && plot_width >= 4
         && let Some(ref session) = state.session
     {
@@ -1855,8 +2157,45 @@ fn refresh_chart(
     let Some(ref session) = state.session else {
         return;
     };
+
+    // 1-line driving-phase REGIONS track aligned 1-to-1 with the current zoom window.
+    let show_regions = !state.driving_regions.is_empty() && metrics.rows >= 12;
+    if show_regions {
+        let track = render_regions_track(
+            session,
+            &state.driving_regions,
+            state.view_window,
+            state.cursor_frame,
+            state.register,
+            right_max_w,
+        );
+        widgets.regions_bar.set_text(track).visible(true);
+    } else {
+        widgets.regions_bar.visible(false);
+    }
+
+    if pinned_count > 1 {
+        refresh_pinned_lanes(
+            state,
+            session,
+            widgets,
+            palette,
+            chart_bg,
+            metrics,
+            right_max_w,
+        );
+        return;
+    }
+
+    // Single-lane mode (0 pinned -> selected channel; 1 pinned -> that pinned channel).
+    widgets.lane1_hdr.visible(false);
+    widgets.lane1_body.visible(false);
+    widgets.lane2_hdr.visible(false);
+    widgets.lane2_body.visible(false);
+
+    let active_ch_idx = state.pinned_channels.first().copied().or(selected_ch_idx);
     let cached = state.chart_cache.as_ref().and_then(|c| {
-        let ch_idx = selected_ch_idx?;
+        let ch_idx = active_ch_idx?;
         let (win_start, win_end, _) = resolve_view_window(session.frame_count(), state.view_window);
         if c.ch_idx == ch_idx
             && c.win_start == win_start
@@ -1871,7 +2210,7 @@ fn refresh_chart(
 
     let chart = build_channel_chart(
         session,
-        selected_ch_idx,
+        active_ch_idx,
         state.cursor_frame,
         state.view_window,
         state.evidence_window,
@@ -1895,6 +2234,100 @@ fn refresh_chart(
         .chart_note
         .set_text(chart.annotation)
         .visible(metrics.rows >= 10);
+}
+
+fn refresh_pinned_lanes(
+    state: &TuiState,
+    session: &Session,
+    widgets: &UiWidgets,
+    palette: Palette,
+    chart_bg: Color,
+    metrics: LayoutMetrics,
+    right_max_w: usize,
+) {
+    let lanes = &state.pinned_channels;
+    let last_slot = lanes.len() - 1;
+    let lane_rows = 3usize;
+
+    for (slot, &ch_idx) in lanes.iter().enumerate().take(MAX_PINNED_CHANNELS) {
+        let show_x = slot == last_slot;
+        let lane_chart = build_channel_chart_lane(
+            session,
+            Some(ch_idx),
+            state.cursor_frame,
+            state.view_window,
+            state.evidence_window,
+            None,
+            state.register,
+            lane_rows,
+            right_max_w,
+            show_x,
+        );
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "lane_rows is 3 so height is 3 or 5"
+        )]
+        let lane_h = if show_x {
+            (lane_rows + 2) as u16
+        } else {
+            lane_rows as u16
+        };
+        let color = palette.trace_color(slot);
+        let trimmed = lane_chart.title.trim_start_matches(" [2] ");
+        match slot {
+            0 => {
+                let hdr = format!(
+                    " [2] PINNED ({}/{}) | {trimmed}",
+                    lanes.len(),
+                    MAX_PINNED_CHANNELS
+                );
+                widgets
+                    .chart_hdr
+                    .set_text(truncate_ascii(&hdr, right_max_w))
+                    .bg(chart_bg);
+                widgets
+                    .chart_body
+                    .set_text(lane_chart.body)
+                    .fg(color)
+                    .height(lane_h);
+            }
+            1 => {
+                widgets
+                    .lane1_hdr
+                    .set_text(truncate_ascii(&format!(" [P2] {trimmed}"), right_max_w))
+                    .visible(true);
+                widgets
+                    .lane1_body
+                    .set_text(lane_chart.body)
+                    .fg(color)
+                    .height(lane_h)
+                    .visible(true);
+            }
+            _ => {
+                widgets
+                    .lane2_hdr
+                    .set_text(truncate_ascii(&format!(" [P3] {trimmed}"), right_max_w))
+                    .visible(true);
+                widgets
+                    .lane2_body
+                    .set_text(lane_chart.body)
+                    .fg(color)
+                    .height(lane_h)
+                    .visible(true);
+            }
+        }
+    }
+    if lanes.len() < 3 {
+        widgets.lane2_hdr.visible(false);
+        widgets.lane2_body.visible(false);
+    }
+    widgets
+        .chart_note
+        .set_text(truncate_ascii(
+            " Synchronized pinned lanes (Space in [1] to pin/unpin, ]r/[r jump phase)",
+            right_max_w,
+        ))
+        .visible(metrics.rows >= 14);
 }
 
 fn refresh_bins(state: &TuiState, widgets: &UiWidgets, bins_bg: Color, right_max_w: usize) {
@@ -2006,7 +2439,13 @@ fn refresh_channel_list(
     for (vis_idx, &ch_idx) in filtered.iter().enumerate().take(end_row).skip(start_row) {
         let ch = &session.channels()[ch_idx];
         let is_selected = vis_idx == state.selected_channel;
-        let marker = if is_selected { ">" } else { " " };
+        let is_pinned = state.pinned_channels.contains(&ch_idx);
+        let marker = match (is_selected, is_pinned) {
+            (true, true) => "»",
+            (true, false) => ">",
+            (false, true) => "*",
+            (false, false) => " ",
+        };
         let cur_val = truncate_ascii(&format_channel_value(ch, frame), 8);
         let label = if is_selected {
             scroll_window(ch.label(), label_w, state.label_scroll_tick)

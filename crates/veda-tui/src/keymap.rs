@@ -36,6 +36,12 @@ pub enum TuiAction {
     ZoomReset,
     /// Jump cursor to the selected channel's peak value (`p`).
     JumpPeak,
+    /// Pin or unpin the selected channel in `[1] CHANNELS` for stacked comparison (`Space`).
+    TogglePin,
+    /// Jump cursor to the next detected driving-phase region (`]r`).
+    NextRegion,
+    /// Jump cursor to the previous detected driving-phase region (`[r`).
+    PrevRegion,
     /// Jump to first row (`gg`).
     JumpTop,
     /// Jump to last row (`G`).
@@ -93,32 +99,32 @@ pub const fn help_entries() -> &'static [HelpEntry] {
     &[
         HelpEntry {
             group: "Navigate",
-            keys: "↑ / ↓  (j / k)",
+            keys: "j/k  ↑/↓",
             description: "Move selection (wraps top <-> bottom)",
         },
         HelpEntry {
             group: "Navigate",
-            keys: "gg / G / Ctrl-d / u",
-            description: "Jump first / last / half-page",
+            keys: "gg / G",
+            description: "Jump first / last (Ctrl-d/u half-page)",
         },
         HelpEntry {
             group: "Navigate",
-            keys: "Tab / 1-4 / click",
-            description: "Switch active pane (Channels / Graph / Bins / Report)",
+            keys: "Tab / 1-4",
+            description: "Switch pane (Channels / Graph / Bins / Report)",
         },
         HelpEntry {
             group: "Navigate",
             keys: "/",
-            description: "Filter channels or type path (+ Tab autocomplete)",
+            description: "Filter channels or type path (+ Tab complete)",
         },
         HelpEntry {
             group: "Graph & Zoom",
-            keys: "← / →  (h / l)",
-            description: "Scrub time cursor 1 column (, / . for 1 exact frame)",
+            keys: "h/l  ←/→",
+            description: "Scrub 1 col (, / . for 1 exact frame)",
         },
         HelpEntry {
             group: "Graph & Zoom",
-            keys: "Shift+←/→  (H / L)",
+            keys: "H / L",
             description: "Fast-scrub 10% of visible time window",
         },
         HelpEntry {
@@ -129,7 +135,17 @@ pub const fn help_entries() -> &'static [HelpEntry] {
         HelpEntry {
             group: "Graph & Zoom",
             keys: "p",
-            description: "Jump cursor straight to selected channel peak",
+            description: "Jump cursor to selected channel peak",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "Space [1]",
+            description: "Pin / unpin stacked lane (up to 3)",
+        },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "]r / [r",
+            description: "Jump to next / previous driving phase",
         },
         HelpEntry {
             group: "Graph & Zoom",
@@ -144,12 +160,12 @@ pub const fn help_entries() -> &'static [HelpEntry] {
         HelpEntry {
             group: "Files & Reports",
             keys: "Enter",
-            description: "Open file/dir or jump to finding evidence on graph",
+            description: "Open file/dir or jump to finding evidence",
         },
         HelpEntry {
             group: "Files & Reports",
-            keys: "o / <Space>o / :open",
-            description: "Open file or verified report.json launcher",
+            keys: "o / :open",
+            description: "Open session or verified report launcher",
         },
         HelpEntry {
             group: "Files & Reports",
@@ -186,6 +202,8 @@ where
         ("chart.zoom_out", "-", TuiAction::ZoomOut),
         ("chart.zoom_reset", "0", TuiAction::ZoomReset),
         ("chart.jump_peak", "p", TuiAction::JumpPeak),
+        ("chart.region_next", "]r", TuiAction::NextRegion),
+        ("chart.region_prev", "[r", TuiAction::PrevRegion),
         ("nav.top", "gg", TuiAction::JumpTop),
         ("nav.bottom", "shift+g", TuiAction::JumpBottom),
         ("nav.page_down", "ctrl+d", TuiAction::PageDown),
