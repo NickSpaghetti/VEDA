@@ -21,6 +21,8 @@ pub mod views {
     pub const INSPECTOR_INDEX: &str = "veda::inspector.index";
     /// Application settings and opt-in plugins page.
     pub const SETTINGS_INDEX: &str = "veda::settings.index";
+    /// Diagnostic sensor and pattern glossary guide page.
+    pub const GUIDE_INDEX: &str = "veda::guide.index";
 }
 
 /// Process environment variable keys read by `veda-web`.
@@ -99,6 +101,12 @@ pub mod web {
     pub const SETTINGS: &str = "/settings";
     /// Application settings redirect after save.
     pub const SETTINGS_SAVED: &str = "/settings?saved=1";
+    /// Diagnostic guides & sensor glossary route.
+    pub const GUIDES: &str = "/guides";
+    /// Legacy singular alias for `/guides`.
+    pub const GUIDE: &str = "/guide";
+    /// Inline sensor glossary JSON lookup route (`GET /guides/sensor?channel=...`).
+    pub const GUIDE_SENSOR: &str = "/guides/sensor";
 
     /// Builds a concrete session detail URL (`/sessions/{id}`).
     #[must_use]

@@ -103,6 +103,15 @@ fn help_overlay_and_filter_work_consistently() -> Result<(), Box<dyn std::error:
     app.press("escape");
     assert!(!state.borrow().show_help);
 
+    // Pressing `i` opens the inline Sensor Guide overlay for the selected channel.
+    app.press("i");
+    assert!(state.borrow().show_sensor_info);
+    let info_text = app.render().text();
+    assert!(info_text.contains("Sensor Guide"));
+    assert!(info_text.contains("Normal context"));
+    app.press("escape");
+    assert!(!state.borrow().show_sensor_info);
+
     app.press(":");
     app.type_text("help");
     app.press("return");

@@ -76,6 +76,8 @@ pub enum TuiAction {
     OpenCompareLauncher,
     /// Toggle the `?` / `:help` / `<leader>h` keybinding overlay.
     ToggleHelp,
+    /// Toggle the `i` inline sensor glossary info card for the selected channel.
+    ToggleSensorInfo,
     /// Confirm selection, open file/dir, or jump to finding evidence (`enter`).
     Confirm,
     /// Close active overlay or exit filter/command mode (`esc`).
@@ -179,6 +181,11 @@ pub const fn help_entries() -> &'static [HelpEntry] {
             keys: "? / Esc / q",
             description: "Toggle help / close overlay / quit",
         },
+        HelpEntry {
+            group: "Graph & Zoom",
+            keys: "i",
+            description: "Explain selected sensor (normal & faults)",
+        },
     ]
 }
 
@@ -229,6 +236,7 @@ where
         ("view.compare", "c", TuiAction::OpenCompareLauncher),
         ("view.help", "?", TuiAction::ToggleHelp),
         ("view.help_leader", "<leader>h", TuiAction::ToggleHelp),
+        ("view.sensor_info", "i", TuiAction::ToggleSensorInfo),
         ("action.confirm", "return", TuiAction::Confirm),
         ("action.escape", "escape", TuiAction::Escape),
         ("app.quit", "q", TuiAction::Quit),

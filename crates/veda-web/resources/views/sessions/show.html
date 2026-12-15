@@ -1625,17 +1625,67 @@
       const rangeParts = [];
       if (lane.min !== null) rangeParts.push(`min ${formatVal(lane.min, "")}`);
       if (lane.max !== null) rangeParts.push(`max ${formatVal(lane.max, "")}`);
+      const infoBoxId = `wb-lane-info-${laneIdx}`;
       head.innerHTML =
         `<span class="wb-lane-title">` +
           `<span class="wb-lane-dot" style="background:${traceColor};"></span>` +
-          `<span>${lane.label}</span>` +
+          `<span>${escapeHtml(lane.label)}</span>` +
+          `<button type="button" class="wb-lane-info-btn" title="What is this sensor?" aria-label="Explain ${escapeHtml(lane.label)}" data-lane-info="${escapeHtml(lane.label)}" data-info-target="${infoBoxId}" style="border:0;border-radius:999px;width:18px;height:18px;background:var(--surface-2);color:var(--text-2);font-size:0.68rem;font-weight:700;cursor:pointer;line-height:1;padding:0;margin-left:0.2rem;">i</button>` +
           `<span class="mono wb-lane-val" id="${valSpanId}"></span>` +
         `</span>` +
         `<span class="mono wb-lane-stats">${rangeParts.join("   ")}</span>`;
 
+      const infoBox = document.createElement("div");
+      infoBox.id = infoBoxId;
+      infoBox.style.cssText = "display:none;margin:0.35rem 0 0.45rem 0;padding:0.55rem 0.7rem;border-radius:8px;background:var(--surface-2);font-size:0.76rem;line-height:1.45;color:var(--text-2);";
+
+      const infoBtn = head.querySelector(".wb-lane-info-btn");
+      if (infoBtn) {
+        infoBtn.addEventListener("click", async () => {
+          if (infoBox.style.display === "block") {
+            infoBox.style.display = "none";
+            return;
+          }
+          const isPlain = (rootEl.dataset.register || "technical") === "plain";
+          try {
+            const key = lane.label || lane.id;
+            if (!window.__vedaSensorInfoCache) window.__vedaSensorInfoCache = {};
+            let entry = window.__vedaSensorInfoCache[key];
+            if (entry === undefined) {
+              const res = await fetch(`/guides/sensor?channel=${encodeURIComponent(key)}`);
+              const body = await res.json();
+              entry = body && body.entry ? body.entry : null;
+              window.__vedaSensorInfoCache[key] = entry;
+            }
+            if (entry) {
+              const name = isPlain ? entry.name_plain : entry.name_technical;
+              const what = isPlain ? entry.what_it_measures_plain : entry.what_it_measures_technical;
+              const norm = isPlain ? entry.normal_range_plain : entry.normal_range_technical;
+              const hilo = isPlain ? entry.high_vs_low_plain : entry.high_vs_low_technical;
+              infoBox.innerHTML =
+                `<div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.25rem;">` +
+                  `<strong style="color:var(--text);">${escapeHtml(name)}</strong>` +
+                  `<span class="mono" style="font-size:0.68rem;padding:0.1rem 0.4rem;border-radius:6px;background:var(--surface);color:var(--text-2);">${escapeHtml(entry.scope_label)}</span>` +
+                `</div>` +
+                `<div style="margin-bottom:0.25rem;">${escapeHtml(what)}</div>` +
+                `<div style="margin-bottom:0.2rem;"><strong style="color:var(--text);">Normal:</strong> ${escapeHtml(norm)}</div>` +
+                `<div style="margin-bottom:0.25rem;"><strong style="color:var(--text);">High / Low:</strong> ${escapeHtml(hilo)}</div>` +
+                `<div><a href="/guides#sensor-${escapeHtml(entry.id)}" style="color:var(--text);text-decoration:underline;">Open full Diagnostic Guides</a></div>`;
+            } else {
+              infoBox.innerHTML = `No built-in glossary note for <strong>${escapeHtml(lane.label)}</strong> yet. <a href="/guides" style="color:var(--text);text-decoration:underline;">Browse Diagnostic Guides</a>`;
+            }
+            infoBox.style.display = "block";
+          } catch (_) {
+            infoBox.textContent = "Could not load sensor guide.";
+            infoBox.style.display = "block";
+          }
+        });
+      }
+
       const plotHost = document.createElement("div");
       plotHost.className = "wb-lane-plot";
       laneBox.appendChild(head);
+      laneBox.appendChild(infoBox);
       laneBox.appendChild(plotHost);
       lanesEl.appendChild(laneBox);
 
