@@ -696,3 +696,36 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn diagnostic_guide_and_sensor_glossary_lookup_work(app: Application) -> laravel::Result<()> {
+    let guide_html = app.get(web::GUIDES).await.assert_ok().text();
+    assert!(guide_html.contains("Diagnostic Guides"));
+    assert!(guide_html.contains("Tutorials"));
+    assert!(guide_html.contains("Reference"));
+    assert!(guide_html.contains("Explanation"));
+    assert!(guide_html.contains("Identify a vacuum leak"));
+    assert!(guide_html.contains("Universal standard"));
+    assert!(guide_html.contains("Build-dependent"));
+
+    // Legacy singular /guide alias also renders cleanly.
+    app.get(web::GUIDE).await.assert_ok();
+
+    let sensor_json: serde_json::Value = app
+        .get(format!("{}?channel=Long+Term+Fuel+Trim", web::GUIDE_SENSOR))
+        .await
+        .assert_ok()
+        .json();
+    assert_eq!(
+        sensor_json
+            .pointer("/entry/id")
+            .and_then(serde_json::Value::as_str),
+        Some("ltft")
+    );
+
+    app.get(format!("{}?channel=UnknownWidgetXYZ", web::GUIDE_SENSOR))
+        .await
+        .assert_status(404);
+
+    Ok(())
+}

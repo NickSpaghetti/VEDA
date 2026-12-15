@@ -344,6 +344,10 @@ pub enum InputMode {
 
 /// Mutable state for the VEDA `OpenTUI` application.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent modal visibility, compare launcher, and quit flags"
+)]
 pub struct TuiState {
     /// Active top-level screen.
     pub screen: Screen,
@@ -409,6 +413,8 @@ pub struct TuiState {
     pub command_buf: String,
     /// Whether the `?` / `:help` overlay is visible.
     pub show_help: bool,
+    /// Whether the `i` inline sensor glossary card is visible.
+    pub show_sensor_info: bool,
     /// Whether a quit action was requested.
     pub should_quit: bool,
 
@@ -453,6 +459,7 @@ impl TuiState {
             filter_query: String::new(),
             command_buf: String::new(),
             show_help: false,
+            show_sensor_info: false,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -497,6 +504,7 @@ impl TuiState {
             filter_query: String::new(),
             command_buf: String::new(),
             show_help: false,
+            show_sensor_info: false,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -650,7 +658,15 @@ impl TuiState {
                 return;
             }
             TuiAction::ToggleHelp => {
+                self.show_sensor_info = false;
                 self.show_help = !self.show_help;
+                return;
+            }
+            TuiAction::ToggleSensorInfo => {
+                if self.screen == Screen::Workbench && self.session.is_some() {
+                    self.show_help = false;
+                    self.show_sensor_info = !self.show_sensor_info;
+                }
                 return;
             }
             TuiAction::OpenLauncher => {
@@ -680,6 +696,7 @@ impl TuiState {
             }
             TuiAction::Escape => {
                 self.show_help = false;
+                self.show_sensor_info = false;
                 self.mode = InputMode::Normal;
                 if self.screen == Screen::Launcher && self.session.is_some() {
                     self.launcher_compare_mode = false;
@@ -1419,6 +1436,9 @@ struct UiWidgets {
     help_ctx_hdr: Text,
     help_ctx_keys: Text,
     help_ctx_desc: Text,
+    sensor_info_modal: View,
+    sensor_info_hdr: Text,
+    sensor_info_body: Text,
 }
 
 /// Mounts the compact Ghostty Apple Dark VEDA TUI onto `app` and wires Neovim keybindings.
@@ -1494,6 +1514,8 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         .bg(palette.surface_1)
         .height(1);
     let (help_modal, help_ctx_hdr, help_ctx_keys, help_ctx_desc) = build_help_modal(app, palette);
+    let (sensor_info_modal, sensor_info_hdr, sensor_info_body) =
+        build_sensor_info_modal(app, palette);
 
     app.root()
         .column()
@@ -1503,7 +1525,8 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         .add(&launcher_view)
         .add(&workbench_view)
         .add(&bottom_bar)
-        .add(&help_modal);
+        .add(&help_modal)
+        .add(&sensor_info_modal);
 
     UiWidgets {
         top_bar,
@@ -1537,6 +1560,9 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         help_ctx_hdr,
         help_ctx_keys,
         help_ctx_desc,
+        sensor_info_modal,
+        sensor_info_hdr,
+        sensor_info_body,
     }
 }
 
@@ -2061,6 +2087,79 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
         widgets.help_ctx_desc.set_text(desc_str);
     }
     widgets.help_modal.visible(state.show_help);
+
+    if state.show_sensor_info {
+        let (hdr, body) = format_selected_sensor_info(state);
+        widgets.sensor_info_hdr.set_text(hdr);
+        widgets.sensor_info_body.set_text(body);
+    }
+    widgets.sensor_info_modal.visible(state.show_sensor_info);
+}
+
+fn build_sensor_info_modal(app: &App, palette: Palette) -> (View, Text, Text) {
+    let hdr = Text::new(app, "")
+        .fg(palette.c_map)
+        .bg(palette.surface_2)
+        .width(74)
+        .height(1);
+    let body = Text::new(app, "")
+        .fg(palette.text_2)
+        .bg(palette.surface_2)
+        .width(74)
+        .height(10);
+    let modal = View::new(app)
+        .column()
+        .border(BorderStyle::Single)
+        .title(" Sensor Guide (i or Esc to close) ")
+        .bg(palette.surface_2)
+        .padding(1)
+        .absolute()
+        .visible(false)
+        .child(&hdr)
+        .child(&Text::new(app, "").bg(palette.surface_2).height(1))
+        .child(&body);
+    (modal, hdr, body)
+}
+
+fn format_selected_sensor_info(state: &TuiState) -> (String, String) {
+    let Some(ref session) = state.session else {
+        return ("No session loaded".to_owned(), String::new());
+    };
+    let ch_opt = state
+        .filtered_channel_indices()
+        .get(state.selected_channel)
+        .and_then(|&idx| session.channels().get(idx));
+    let Some(ch) = ch_opt else {
+        return ("No sensor selected".to_owned(), String::new());
+    };
+
+    let cur_val = format_channel_value(ch, FrameIndex::new(state.cursor_frame));
+    let entry = veda_core::glossary::lookup_sensor(ch.label())
+        .or_else(|| veda_core::glossary::lookup_sensor(ch.id().as_str()));
+
+    let Some(g) = entry else {
+        let hdr = format!("{} (current: {cur_val})", ch.label());
+        let body = "No built-in glossary note matched this channel yet.\nUse the /guide page in veda-web to browse all core sensors and fault patterns.".to_owned();
+        return (hdr, body);
+    };
+
+    let (name, what, norm, hilo) = match state.register {
+        Register::Plain => (
+            g.name_plain,
+            g.what_it_measures_plain,
+            g.normal_range_plain,
+            g.high_vs_low_plain,
+        ),
+        Register::Tech => (
+            g.name_technical,
+            g.what_it_measures_technical,
+            g.normal_range_technical,
+            g.high_vs_low_technical,
+        ),
+    };
+    let hdr = format!("{name}  [{}]  (now: {cur_val})", g.scope_label);
+    let body = format!("Measures:\n  {what}\n\nNormal context:\n  {norm}\n\nHigh / Low:\n  {hilo}");
+    (hdr, body)
 }
 
 fn context_bottom_hint(state: &TuiState, is_compact: bool) -> &'static str {

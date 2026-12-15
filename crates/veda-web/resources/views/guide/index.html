@@ -1,0 +1,1505 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Diagnostic Guides | VEDA</title>
+  <style>
+    :root {
+      --canvas: #111214;
+      --island: #1a1b1e;
+      --island-muted: #151619;
+      --surface-2: #24262b;
+      --surface-inset: #131417;
+      --text: #f2f3f5;
+      --text-2: #a4a8b3;
+      --text-3: #8b909d;
+      --accent: #0a84ff;
+      --accent-tint: rgba(10, 132, 255, 0.22);
+      --c-ok: #26a439;
+      --c-ok-tint: rgba(38, 164, 57, 0.14);
+      --c-warn: #cdac08;
+      --c-warn-tint: rgba(205, 172, 8, 0.16);
+      --c-err: #e5534b;
+      --c-err-tint: rgba(229, 83, 75, 0.16);
+    }
+    [data-theme="light"] {
+      --canvas: #e6e7ec;
+      --island: #ffffff;
+      --island-muted: #f4f5f7;
+      --surface-2: #e9eaef;
+      --surface-inset: #eff0f4;
+      --text: #16171a;
+      --text-2: #4e525e;
+      --text-3: #626673;
+      --accent: #0869cb;
+      --accent-tint: rgba(8, 105, 203, 0.16);
+      --c-ok: #26a439;
+      --c-ok-tint: rgba(38, 164, 57, 0.12);
+      --c-warn: #b58900;
+      --c-warn-tint: rgba(181, 137, 0, 0.14);
+      --c-err: #cf222e;
+      --c-err-tint: rgba(207, 34, 46, 0.12);
+    }
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: var(--surface-2) transparent;
+    }
+    *::-webkit-scrollbar { width: 6px; height: 6px; }
+    *::-webkit-scrollbar-track { background: transparent; }
+    *::-webkit-scrollbar-thumb { background: var(--surface-2); border-radius: 99px; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100vh;
+      overflow: hidden;
+      background: var(--canvas);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+      font-size: 13px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .mono {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    a { color: inherit; text-decoration: none; }
+    button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .frame {
+      display: grid;
+      grid-template-rows: 44px minmax(0, 1fr) 24px;
+      height: 100vh;
+      padding: 0 10px 6px;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .topbar {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 4px;
+    }
+    .tb-left, .tb-center, .tb-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .tb-center { justify-content: center; }
+    .tb-right { justify-content: flex-end; }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13px;
+      letter-spacing: 0.02em;
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      background: var(--island);
+      color: var(--text);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .seg {
+      display: inline-flex;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 9px;
+      background: var(--island);
+    }
+    .seg-btn {
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--text-2);
+      padding: 5px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn.is-active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .tb-btn {
+      border: 0;
+      border-radius: 7px;
+      background: var(--island);
+      color: var(--text-2);
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tb-btn:hover { background: var(--surface-2); color: var(--text); }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      gap: 8px;
+      min-height: 0;
+      overflow: hidden;
+    }
+    @media (max-width: 860px) {
+      .workspace { grid-template-columns: 1fr; grid-template-rows: 210px minmax(0, 1fr); }
+    }
+
+    .island {
+      background: var(--island);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .island-head {
+      padding: 10px 12px;
+      background: var(--island-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+    .island-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+    }
+    .island-body {
+      padding: 10px;
+      overflow-y: auto;
+      min-height: 0;
+      flex: 1;
+    }
+
+    .sidebar-search {
+      width: 100%;
+      border: 0;
+      border-radius: 8px;
+      background: var(--surface-inset);
+      color: var(--text);
+      padding: 7px 10px;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .nav-group {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      padding: 8px 8px 4px;
+    }
+    .nav-item {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--text-2);
+      padding: 8px 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      margin-bottom: 2px;
+    }
+    .nav-item:hover { background: var(--surface-inset); color: var(--text); }
+    .nav-item.is-active { background: var(--surface-2); color: var(--text); font-weight: 600; }
+    .nav-badge {
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--surface-inset);
+      color: var(--text-3);
+      flex: 0 0 auto;
+    }
+
+    .stage-wrap {
+      padding: 18px 22px;
+      overflow-y: auto;
+      min-height: 0;
+      flex: 1;
+    }
+    .stage-h1 {
+      margin: 0 0 6px 0;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .stage-lead {
+      margin: 0 0 16px 0;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text-2);
+      max-width: 72ch;
+    }
+
+    .chart-box {
+      border-radius: 10px;
+      background: var(--surface-inset);
+      padding: 12px 14px;
+      margin-bottom: 14px;
+    }
+    .chart-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+    .mini-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--island);
+    }
+    .mini-regions {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      align-items: center;
+    }
+    .mini-region-btn {
+      border: 0;
+      border-radius: 6px;
+      background: var(--surface-inset);
+      color: var(--text-2);
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mini-region-btn:hover { background: var(--surface-2); color: var(--text); }
+    .mini-region-btn.is-active { background: var(--accent-tint); color: var(--text); }
+    .mini-dtc-form {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .mini-dtc-input {
+      width: 120px;
+      border: 0;
+      border-radius: 6px;
+      background: var(--surface-inset);
+      color: var(--text);
+      padding: 4px 8px;
+      font-size: 11.5px;
+      text-transform: uppercase;
+    }
+    .step-check {
+      color: var(--c-ok);
+      font-weight: 700;
+      margin-left: auto;
+      font-size: 11px;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .status-ok { background: var(--c-ok-tint); color: var(--c-ok); }
+    .status-warn { background: var(--c-warn-tint); color: var(--c-warn); }
+    .status-err { background: var(--c-err-tint); color: var(--c-err); }
+
+    .step-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .step-btn {
+      border: 0;
+      border-radius: 7px;
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .step-btn:disabled { opacity: 0.4; cursor: default; }
+    .step-btn-primary {
+      background: var(--text);
+      color: var(--canvas);
+    }
+
+    .step-card {
+      border-radius: 10px;
+      background: var(--island-muted);
+      padding: 14px 16px;
+      margin-bottom: 12px;
+      max-width: 76ch;
+    }
+    .step-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-width: 76ch;
+    }
+    .step-row {
+      width: 100%;
+      text-align: left;
+      border: 0;
+      border-radius: 8px;
+      background: var(--surface-inset);
+      color: var(--text-2);
+      padding: 9px 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .step-row.is-active {
+      background: var(--surface-2);
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .ref-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 10px;
+      max-width: 78ch;
+      margin-top: 12px;
+    }
+    .ref-cell {
+      border-radius: 10px;
+      background: var(--surface-inset);
+      padding: 12px 14px;
+    }
+    .ref-label {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-3);
+      margin-bottom: 5px;
+    }
+    .ref-value {
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--text);
+    }
+
+    .prose {
+      max-width: 68ch;
+      font-size: 13.5px;
+      line-height: 1.65;
+      color: var(--text-2);
+    }
+    .prose h2 {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--text);
+      margin: 18px 0 6px;
+    }
+    .prose p { margin: 0 0 10px; }
+    .prose ul { margin: 0 0 12px; padding-left: 18px; }
+    .prose li { margin-bottom: 5px; }
+    .prose code {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, monospace;
+      font-size: 12px;
+      background: var(--surface-inset);
+      color: var(--text);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px;
+      font-size: 11px;
+      color: var(--text-3);
+    }
+  </style>
+</head>
+<body>
+<div class="frame">
+  <header class="topbar">
+    <div class="tb-left">
+      <a class="brand" href="/">
+        <span class="brand-mark">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        </span>
+        VEDA
+      </a>
+      <span style="color:var(--text-3);">|</span>
+      <span style="font-weight:600;color:var(--text);">Diagnostic Guides</span>
+    </div>
+
+    <div class="tb-center">
+      <div class="seg" role="tablist" aria-label="Documentation mode">
+        <button type="button" role="tab" class="seg-btn is-active" data-mode="tutorials" onclick="setMode('tutorials')">Tutorials</button>
+        <button type="button" role="tab" class="seg-btn" data-mode="reference" onclick="setMode('reference')">Reference</button>
+        <button type="button" role="tab" class="seg-btn" data-mode="explanation" onclick="setMode('explanation')">Explanation</button>
+      </div>
+    </div>
+
+    <div class="tb-right">
+      <div class="seg" aria-label="Reading register">
+        <button type="button" class="seg-btn is-active" id="reg-plain" onclick="setRegister('plain')">Plain</button>
+        <button type="button" class="seg-btn" id="reg-tech" onclick="setRegister('technical')">Tech</button>
+      </div>
+      <a class="tb-btn" href="/">Sessions</a>
+      <a class="tb-btn" href="/inspector">Inspector</a>
+      <button type="button" class="tb-btn" onclick="toggleTheme()">Theme</button>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <aside class="island" aria-label="Guide topics">
+      <div class="island-head">
+        <span class="island-title" id="sidebar-title">Tutorials</span>
+        <span class="mono" style="font-size:11px;color:var(--text-3);" id="sidebar-count"></span>
+      </div>
+      <div class="island-body">
+        <input
+          type="search"
+          id="sidebar-filter"
+          class="sidebar-search"
+          placeholder="Filter topics..."
+          aria-label="Filter guide topics"
+          autocomplete="off"
+          oninput="renderSidebar()"
+        >
+        <div id="sidebar-list"></div>
+      </div>
+    </aside>
+
+    <section class="island" aria-label="Interactive guide stage">
+      <div class="island-head">
+        <span class="island-title" id="stage-kicker">Tutorial</span>
+        <div id="stage-actions" style="display:flex;gap:6px;align-items:center;"></div>
+      </div>
+      <div class="stage-wrap" id="stage-body"></div>
+    </section>
+  </main>
+
+  <footer class="statusbar mono">
+    <span id="status-left">Mode: Tutorials</span>
+    <span>Keys: Left / Right to step through a tutorial</span>
+  </footer>
+</div>
+
+<script id="veda-sensors-data" type="application/json">{{ sensors | tojson }}</script>
+<script>
+const SENSORS = JSON.parse(document.getElementById("veda-sensors-data").textContent || "[]");
+
+const TUTORIALS = [
+  {
+    id: "vacuum_leak",
+    badge: "P0171",
+    title: "Identify a vacuum leak",
+    goal: "In this tutorial, you identify an unmeasured air leak by inspecting key-on parity, idle fuel trim, and load decay in the Workbench.",
+    workbenchCode: "P0171",
+    seriesLabel: "Total Fuel Trim (%) vs. Intake MAP (kPa)",
+    pointsPrimary: "14,96 76,96 96,26 176,28 240,56 320,86 410,95 486,96",
+    pointsSecondary: "14,34 76,34 96,120 176,118 240,92 320,62 410,36 486,30",
+    normalBandY: 84,
+    normalBandH: 24,
+    steps: [
+      {
+        title: "Verify key-on sensor parity",
+        command: "Click KOEO in the REGIONS bar below.",
+        expect: "You see RPM at 0 and Intake MAP within 3 kPa of Baro. This confirms the pressure sensor is not biased.",
+        actionType: "region",
+        actionTarget: "KOEO",
+        status: "ok",
+        statusLabel: "Normal (KOEO parity OK)",
+        reading: "RPM 0 | MAP 97 kPa | Baro 96 kPa | Trim 0.0%",
+        box: { x: 10, w: 72 }
+      },
+      {
+        title: "Inspect total fuel trim at idle",
+        command: "Click Idle in the REGIONS bar below.",
+        expect: "Total Fuel Trim sits well above the +5% normal band (near +27%) while Intake MAP sits in vacuum near 31 kPa.",
+        actionType: "region",
+        actionTarget: "Idle",
+        status: "err",
+        statusLabel: "Out of Range (Lean at idle)",
+        reading: "RPM 760 | MAP 31 kPa | Total Trim +27.4%",
+        box: { x: 92, w: 94 }
+      },
+      {
+        title: "Check trim decay under boost",
+        command: "Click Boost in the REGIONS bar below.",
+        expect: "Total Fuel Trim drops back inside the shaded +/-5% band as Intake MAP climbs past Baro.",
+        actionType: "region",
+        actionTarget: "Boost",
+        status: "ok",
+        statusLabel: "Normal under load (Air leak signature)",
+        reading: "RPM 3400 | MAP 168 kPa | Total Trim +1.2%",
+        box: { x: 310, w: 176 }
+      },
+      {
+        title: "Filter by trouble code P0171",
+        command: "Type P0171 in the DTC box below and press Enter.",
+        expect: "The fault window highlights the idle lean zone. Click Open in Live Workbench to inspect a full recording.",
+        actionType: "dtc",
+        actionTarget: "P0171",
+        status: "warn",
+        statusLabel: "Fault matched: P0171",
+        reading: "Idle +27.4% -> Mid Cruise +14.3% -> Boost +1.2%",
+        box: { x: 92, w: 94 }
+      }
+    ]
+  },
+  {
+    id: "fuel_starvation",
+    badge: "P0087",
+    title: "Identify weak fuel delivery",
+    goal: "In this tutorial, you distinguish weak fuel delivery from a vacuum leak by inspecting Fuel Rail Pressure and trim rise under load.",
+    workbenchCode: "P0087",
+    seriesLabel: "Fuel Rail Pressure (solid) vs. Total Trim (dashed)",
+    pointsPrimary: "14,42 130,42 210,44 290,82 370,112 430,96 486,44",
+    pointsSecondary: "14,96 130,95 210,90 290,56 370,24 430,48 486,94",
+    normalBandY: 32,
+    normalBandH: 22,
+    steps: [
+      {
+        title: "Confirm healthy idle baseline",
+        command: "Click Idle in the REGIONS bar below.",
+        expect: "Fuel Rail Pressure stays flat inside the baseline band and Total Fuel Trim stays near 0%.",
+        actionType: "region",
+        actionTarget: "Idle",
+        status: "ok",
+        statusLabel: "Normal at idle",
+        reading: "RPM 780 | FRP 4200 kPa | Total Trim +1.4%",
+        box: { x: 10, w: 125 }
+      },
+      {
+        title: "Filter by trouble code P0087",
+        command: "Type P0087 in the DTC box below and press Enter.",
+        expect: "Fuel Rail Pressure drops by 25% or more below baseline while engine load climbs.",
+        actionType: "dtc",
+        actionTarget: "P0087",
+        status: "err",
+        statusLabel: "Out of Range (FRP sag >= 25%)",
+        reading: "RPM 4100 | FRP 2650 kPa (-37%) | STFT +18.2%",
+        box: { x: 255, w: 150 }
+      },
+      {
+        title: "Inspect the high-load region",
+        command: "Click Boost in the REGIONS bar below or click the graph peak.",
+        expect: "Unlike a vacuum leak, fuel trim climbs positive under load because fuel supply falls behind demand.",
+        actionType: "region",
+        actionTarget: "Boost",
+        status: "warn",
+        statusLabel: "Action: Test pump flow and filter",
+        reading: "Idle +1.4% -> High Load +18.2% (Load-rising curve)",
+        box: { x: 210, w: 220 }
+      }
+    ]
+  },
+  {
+    id: "koeo_parity",
+    badge: "KOEO",
+    title: "Verify key-on sensor parity",
+    goal: "In this tutorial, you check whether Intake MAP and Coolant Temperature sensors are biased before starting the engine.",
+    workbenchCode: "P0106",
+    seriesLabel: "Healthy MAP (solid) vs. Biased MAP (dashed) against Baro",
+    pointsPrimary: "14,52 160,52 320,52 486,52",
+    pointsSecondary: "14,104 160,104 320,104 486,104",
+    normalBandY: 42,
+    normalBandH: 20,
+    steps: [
+      {
+        title: "Locate the key-on window",
+        command: "Click KOEO in the REGIONS bar below.",
+        expect: "The KOEO region covers the frames where RPM is 0 before cranking.",
+        actionType: "region",
+        actionTarget: "KOEO",
+        status: "ok",
+        statusLabel: "KOEO window captured",
+        reading: "RPM 0 | Duration 10.0s",
+        box: { x: 10, w: 140 }
+      },
+      {
+        title: "Compare Intake MAP to Baro",
+        command: "Click MAP vs Baro in the REGIONS bar below.",
+        expect: "Healthy sensors match within 3 to 5 kPa. A gap larger than 5 kPa means one pressure sensor or its ground circuit is biased.",
+        actionType: "region",
+        actionTarget: "MAP vs Baro",
+        status: "err",
+        statusLabel: "Out of Range if |MAP - Baro| > 5 kPa",
+        reading: "Healthy: 97 vs 96 kPa | Biased: 82 vs 96 kPa",
+        box: { x: 160, w: 170 }
+      },
+      {
+        title: "Check cold thermal sensors",
+        command: "Click Cold Soak in the REGIONS bar below.",
+        expect: "Coolant Temperature, Intake Air Temperature, and Ambient Temperature agree within 5 degrees Celsius on an overnight cold engine.",
+        actionType: "region",
+        actionTarget: "Cold Soak",
+        status: "ok",
+        statusLabel: "Thermal parity check",
+        reading: "Cold soak: ECT 12 C | IAT 11 C | Ambient 10 C",
+        box: { x: 340, w: 146 }
+      }
+    ]
+  },
+  {
+    id: "evap_rule_out",
+    badge: "EVAP",
+    title: "Rule out an EVAP purge valve leak",
+    goal: "In this tutorial, you check whether a stuck fuel vapor purge valve explains high fuel trims.",
+    workbenchCode: "P0171",
+    seriesLabel: "Total Fuel Trim (solid) vs. EVAP Purge Duty % (dashed)",
+    pointsPrimary: "14,26 220,28 240,24 486,26",
+    pointsSecondary: "14,116 220,116 240,66 486,66",
+    normalBandY: 88,
+    normalBandH: 20,
+    steps: [
+      {
+        title: "Inspect frames where EVAP purge is 0%",
+        command: "Click Purge 0% in the REGIONS bar below.",
+        expect: "The dashed purge trace sits flat at 0% while Total Fuel Trim remains above +20%.",
+        actionType: "region",
+        actionTarget: "Purge 0%",
+        status: "err",
+        statusLabel: "Out of Range (Trim stays +22% at 0% purge)",
+        reading: "EVAP Purge 0.0% | Mean Trim +22.5%",
+        box: { x: 10, w: 215 }
+      },
+      {
+        title: "Compare against purge-active frames",
+        command: "Click Purge Active in the REGIONS bar below.",
+        expect: "Total Fuel Trim stays nearly identical (+22.4%). This rules out commanded EVAP purge as the sole cause.",
+        actionType: "region",
+        actionTarget: "Purge Active",
+        status: "warn",
+        statusLabel: "Compare purge-off vs. purge-active",
+        reading: "Purge 0%: +22.5% | Purge active: +22.4%",
+        box: { x: 235, w: 251 }
+      }
+    ]
+  },
+  {
+    id: "boost_lambda_frp",
+    badge: "TURBO",
+    title: "Check boosted lambda and fuel pressure",
+    goal: "In this tutorial, you verify safe mixture and fuel pressure during a boost pull on a turbocharged engine.",
+    workbenchCode: "P0299",
+    seriesLabel: "Lambda (solid) vs. Intake Boost (dashed)",
+    pointsPrimary: "14,68 170,68 220,104 360,108 420,72 486,68",
+    pointsSecondary: "14,114 170,112 220,44 360,24 420,96 486,112",
+    normalBandY: 58,
+    normalBandH: 20,
+    steps: [
+      {
+        title: "Confirm 1.00 lambda during steady cruise",
+        command: "Click Cruise in the REGIONS bar below.",
+        expect: "Lambda sits near 1.00 on both gasoline and E85 ethanol blends.",
+        actionType: "region",
+        actionTarget: "Cruise",
+        status: "ok",
+        statusLabel: "Normal cruise (1.00 lambda)",
+        reading: "MAP 52 kPa | Lambda 1.00",
+        box: { x: 10, w: 165 }
+      },
+      {
+        title: "Verify rich transition under boost",
+        command: "Click Boost in the REGIONS bar below.",
+        expect: "Lambda drops richer (around 0.78 to 0.84 on most turbo calibrations). Staying near or above 1.00 under boost is a lean hazard.",
+        actionType: "region",
+        actionTarget: "Boost",
+        status: "ok",
+        statusLabel: "Healthy rich target under boost",
+        reading: "MAP 205 kPa (+15.8 psi) | Lambda 0.81",
+        box: { x: 215, w: 165 }
+      },
+      {
+        title: "Filter underboost fault P0299",
+        command: "Type P0299 in the DTC box below and press Enter.",
+        expect: "The boost window highlights where high-load gauge pressure lags target. Check charge pipes and wastegate control.",
+        actionType: "dtc",
+        actionTarget: "P0299",
+        status: "warn",
+        statusLabel: "Fault matched: P0299",
+        reading: "Check MAP - Baro and 1:1 FRP rise across boost",
+        box: { x: 215, w: 165 }
+      }
+    ]
+  },
+  {
+    id: "rich_mixture",
+    badge: "P0172",
+    title: "Identify a rich fuel mixture",
+    goal: "In this tutorial, you identify excess fuel compensation by inspecting negative closed-loop fuel trim.",
+    workbenchCode: "P0172",
+    seriesLabel: "Total Fuel Trim (%) vs. Normal Band",
+    pointsPrimary: "14,56 120,58 175,118 330,120 385,62 486,58",
+    pointsSecondary: "14,56 120,56 175,56 330,56 385,56 486,56",
+    normalBandY: 46,
+    normalBandH: 20,
+    steps: [
+      {
+        title: "Confirm baseline closed-loop trim",
+        command: "Click Baseline in the REGIONS bar below.",
+        expect: "Total Fuel Trim sits inside the shaded +/-5% band before the rich event.",
+        actionType: "region",
+        actionTarget: "Baseline",
+        status: "ok",
+        statusLabel: "Normal (+/-5%)",
+        reading: "RPM 820 | Total Trim -1.2%",
+        box: { x: 10, w: 115 }
+      },
+      {
+        title: "Inspect the negative trim plunge",
+        command: "Click Rich Event in the REGIONS bar below.",
+        expect: "Total Fuel Trim drops to -15% or lower as the computer pulls fuel back to correct excess fuel.",
+        actionType: "region",
+        actionTarget: "Rich Event",
+        status: "err",
+        statusLabel: "Out of Range (Rich <= -15%)",
+        reading: "RPM 850 | STFT -9.5% | LTFT -10.2% | Total -19.7%",
+        box: { x: 165, w: 175 }
+      },
+      {
+        title: "Filter rich mixture fault P0172",
+        command: "Type P0172 in the DTC box below and press Enter.",
+        expect: "The rich fault window highlights. Check leaking injectors, stuck-open purge valve, and biased airflow sensors.",
+        actionType: "dtc",
+        actionTarget: "P0172",
+        status: "warn",
+        statusLabel: "Fault matched: P0172",
+        reading: "Peak -19.7% total trim",
+        box: { x: 165, w: 175 }
+      }
+    ]
+  },
+  {
+    id: "misfire",
+    badge: "P0300",
+    title: "Identify cylinder misfires",
+    goal: "In this tutorial, you locate misfire events by correlating misfire counter steps with sudden engine speed drops.",
+    workbenchCode: "P0300",
+    seriesLabel: "Engine RPM (solid) vs. Misfire Count (dashed)",
+    pointsPrimary: "14,50 150,50 185,96 220,52 260,104 300,52 486,50",
+    pointsSecondary: "14,120 150,120 185,84 220,84 260,42 300,42 486,42",
+    normalBandY: 42,
+    normalBandH: 18,
+    steps: [
+      {
+        title: "Check steady engine speed before the misfire",
+        command: "Click Steady in the REGIONS bar below.",
+        expect: "Engine RPM holds steady and Misfire Count remains flat at 0.",
+        actionType: "region",
+        actionTarget: "Steady",
+        status: "ok",
+        statusLabel: "Normal combustion",
+        reading: "RPM 1800 | Misfire Count 0",
+        box: { x: 10, w: 140 }
+      },
+      {
+        title: "Locate misfire spikes and RPM dips",
+        command: "Click Misfire Burst in the REGIONS bar below.",
+        expect: "Misfire Count steps upward at the exact frames where Engine RPM drops sharply by 120 RPM or more.",
+        actionType: "region",
+        actionTarget: "Misfire Burst",
+        status: "err",
+        statusLabel: "Out of Range (Misfire increments)",
+        reading: "RPM dip -190 RPM | Misfire Count +6",
+        box: { x: 165, w: 145 }
+      },
+      {
+        title: "Filter misfire fault P0300",
+        command: "Type P0300 in the DTC box below and press Enter.",
+        expect: "The misfire window highlights. Inspect spark plugs, ignition coils, and fuel trim correlation.",
+        actionType: "dtc",
+        actionTarget: "P0300",
+        status: "warn",
+        statusLabel: "Fault matched: P0300",
+        reading: "Check if P0171 lean trim preceded P0300",
+        box: { x: 165, w: 145 }
+      }
+    ]
+  },
+  {
+    id: "catalyst",
+    badge: "P0420",
+    title: "Identify catalytic converter efficiency loss",
+    goal: "In this tutorial, you check whether the downstream oxygen sensor stays steady or mirrors the upstream sensor during warm cruise.",
+    workbenchCode: "P0420",
+    seriesLabel: "Downstream O2 B1S2 (solid) vs. Upstream O2 B1S1 (dashed)",
+    pointsPrimary: "14,48 140,47 185,24 220,108 260,22 300,110 340,26 385,104 486,48",
+    pointsSecondary: "14,24 60,106 100,24 140,106 185,22 220,108 260,22 300,110 340,24 385,106 486,24",
+    normalBandY: 38,
+    normalBandH: 22,
+    steps: [
+      {
+        title: "Check healthy steady rear O2 voltage",
+        command: "Click Healthy Cruise in the REGIONS bar below.",
+        expect: "The upstream sensor switches rapidly while a healthy downstream sensor stays steady near 0.65 to 0.75 V.",
+        actionType: "region",
+        actionTarget: "Healthy Cruise",
+        status: "ok",
+        statusLabel: "Normal catalyst storage",
+        reading: "B1S2 steady 0.70 V | Swing 0.04 V",
+        box: { x: 10, w: 135 }
+      },
+      {
+        title: "Spot downstream O2 mirroring",
+        command: "Click Mirroring in the REGIONS bar below.",
+        expect: "Downstream O2 swings 0.35 V or more peak-to-peak in sync with the upstream sensor.",
+        actionType: "region",
+        actionTarget: "Mirroring",
+        status: "err",
+        statusLabel: "Out of Range (B1S2 swing >= 0.35 V)",
+        reading: "B1S2 swing 0.68 V (mirroring B1S1)",
+        box: { x: 170, w: 220 }
+      },
+      {
+        title: "Filter catalyst fault P0420",
+        command: "Type P0420 in the DTC box below and press Enter.",
+        expect: "The warm-cruise mirroring window highlights. Rule out exhaust leaks and fuel trim faults before replacing the converter.",
+        actionType: "dtc",
+        actionTarget: "P0420",
+        status: "warn",
+        statusLabel: "Fault matched: P0420",
+        reading: "Verify zero exhaust leaks before B1S2",
+        box: { x: 170, w: 220 }
+      }
+    ]
+  },
+  {
+    id: "thermostat",
+    badge: "P0128",
+    title: "Identify a stuck-open thermostat",
+    goal: "In this tutorial, you spot a stuck-open thermostat by checking coolant temperature under steady cruise airflow.",
+    workbenchCode: "P0128",
+    seriesLabel: "Engine Coolant Temperature C (solid) vs. Vehicle Speed (dashed)",
+    pointsPrimary: "14,92 120,46 210,44 270,66 350,86 430,88 486,78",
+    pointsSecondary: "14,116 120,114 210,96 270,38 350,34 430,36 486,82",
+    normalBandY: 36,
+    normalBandH: 20,
+    steps: [
+      {
+        title: "Check warm-up temperature before highway speed",
+        command: "Click Warm-Up in the REGIONS bar below.",
+        expect: "Coolant climbs smoothly into the 85 to 105 C operating band at low speed.",
+        actionType: "region",
+        actionTarget: "Warm-Up",
+        status: "ok",
+        statusLabel: "Normal warm-up",
+        reading: "ECT 88 C | Speed 25 km/h",
+        box: { x: 95, w: 120 }
+      },
+      {
+        title: "Spot the coolant drop during cruise",
+        command: "Click Cruise Drop in the REGIONS bar below.",
+        expect: "Coolant drops by 6 C or more (below 80 C) as highway airflow cools the radiator with the thermostat stuck open.",
+        actionType: "region",
+        actionTarget: "Cruise Drop",
+        status: "err",
+        statusLabel: "Out of Range (ECT dropped >= 6 C)",
+        reading: "ECT dropped 88 C -> 71 C | Speed 95 km/h",
+        box: { x: 245, w: 190 }
+      },
+      {
+        title: "Filter thermostat fault P0128",
+        command: "Type P0128 in the DTC box below and press Enter.",
+        expect: "The cruise cooling window highlights. Inspect thermostat seal and coolant level.",
+        actionType: "dtc",
+        actionTarget: "P0128",
+        status: "warn",
+        statusLabel: "Fault matched: P0128",
+        reading: "Min ECT 71 C during steady cruise",
+        box: { x: 245, w: 190 }
+      }
+    ]
+  },
+  {
+    id: "low_voltage",
+    badge: "P0562",
+    title: "Identify low charging voltage",
+    goal: "In this tutorial, you detect an alternator or ground fault by checking battery voltage while the engine is running.",
+    workbenchCode: "P0562",
+    seriesLabel: "System Voltage V (solid) vs. Engine RPM (dashed)",
+    pointsPrimary: "14,44 150,44 190,104 340,108 380,46 486,44",
+    pointsSecondary: "14,72 150,70 190,68 340,66 380,70 486,72",
+    normalBandY: 34,
+    normalBandH: 22,
+    steps: [
+      {
+        title: "Confirm healthy charging voltage",
+        command: "Click Charging in the REGIONS bar below.",
+        expect: "System voltage stays steady between 13.2 V and 14.8 V while the engine is running.",
+        actionType: "region",
+        actionTarget: "Charging",
+        status: "ok",
+        statusLabel: "Normal (13.2 to 14.8 V)",
+        reading: "RPM 1400 | Voltage 14.2 V",
+        box: { x: 10, w: 145 }
+      },
+      {
+        title: "Inspect the running voltage sag",
+        command: "Click Voltage Sag in the REGIONS bar below.",
+        expect: "Voltage falls below 12.4 V for 1 second or longer while RPM remains above 500.",
+        actionType: "region",
+        actionTarget: "Voltage Sag",
+        status: "err",
+        statusLabel: "Out of Range (< 12.4 V running)",
+        reading: "RPM 1450 | Voltage 11.6 V",
+        box: { x: 180, w: 170 }
+      },
+      {
+        title: "Filter charging fault P0562",
+        command: "Type P0562 in the DTC box below and press Enter.",
+        expect: "The low-voltage window highlights. Test alternator output, belt tension, and chassis ground straps.",
+        actionType: "dtc",
+        actionTarget: "P0562",
+        status: "warn",
+        statusLabel: "Fault matched: P0562",
+        reading: "Min voltage 11.6 V while RPM > 500",
+        box: { x: 180, w: 170 }
+      }
+    ]
+  },
+  {
+    id: "throttle_correlation",
+    badge: "P2135",
+    title: "Identify dual throttle sensor divergence",
+    goal: "In this tutorial, you spot throttle sensor disagreement by comparing Track A and Track B across a pedal sweep.",
+    workbenchCode: "P2135",
+    seriesLabel: "Throttle Track A (solid) vs. Throttle Track B (dashed)",
+    pointsPrimary: "14,104 140,102 220,44 330,36 420,96 486,104",
+    pointsSecondary: "14,104 140,102 220,76 330,72 420,96 486,104",
+    normalBandY: 96,
+    normalBandH: 16,
+    steps: [
+      {
+        title: "Verify idle track agreement",
+        command: "Click Idle Agree in the REGIONS bar below.",
+        expect: "Throttle Track A and Track B overlap within 1% at idle.",
+        actionType: "region",
+        actionTarget: "Idle Agree",
+        status: "ok",
+        statusLabel: "Normal (Tracks agree)",
+        reading: "TPS A 12.0% | TPS B 12.1% | Delta 0.1%",
+        box: { x: 10, w: 135 }
+      },
+      {
+        title: "Inspect track divergence during pedal sweep",
+        command: "Click Divergence in the REGIONS bar below.",
+        expect: "Track A and Track B separate by more than 5.0%, triggering reduced-power safety mode.",
+        actionType: "region",
+        actionTarget: "Divergence",
+        status: "err",
+        statusLabel: "Out of Range (|A - B| > 5.0%)",
+        reading: "TPS A 58.0% | TPS B 39.2% | Delta 18.8%",
+        box: { x: 195, w: 165 }
+      },
+      {
+        title: "Filter throttle correlation fault P2135",
+        command: "Type P2135 in the DTC box below and press Enter.",
+        expect: "The divergence window highlights. Inspect the throttle body connector, 5V reference, and sensor tracks.",
+        actionType: "dtc",
+        actionTarget: "P2135",
+        status: "warn",
+        statusLabel: "Fault matched: P2135",
+        reading: "Max track divergence 18.8%",
+        box: { x: 195, w: 165 }
+      }
+    ]
+  }
+];
+
+const EXPLANATIONS = [
+  {
+    id: "universal_vs_build",
+    badge: "SCOPE",
+    title: "Universal standards vs. build-dependent targets",
+    lead: "Some telemetry rules come from physics and apply to every gasoline engine. Other rules depend on engine hardware and tuning.",
+    sections: [
+      {
+        h: "Universal rules you can trust on any car",
+        body: [
+          "Closed-loop fuel trim targets 0% on both stock and heavily modified cars. A well-tuned engine with large injectors still stays within plus or minus 5% at steady idle and cruise.",
+          "Key-on engine-off intake pressure must match barometric pressure within 3 to 5 kPa. Engine airflow is zero when the crankshaft is stopped, so any gap is a sensor or wiring error.",
+          "Injector duty cycle should remain below 80% to 85% at peak load regardless of injector flow rate."
+        ]
+      },
+      {
+        h: "Build-dependent numbers that VEDA does not assume",
+        body: [
+          "Fuel rail pressure depends on injection architecture. Port fuel injection runs near 250 to 450 kPa. Gasoline direct injection runs from 3,000 to over 20,000 kPa.",
+          "Peak intake pressure depends on aspiration and boost target. A naturally aspirated engine stops near barometric pressure. A turbocharged engine climbs above barometric pressure according to its calibration.",
+          "Wide-open-throttle lambda depends on fuel and calibration. A forced-induction engine under full load typically targets 0.78 to 0.84 lambda, not 1.00 lambda."
+        ]
+      }
+    ]
+  },
+  {
+    id: "lambda_vs_afr",
+    badge: "FUEL",
+    title: "Why Lambda works across fuels",
+    lead: "Air-fuel ratio numbers shift when fuel composition changes. Lambda uses a single scale for every fuel.",
+    sections: [
+      {
+        h: "Why raw air-fuel ratio varies",
+        body: [
+          "Balanced combustion is 14.7:1 on pure gasoline, 14.1:1 on E10 gasoline, and 9.8:1 on E85 ethanol. Comparing raw air-fuel ratio values across different fuels causes misreads."
+        ]
+      },
+      {
+        h: "How Lambda normalizes the mixture",
+        body: [
+          "Lambda divides measured air-fuel ratio by stoichiometric air-fuel ratio. Balanced combustion is always 1.00 lambda.",
+          "Values below 1.00 are rich. Values above 1.00 are lean. Under full boost, 0.80 lambda represents 20% richer than stoichiometric on both gasoline and E85."
+        ]
+      }
+    ]
+  },
+  {
+    id: "side_by_side_comparison",
+    badge: "COMPARE",
+    title: "Comparing two recordings side by side",
+    lead: "Comparing two recordings from the same vehicle isolates drift in fuel trim, key-on sensor parity, and peak pressure without relying on generic targets.",
+    sections: [
+      {
+        h: "When to compare two drives",
+        body: [
+          "Compare a cold start against a warm drive to separate temperature-dependent leaks from permanent leaks.",
+          "Compare a recording taken before a repair against a recording taken after the repair to confirm that idle trim moved back toward 0%."
+        ]
+      },
+      {
+        h: "How VEDA computes deltas",
+        body: [
+          "Pass --compare <file> to veda-tui or press c inside the terminal workbench to load a second recording.",
+          "VEDA stacks Drive A above Drive B for the selected channel and aligns closed-loop fuel-trim bins across both files so each delta shows whether Drive B moved closer to 0% or further away."
+        ]
+      }
+    ]
+  }
+];
+
+let state = {
+  mode: "tutorials",
+  register: "plain",
+  selectedId: TUTORIALS[0].id,
+  stepIdx: 0,
+  completedSteps: {},
+  pinX: null,
+  dtcFeedback: "",
+};
+
+function stepKey(tutId, idx) {
+  return `${tutId}:${idx}`;
+}
+
+function markCurrentStepDone() {
+  state.completedSteps[stepKey(state.selectedId, state.stepIdx)] = true;
+}
+
+function clickMiniRegion(regionName) {
+  const tut = TUTORIALS.find((t) => t.id === state.selectedId);
+  if (!tut) return;
+  const targetIdx = tut.steps.findIndex(
+    (s) => s.actionType === "region" && s.actionTarget && s.actionTarget.toLowerCase() === regionName.toLowerCase()
+  );
+  if (targetIdx >= 0) {
+    state.stepIdx = targetIdx;
+    state.completedSteps[stepKey(tut.id, targetIdx)] = true;
+    state.dtcFeedback = `Jumped to ${regionName} region.`;
+    renderStage();
+  } else {
+    state.dtcFeedback = `No ${regionName} step in this tutorial. Use Next step or click the graph.`;
+    renderStage();
+  }
+}
+
+function submitMiniDtc(evt) {
+  evt.preventDefault();
+  const input = document.getElementById("mini-dtc-input");
+  const code = (input ? input.value : "").trim().toUpperCase();
+  const tut = TUTORIALS.find((t) => t.id === state.selectedId);
+  if (!tut || !code) return;
+  const targetIdx = tut.steps.findIndex(
+    (s) => s.actionType === "dtc" && s.actionTarget && s.actionTarget.toUpperCase() === code
+  );
+  if (targetIdx >= 0) {
+    state.stepIdx = targetIdx;
+    state.completedSteps[stepKey(tut.id, targetIdx)] = true;
+    state.dtcFeedback = `Matched ${code} causal fault window.`;
+  } else if (code === tut.workbenchCode) {
+    markCurrentStepDone();
+    state.dtcFeedback = `Matched ${code} on this waveform.`;
+  } else {
+    state.dtcFeedback = `Try ${tut.workbenchCode} for this walkthrough.`;
+  }
+  renderStage();
+}
+
+function onGuideChartClick(evt) {
+  const svg = evt.currentTarget;
+  const rect = svg.getBoundingClientRect();
+  if (!rect.width) return;
+  const x = Math.max(10, Math.min(490, Math.round(((evt.clientX - rect.left) / rect.width) * 500)));
+  state.pinX = x;
+  const tut = TUTORIALS.find((t) => t.id === state.selectedId);
+  if (tut) {
+    const hitIdx = tut.steps.findIndex((s) => x >= s.box.x && x <= s.box.x + s.box.w);
+    if (hitIdx >= 0) {
+      state.stepIdx = hitIdx;
+      state.completedSteps[stepKey(tut.id, hitIdx)] = true;
+    }
+  }
+  renderStage();
+}
+
+async function openTutorialInWorkbench(code) {
+  try {
+    const synthRes = await fetch(`/inspector/fault/${encodeURIComponent(code)}`);
+    if (!synthRes.ok) {
+      window.location.href = "/inspector";
+      return;
+    }
+    const synth = await synthRes.json();
+    const openRes = await fetch("/inspector/open-in-workbench", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draft: synth.draft, dtc_code: code }),
+    });
+    if (openRes.ok) {
+      const data = await openRes.json();
+      if (data && data.redirect_url) {
+        window.location.href = data.redirect_url;
+        return;
+      }
+    }
+  } catch (_) {}
+  window.location.href = "/inspector";
+}
+
+function escapeHtml(s) {
+  return String(s || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function sensorCategory(id) {
+  if (["total_trim", "stft", "ltft", "maf", "lambda", "o2_downstream", "evap_purge", "idc"].includes(id)) return "Fuel and air";
+  if (["map", "baro", "frp"].includes(id)) return "Pressures and boost";
+  if (["ect", "iat"].includes(id)) return "Temperatures";
+  return "Engine and electrical";
+}
+
+function setMode(mode) {
+  state.mode = mode;
+  state.stepIdx = 0;
+  document.querySelectorAll("[data-mode]").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-mode") === mode);
+  });
+  const filter = document.getElementById("sidebar-filter");
+  if (filter) filter.value = "";
+  if (mode === "tutorials") state.selectedId = TUTORIALS[0].id;
+  else if (mode === "reference") state.selectedId = SENSORS[0] ? SENSORS[0].id : "";
+  else state.selectedId = EXPLANATIONS[0].id;
+  renderAll();
+}
+
+function setRegister(reg) {
+  state.register = reg;
+  const p = document.getElementById("reg-plain");
+  const t = document.getElementById("reg-tech");
+  if (p) p.classList.toggle("is-active", reg === "plain");
+  if (t) t.classList.toggle("is-active", reg === "technical");
+  renderAll();
+}
+
+function selectItem(id) {
+  state.selectedId = id;
+  state.stepIdx = 0;
+  state.pinX = null;
+  state.dtcFeedback = "";
+  renderAll();
+}
+
+function setStep(idx) {
+  const tut = TUTORIALS.find((t) => t.id === state.selectedId);
+  if (!tut) return;
+  state.stepIdx = Math.max(0, Math.min(tut.steps.length - 1, idx));
+  state.dtcFeedback = "";
+  renderStage();
+}
+
+function renderSidebar() {
+  const listEl = document.getElementById("sidebar-list");
+  const titleEl = document.getElementById("sidebar-title");
+  const countEl = document.getElementById("sidebar-count");
+  const q = (document.getElementById("sidebar-filter")?.value || "").trim().toLowerCase();
+  if (!listEl) return;
+
+  if (state.mode === "tutorials") {
+    titleEl.textContent = "Interactive Tutorials";
+    const items = TUTORIALS.filter((t) => !q || `${t.title} ${t.badge} ${t.goal}`.toLowerCase().includes(q));
+    countEl.textContent = `${items.length}`;
+    listEl.innerHTML = items.map((t) => `
+      <button type="button" class="nav-item ${t.id === state.selectedId ? "is-active" : ""}" onclick="selectItem('${t.id}')">
+        <span>${escapeHtml(t.title)}</span>
+        <span class="mono nav-badge">${escapeHtml(t.badge)}</span>
+      </button>
+    `).join("");
+    return;
+  }
+
+  if (state.mode === "reference") {
+    titleEl.textContent = "Sensor Reference";
+    const isPlain = state.register === "plain";
+    const items = SENSORS.filter((s) =>
+      !q || `${s.id} ${s.name_plain} ${s.name_technical} ${s.what_it_measures_plain}`.toLowerCase().includes(q)
+    );
+    countEl.textContent = `${items.length}`;
+    const groups = ["Fuel and air", "Pressures and boost", "Temperatures", "Engine and electrical"];
+    let html = "";
+    groups.forEach((grp) => {
+      const grpItems = items.filter((s) => sensorCategory(s.id) === grp);
+      if (!grpItems.length) return;
+      html += `<div class="nav-group">${escapeHtml(grp)}</div>`;
+      html += grpItems.map((s) => `
+        <button type="button" class="nav-item ${s.id === state.selectedId ? "is-active" : ""}" onclick="selectItem('${s.id}')">
+          <span>${escapeHtml(isPlain ? s.name_plain : s.name_technical)}</span>
+          <span class="mono nav-badge">${escapeHtml(s.unit_hint)}</span>
+        </button>
+      `).join("");
+    });
+    listEl.innerHTML = html || `<div style="padding:10px;color:var(--text-3);">No matching sensors.</div>`;
+    return;
+  }
+
+  titleEl.textContent = "Explanations";
+  const items = EXPLANATIONS.filter((e) => !q || `${e.title} ${e.lead}`.toLowerCase().includes(q));
+  countEl.textContent = `${items.length}`;
+  listEl.innerHTML = items.map((e) => `
+    <button type="button" class="nav-item ${e.id === state.selectedId ? "is-active" : ""}" onclick="selectItem('${e.id}')">
+      <span>${escapeHtml(e.title)}</span>
+      <span class="mono nav-badge">${escapeHtml(e.badge)}</span>
+    </button>
+  `).join("");
+}
+
+function renderStage() {
+  const bodyEl = document.getElementById("stage-body");
+  const kickerEl = document.getElementById("stage-kicker");
+  const actionsEl = document.getElementById("stage-actions");
+  const statusEl = document.getElementById("status-left");
+  if (!bodyEl) return;
+
+  if (state.mode === "tutorials") {
+    const tut = TUTORIALS.find((t) => t.id === state.selectedId) || TUTORIALS[0];
+    const step = tut.steps[state.stepIdx] || tut.steps[0];
+    kickerEl.textContent = `Tutorial | ${tut.badge} | Step ${state.stepIdx + 1} of ${tut.steps.length}`;
+    actionsEl.innerHTML = `<button type="button" class="tb-btn" onclick="openTutorialInWorkbench('${escapeHtml(tut.workbenchCode)}')" style="background:var(--text);color:var(--canvas);">Open ${escapeHtml(tut.workbenchCode)} in Live Workbench</button>`;
+    statusEl.textContent = `Mode: Tutorials | ${tut.title} (${state.stepIdx + 1}/${tut.steps.length})`;
+
+    const pillCls = step.status === "ok" ? "status-ok" : (step.status === "warn" ? "status-warn" : "status-err");
+    const boxFill = step.status === "ok" ? "var(--c-ok-tint)" : (step.status === "warn" ? "var(--c-warn-tint)" : "var(--c-err-tint)");
+    const boxStroke = step.status === "ok" ? "var(--c-ok)" : (step.status === "warn" ? "var(--c-warn)" : "var(--c-err)");
+    const pinLine = state.pinX !== null
+      ? `<line x1="${state.pinX}" y1="4" x2="${state.pinX}" y2="136" stroke="var(--text)" stroke-dasharray="2 3" stroke-width="1.2"/>`
+      : "";
+    const regions = tut.steps
+      .filter((s) => s.actionType === "region" && s.actionTarget)
+      .map((s) => s.actionTarget);
+    const hasDtcStep = tut.steps.some((s) => s.actionType === "dtc");
+    const activeRegion = step.actionType === "region" ? step.actionTarget : "";
+
+    bodyEl.innerHTML = `
+      <h1 class="stage-h1">${escapeHtml(tut.title)}</h1>
+      <p class="stage-lead">${escapeHtml(tut.goal)}</p>
+
+      <div class="chart-box">
+        <div class="mini-controls">
+          <div class="mini-regions" role="group" aria-label="Interactive REGIONS strip">
+            <span class="mono" style="font-size:10.5px;color:var(--text-3);margin-right:4px;">REGIONS</span>
+            ${regions.map((r) => `
+              <button type="button" class="mini-region-btn mono ${activeRegion === r ? "is-active" : ""}" onclick="clickMiniRegion('${escapeHtml(r)}')">${escapeHtml(r)}</button>
+            `).join("")}
+          </div>
+          ${hasDtcStep ? `
+          <form class="mini-dtc-form" onsubmit="submitMiniDtc(event)">
+            <input type="text" id="mini-dtc-input" class="mini-dtc-input mono" placeholder="DTC (${escapeHtml(tut.workbenchCode)})" aria-label="Filter tutorial by trouble code" autocomplete="off">
+            <button type="submit" class="mini-region-btn">Filter</button>
+          </form>
+          ` : ""}
+        </div>
+
+        <div class="chart-meta">
+          <span class="mono" style="color:var(--text-2);">${escapeHtml(tut.seriesLabel)}</span>
+          <span class="status-pill ${pillCls}">${escapeHtml(step.statusLabel)}</span>
+        </div>
+        <svg viewBox="0 0 500 140" width="100%" height="150" role="img" aria-label="${escapeHtml(tut.title)} interactive example waveform" onclick="onGuideChartClick(event)" style="display:block;cursor:crosshair;">
+          <rect x="0" y="${tut.normalBandY}" width="500" height="${tut.normalBandH}" fill="var(--c-ok)" fill-opacity="0.10"/>
+          <line x1="0" y1="${tut.normalBandY}" x2="500" y2="${tut.normalBandY}" stroke="var(--text-3)" stroke-dasharray="3 4" stroke-width="1"/>
+          <line x1="0" y1="${tut.normalBandY + tut.normalBandH}" x2="500" y2="${tut.normalBandY + tut.normalBandH}" stroke="var(--text-3)" stroke-dasharray="3 4" stroke-width="1"/>
+          <rect x="${step.box.x}" y="6" width="${step.box.w}" height="128" rx="6" fill="${boxFill}" stroke="${boxStroke}" stroke-dasharray="4 3" stroke-width="1.2"/>
+          <polyline fill="none" stroke="var(--text-3)" stroke-width="1.6" stroke-dasharray="4 3" points="${tut.pointsSecondary}"/>
+          <polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${tut.pointsPrimary}"/>
+          ${pinLine}
+          <text x="8" y="${tut.normalBandY - 4}" fill="var(--text-3)" font-size="10" font-family="ui-monospace,monospace">Normal operating band</text>
+          <text x="${Math.min(step.box.x + 6, 360)}" y="20" fill="${boxStroke}" font-size="10.5" font-weight="700" font-family="ui-monospace,monospace">Step ${state.stepIdx + 1} focus</text>
+        </svg>
+        <div class="mono" style="margin-top:8px;padding:6px 10px;border-radius:7px;background:var(--island);color:var(--text);font-size:11.5px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span>${escapeHtml(step.reading)}</span>
+          <span style="color:var(--text-3);">${escapeHtml(state.dtcFeedback || "Click any region, enter a DTC, or click the graph to pin.")}</span>
+        </div>
+      </div>
+
+      <div class="step-controls">
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="step-btn" onclick="setStep(${state.stepIdx - 1})" ${state.stepIdx === 0 ? "disabled" : ""}>Previous step</button>
+          <button type="button" class="step-btn step-btn-primary" onclick="setStep(${state.stepIdx + 1})" ${state.stepIdx === tut.steps.length - 1 ? "disabled" : ""}>Next step</button>
+        </div>
+        <span class="mono" style="font-size:11.5px;color:var(--text-3);">Step ${state.stepIdx + 1} of ${tut.steps.length}</span>
+      </div>
+
+      <div class="step-card">
+        <div style="font-weight:700;font-size:13.5px;color:var(--text);margin-bottom:6px;">${state.stepIdx + 1}. ${escapeHtml(step.title)}</div>
+        <div style="font-size:13px;color:var(--text);margin-bottom:8px;"><strong>Do this:</strong> ${escapeHtml(step.command)}</div>
+        <div style="font-size:12.5px;color:var(--text-2);line-height:1.55;"><strong style="color:var(--text);">What you should see:</strong> ${escapeHtml(step.expect)}</div>
+      </div>
+
+      <div class="step-list" role="list" aria-label="Tutorial steps">
+        ${tut.steps.map((st, idx) => {
+          const done = !!state.completedSteps[stepKey(tut.id, idx)];
+          return `
+            <button type="button" class="step-row ${idx === state.stepIdx ? "is-active" : ""}" onclick="setStep(${idx})">
+              <span class="mono" style="color:var(--text-3);">${idx + 1}.</span>
+              <span>${escapeHtml(st.title)}</span>
+              ${done ? '<span class="step-check mono">Done</span>' : ''}
+            </button>
+          `;
+        }).join("")}
+      </div>
+    `;
+    return;
+  }
+
+  if (state.mode === "reference") {
+    const s = SENSORS.find((item) => item.id === state.selectedId) || SENSORS[0];
+    if (!s) return;
+    const isPlain = state.register === "plain";
+    const name = isPlain ? s.name_plain : s.name_technical;
+    const what = isPlain ? s.what_it_measures_plain : s.what_it_measures_technical;
+    const norm = isPlain ? s.normal_range_plain : s.normal_range_technical;
+    const hilo = isPlain ? s.high_vs_low_plain : s.high_vs_low_technical;
+
+    kickerEl.textContent = `Reference | ${sensorCategory(s.id)}`;
+    actionsEl.innerHTML = `<span class="mono nav-badge">${escapeHtml(s.scope_label)}</span>`;
+    statusEl.textContent = `Mode: Reference | ${name}`;
+
+    bodyEl.innerHTML = `
+      <h1 class="stage-h1">${escapeHtml(name)}</h1>
+      <p class="stage-lead">${escapeHtml(what)}</p>
+      <div class="ref-grid">
+        <div class="ref-cell">
+          <div class="ref-label">Canonical ID &amp; Unit</div>
+          <div class="ref-value mono">${escapeHtml(s.id)} (${escapeHtml(s.unit_hint)})</div>
+        </div>
+        <div class="ref-cell">
+          <div class="ref-label">Range Scope</div>
+          <div class="ref-value">${escapeHtml(s.scope_label)}</div>
+        </div>
+        <div class="ref-cell" style="grid-column:1 / -1;">
+          <div class="ref-label">Normal Operating Range</div>
+          <div class="ref-value">${escapeHtml(norm)}</div>
+        </div>
+        <div class="ref-cell" style="grid-column:1 / -1;">
+          <div class="ref-label">Out-of-Range Behavior</div>
+          <div class="ref-value">${escapeHtml(hilo)}</div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  const exp = EXPLANATIONS.find((item) => item.id === state.selectedId) || EXPLANATIONS[0];
+  kickerEl.textContent = `Explanation | ${exp.badge}`;
+  actionsEl.innerHTML = "";
+  statusEl.textContent = `Mode: Explanation | ${exp.title}`;
+  bodyEl.innerHTML = `
+    <h1 class="stage-h1">${escapeHtml(exp.title)}</h1>
+    <p class="stage-lead">${escapeHtml(exp.lead)}</p>
+    <div class="prose">
+      ${exp.sections.map((sec) => `
+        <h2>${escapeHtml(sec.h)}</h2>
+        ${sec.body.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderAll() {
+  renderSidebar();
+  renderStage();
+}
+
+function toggleTheme() {
+  const root = document.documentElement;
+  const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+  root.setAttribute("data-theme", next);
+  try { localStorage.setItem("veda-theme", next); } catch (_) {}
+}
+
+document.addEventListener("keydown", (evt) => {
+  if (state.mode !== "tutorials") return;
+  if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+  if (evt.key === "ArrowRight") setStep(state.stepIdx + 1);
+  if (evt.key === "ArrowLeft") setStep(state.stepIdx - 1);
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  try {
+    const saved = localStorage.getItem("veda-theme");
+    if (saved === "light" || saved === "dark") {
+      document.documentElement.setAttribute("data-theme", saved);
+    }
+  } catch (_) {}
+
+  const hash = window.location.hash || "";
+  if (hash.startsWith("#sensor-")) {
+    const targetId = hash.slice("#sensor-".length);
+    if (SENSORS.some((s) => s.id === targetId)) {
+      state.mode = "reference";
+      state.selectedId = targetId;
+      document.querySelectorAll("[data-mode]").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.getAttribute("data-mode") === "reference");
+      });
+    }
+  }
+  renderAll();
+});
+</script>
+</body>
+</html>

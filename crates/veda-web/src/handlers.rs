@@ -125,6 +125,13 @@ pub struct DtcSuggestQuery {
     pub q: Option<String>,
 }
 
+/// Query parameters for `GET /guide/sensor`.
+#[derive(Debug, Default, Deserialize)]
+pub struct GuideSensorQuery {
+    /// Channel ID or human-readable label (e.g. `ltft`, `Long Term Fuel Trim`).
+    pub channel: Option<String>,
+}
+
 /// Query parameters for `GET /sessions/{id}/bins`.
 #[derive(Debug, Default, Deserialize)]
 pub struct BinsQuery {
@@ -1069,6 +1076,36 @@ async fn render_workbench_view(
             session_fault_codes => session_fault_codes,
         },
     ))
+}
+
+/// Renders the searchable in-app diagnostic sensor & pattern glossary (`GET /guide`).
+pub async fn guide_index() -> Response {
+    let sensors = veda_core::glossary::all_sensors();
+    let patterns = veda_core::glossary::all_patterns();
+    view(
+        views::GUIDE_INDEX,
+        data! {
+            sensors => sensors,
+            patterns => patterns,
+        },
+    )
+    .into_response()
+}
+
+/// Returns structured glossary details for a single channel ID or label
+/// (`GET /guide/sensor?channel=Long+Term+Fuel+Trim`).
+pub async fn guide_sensor(Query(query): Query<GuideSensorQuery>) -> Response {
+    let raw = query.channel.as_deref().unwrap_or_default().trim();
+    match veda_core::glossary::lookup_sensor(raw) {
+        Some(entry) => json_response(StatusCode::OK, &serde_json::json!({ "entry": entry })),
+        None => json_response(
+            StatusCode::NOT_FOUND,
+            &serde_json::json!({
+                "entry": null,
+                "message": "No built-in glossary entry matched this channel yet."
+            }),
+        ),
+    }
 }
 
 /// Returns matching generic OBD-II catalog entries for Workbench autocomplete
