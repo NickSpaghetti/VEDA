@@ -258,6 +258,12 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
         .assert_ok()
         .assert_see("RPM bins");
 
+    app.get(format!(
+        "/sessions/{session_id}/sidebar?tab=report&register=plain"
+    ))
+    .await
+    .assert_ok()
+    .assert_see("First-Look Health");
     app.get(format!("/sessions/{session_id}/sidebar?tab=channels"))
         .await
         .assert_ok()

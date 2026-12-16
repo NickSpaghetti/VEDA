@@ -65,6 +65,17 @@ pub struct LaneBaseline {
     pub label: String,
 }
 
+/// Optional universal normal operating range band shaded on a `uPlot` lane.
+#[derive(Debug, Clone, Serialize)]
+pub struct LaneBand {
+    /// Lower bound of the universal normal operating range.
+    pub min: f64,
+    /// Upper bound of the universal normal operating range.
+    pub max: f64,
+    /// Short human-readable band label (for example `+/-5% normal`).
+    pub label: String,
+}
+
 /// A single-unit `uPlot` lane payload with honest null gaps.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChartLane {
@@ -82,6 +93,8 @@ pub struct ChartLane {
     pub max: Option<f64>,
     /// Optional physical reference baseline.
     pub baseline: Option<LaneBaseline>,
+    /// Optional universal normal operating range band (never set on build-dependent lanes).
+    pub band: Option<LaneBand>,
     /// Downsampled Y values aligned 1-to-1 with `timestamps_s` (`None` renders as an honest gap).
     pub values: Vec<Option<f64>>,
 }
@@ -332,8 +345,13 @@ pub fn build_chart_series(
     for (lane_idx, id) in selected_ids.iter().enumerate() {
         let full = extract_full_series(session, id);
         let (min, max) = min_max_series(&full);
-        let (label, unit, color_var, baseline) =
-            describe_lane(session, id, baro_kpa, palette[lane_idx % palette.len()]);
+        let (label, unit, color_var, baseline, band) = describe_lane(
+            session,
+            id,
+            baro_kpa,
+            induction.baro_source,
+            palette[lane_idx % palette.len()],
+        );
         let values: Vec<Option<f64>> = sampled_frames
             .iter()
             .map(|&idx| full.get(idx).copied().flatten())
@@ -346,6 +364,7 @@ pub fn build_chart_series(
             min,
             max,
             baseline,
+            band,
             values,
         });
     }
@@ -947,12 +966,23 @@ fn sample_viewport_frames(
     frames
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "flat unit-gated lane color, baseline, and universal band table"
+)]
 fn describe_lane(
     session: &Session,
     id: &str,
     baro_kpa: f64,
+    baro_source: BaroSource,
     fallback_color: &'static str,
-) -> (String, String, &'static str, Option<LaneBaseline>) {
+) -> (
+    String,
+    String,
+    &'static str,
+    Option<LaneBaseline>,
+    Option<LaneBand>,
+) {
     if id == SYNTHETIC_TOTAL_TRIM_ID {
         return (
             "Total Fuel Trim".to_owned(),
@@ -962,6 +992,11 @@ fn describe_lane(
                 value: 0.0,
                 label: "0% ideal".to_owned(),
             }),
+            Some(LaneBand {
+                min: -5.0,
+                max: 5.0,
+                label: "+/-5% normal".to_owned(),
+            }),
         );
     }
 
@@ -970,8 +1005,27 @@ fn describe_lane(
         |ch| (ch.label().to_owned(), ch.unit().to_string()),
     );
 
-    let low = id.to_ascii_lowercase();
-    if low.contains("stft") || low.contains("ltft") || low.contains("trim") {
+    let low = format!("{} {}", id.to_ascii_lowercase(), label.to_ascii_lowercase());
+    let unit_low = unit.trim().to_ascii_lowercase();
+    let is_trim =
+        (low.contains("stft") || low.contains("ltft") || low.contains("trim")) && unit_low == "%";
+    let is_map = (low.contains("intake map")
+        || low.contains("manifold absolute pressure")
+        || id.eq_ignore_ascii_case("map")
+        || id.eq_ignore_ascii_case("map_kpa"))
+        && unit_low == "kpa";
+    let is_charging_volt = (id.eq_ignore_ascii_case("voltage")
+        || id.eq_ignore_ascii_case("vpwr")
+        || low.contains("battery volt")
+        || low.contains("module volt")
+        || low.contains("system volt"))
+        && !low.contains("hv")
+        && !low.contains("high voltage")
+        && (unit_low == "v" || unit_low == "volts");
+    let is_ect_c = (low.contains("coolant") || id.eq_ignore_ascii_case("ect"))
+        && matches!(unit_low.as_str(), "degc" | "c" | "°c");
+
+    if is_trim {
         (
             label,
             unit,
@@ -980,31 +1034,73 @@ fn describe_lane(
                 value: 0.0,
                 label: "0% ideal".to_owned(),
             }),
+            Some(LaneBand {
+                min: -5.0,
+                max: 5.0,
+                label: "+/-5% normal".to_owned(),
+            }),
         )
-    } else if low.contains("map") || low.contains("manifold") {
+    } else if is_map {
+        let src = match baro_source {
+            BaroSource::LiveBaro => "live",
+            BaroSource::KoeoMap => "KOEO",
+            BaroSource::Estimated => "est.",
+        };
         (
             label,
             unit,
             "--c-map",
             Some(LaneBaseline {
                 value: baro_kpa,
-                label: format!("{baro_kpa:.0} kPa baro"),
+                label: format!("{baro_kpa:.0} kPa Baro ({src})"),
             }),
+            None,
         )
-    } else if low.contains("lambda") || low.contains("eq_ratio") {
+    } else if low.contains("lambda")
+        || low.contains("eq_ratio")
+        || low.contains("equivalence ratio")
+    {
         (
             label,
             unit,
             "--c-lam",
             Some(LaneBaseline {
                 value: 1.0,
-                label: "1.00 stoich".to_owned(),
+                label: "1.00 stoich cruise".to_owned(),
+            }),
+            None,
+        )
+    } else if is_charging_volt {
+        (
+            label,
+            unit,
+            fallback_color,
+            Some(LaneBaseline {
+                value: 12.2,
+                label: "12.2 V floor".to_owned(),
+            }),
+            Some(LaneBand {
+                min: 12.6,
+                max: 14.8,
+                label: "12.6-14.8 V running".to_owned(),
+            }),
+        )
+    } else if is_ect_c {
+        (
+            label,
+            unit,
+            fallback_color,
+            None,
+            Some(LaneBand {
+                min: 82.0,
+                max: 105.0,
+                label: "82-105 C warm".to_owned(),
             }),
         )
     } else if low.contains("frp") || low.contains("rail") {
-        (label, unit, "--c-frp", None)
+        (label, unit, "--c-frp", None, None)
     } else {
-        (label, unit, fallback_color, None)
+        (label, unit, fallback_color, None, None)
     }
 }
 

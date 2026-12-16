@@ -77,6 +77,7 @@ pub mod export_mdf4;
 pub mod fault;
 pub mod frame;
 pub mod glossary;
+pub mod health;
 pub mod inspect;
 pub mod lttb;
 pub mod report;
