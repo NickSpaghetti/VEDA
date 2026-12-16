@@ -111,6 +111,12 @@ pub mod web {
     pub const SESSION_INSPECTOR_SLICE: &str = "/sessions/{id}/inspector/slice";
     /// Application settings route.
     pub const SETTINGS: &str = "/settings";
+    /// Toggle a plugin's enabled state.
+    pub const SETTINGS_PLUGIN_TOGGLE: &str = "/settings/plugins/{plugin_id}/toggle";
+    /// Save or rotate an AEAD-encrypted plugin API key.
+    pub const SETTINGS_PLUGIN_SECRET: &str = "/settings/plugins/{plugin_id}/secret";
+    /// Clear a stored encrypted plugin API key.
+    pub const SETTINGS_PLUGIN_SECRET_CLEAR: &str = "/settings/plugins/{plugin_id}/secret/clear";
     /// Application settings redirect after save.
     pub const SETTINGS_SAVED: &str = "/settings?saved=1";
     /// Diagnostic guides & sensor glossary route.

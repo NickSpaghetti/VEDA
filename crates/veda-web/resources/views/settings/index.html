@@ -139,6 +139,27 @@
     align-items: center;
     gap: 10px;
   }
+  .set-toast {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 900;
+    background: var(--surface-2);
+    color: var(--c-lam, #26a439);
+    border-radius: 10px;
+    padding: 0.7rem 1.05rem;
+    font-size: 0.84rem;
+    font-weight: 600;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    opacity: 0;
+    transform: translateY(8px);
+    pointer-events: none;
+    transition: opacity 180ms ease, transform 180ms ease;
+  }
+  .set-toast.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
   @media (max-width: 760px) {
     .set-grid { grid-template-columns: 1fr; }
     .set-nav { position: static; }
@@ -149,27 +170,28 @@
 {% endblock %}
 
 {% block content %}
-<form method="post" action="/settings" id="settings-form">
-  <div class="set-grid">
-    <!-- Left Searchable Category Sidebar Island -->
-    <aside class="set-nav" aria-label="Settings categories">
-      <input
-        type="search"
-        id="settings-filter"
-        class="set-search"
-        placeholder="Search settings..."
-        aria-label="Search settings"
-      >
-      <a href="#sec-workbench" class="set-cat is-active">Workbench Defaults</a>
-      <a href="#sec-privacy" class="set-cat">Privacy &amp; VIN Detection</a>
-      <a href="#sec-plugins" class="set-cat">Plugins &amp; Add-ons</a>
-    </aside>
+<div class="set-grid">
+  <!-- Left Searchable Category Sidebar Island -->
+  <aside class="set-nav" aria-label="Settings categories">
+    <input
+      type="search"
+      id="settings-filter"
+      class="set-search"
+      placeholder="Search settings..."
+      aria-label="Search settings"
+    >
+    <a href="#sec-workbench" class="set-cat is-active">Workbench Defaults</a>
+    <a href="#sec-privacy" class="set-cat">Privacy &amp; VIN Detection</a>
+    <a href="#sec-plugins" class="set-cat">Plugins Dashboard</a>
+  </aside>
 
-    <!-- Right Grouped Preferences Island -->
-    <div class="set-main">
-      <div id="set-saved-banner" class="alert" style="display:none;margin-bottom:0;">
-        Settings saved.
-      </div>
+  <!-- Right Grouped Preferences & Plugins Islands -->
+  <div class="set-main">
+    <div id="set-saved-banner" class="set-toast" role="status" aria-live="polite">
+      Settings saved.
+    </div>
+
+    <form method="post" action="/settings" id="settings-form" style="display:flex;flex-direction:column;gap:12px;">
 
       <section class="set-section" id="sec-workbench" data-setting-group>
         <div class="set-section-head">
@@ -252,42 +274,103 @@
         </div>
       </section>
 
-      <section class="set-section" id="sec-plugins" data-setting-group>
-        <div class="set-section-head">
-          <h2>Plugins &amp; Add-ons</h2>
-          <p>Optional community and network-backed extensions live outside VEDA core and are strictly opt-in.</p>
-        </div>
-
-        {% for p in plugins %}
-        <div class="set-row" data-setting-item="plugin {{ p.name | lower }} {{ p.category | lower }} {{ p.description | lower }}">
-          <div class="set-row-info">
-            <div style="display:flex;align-items:center;gap:8px;">
-              <span class="set-row-title">{{ p.name }}</span>
-              <span class="set-badge mono">{{ p.category }}</span>
-            </div>
-            <span class="set-row-desc">{{ p.description }}</span>
-            <span class="set-privacy">{{ p.privacy_note }}</span>
-          </div>
-          <div class="set-ctrl">
-            {% if p.installed %}
-            <label class="set-check">
-              <input type="checkbox" name="{{ p.setting_key }}" value="1" {% if p.enabled %}checked{% endif %}>
-              <span>{% if p.enabled %}Enabled{% else %}Opt-in{% endif %}</span>
-            </label>
-            {% else %}
-            <span class="set-badge mono">Coming Soon</span>
-            {% endif %}
-          </div>
-        </div>
-        {% endfor %}
-      </section>
-
       <div class="set-actions">
         <button type="submit" class="btn">Save Settings</button>
       </div>
-    </div>
+    </form>
+
+    <section class="set-section" id="sec-plugins" data-setting-group>
+      <div class="set-section-head">
+        <h2>Plugins Dashboard</h2>
+        <p>Manage built-in and Bring-Your-Own plugins. API keys are encrypted at rest with ChaCha20-Poly1305 and never returned in plaintext. Host per-plugin WASM memory ceiling: <span class="mono">{{ host_wasm_max_mem_mb }} MiB</span>.</p>
+      </div>
+
+      {% for p in plugin_cards %}
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:10px;" data-setting-item="plugin {{ p.name | lower }} {{ p.tier_label | lower }} {{ p.description | lower }}">
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+          <div class="set-row-info" style="flex:1;min-width:220px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span class="set-row-title">{{ p.name }}</span>
+              <span class="set-badge mono">{{ p.tier_label }}</span>
+              {% for tgt in p.target_labels %}
+              <span class="set-badge mono" style="opacity:0.75;">{{ tgt }}</span>
+              {% endfor %}
+              {% if p.requires_api_key %}
+                {% if p.saved_key_hint %}
+                <span class="set-badge mono" style="color:var(--accent);">{% if p.key_from_env %}Key from ENV{% else %}Key Saved{% endif %} ({{ p.saved_key_hint }})</span>
+                {% else %}
+                <span class="set-badge mono" style="color:var(--accent);">API Key Required</span>
+                {% endif %}
+              {% else %}
+              <span class="set-badge mono">Zero-Key</span>
+              {% endif %}
+            </div>
+            <span class="set-row-desc" style="margin-top:4px;">{{ p.description }}</span>
+            <div class="set-privacy" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px;">
+              {% for cap in p.capabilities_summary %}
+              <span class="mono" style="font-size:0.72rem;">{{ cap }}</span>
+              {% endfor %}
+            </div>
+          </div>
+
+          <form method="post" action="/settings/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
+            <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;{% if not p.enabled %}opacity:0.72;{% endif %}" {% if p.requires_api_key and not p.saved_key_hint and not p.enabled %}disabled title="Save an API key before enabling"{% endif %}>
+              {% if p.enabled %}Enabled{% else %}Enable{% endif %}
+            </button>
+          </form>
+        </div>
+
+        {% if p.secret_key_name %}
+        <div style="padding:10px 12px;border-radius:8px;background:var(--island,#181b20);display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div style="font-size:0.8rem;font-weight:600;">{{ p.secret_label }}</div>
+              <div class="muted" style="font-size:0.74rem;">{{ p.secret_description }}{% if p.secret_env_var %} Or set <code class="mono">{{ p.secret_env_var }}</code> in <code class="mono">.env</code>.{% endif %}</div>
+            </div>
+            {% if p.saved_key_hint and not p.key_from_env %}
+            <form method="post" action="/settings/plugins/{{ p.plugin_id }}/secret/clear" style="margin:0;">
+              <input type="hidden" name="config_key" value="{{ p.secret_key_name }}">
+              <button type="submit" style="border:none;border-radius:6px;padding:0.35rem 0.65rem;background:var(--surface-inset,#22262e);color:inherit;cursor:pointer;font-size:0.76rem;">
+                Clear Key
+              </button>
+            </form>
+            {% endif %}
+          </div>
+
+          <form method="post" action="/settings/plugins/{{ p.plugin_id }}/secret" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+            <input type="hidden" name="config_key" value="{{ p.secret_key_name }}">
+            <div style="position:relative;flex:1;min-width:220px;display:flex;align-items:center;">
+              <input
+                type="password"
+                name="secret_value"
+                required
+                autocomplete="off"
+                placeholder="{% if p.saved_key_hint %}Enter new key to rotate ({{ p.saved_key_hint }}){% else %}Paste API key (stored encrypted at rest){% endif %}"
+                style="width:100%;margin:0;padding:0.42rem 2.2rem 0.42rem 0.65rem;font-size:0.8rem;"
+                data-secret-input
+              >
+              <button
+                type="button"
+                data-toggle-secret
+                aria-label="Show API key"
+                aria-pressed="false"
+                style="position:absolute;right:6px;border:0;background:transparent;color:var(--text-3);cursor:pointer;padding:4px;display:inline-flex;align-items:center;justify-content:center;min-height:auto;"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-eye-show><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" data-eye-hide style="display:none;"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
+              </button>
+            </div>
+            <button type="submit" class="btn" style="padding:0.42rem 0.8rem;font-size:0.78rem;white-space:nowrap;">
+              {% if p.saved_key_hint %}Rotate Key{% else %}Save Key{% endif %}
+            </button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </section>
   </div>
-</form>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -296,7 +379,14 @@
   const params = new URLSearchParams(window.location.search);
   if (params.get("saved") === "1") {
     const b = document.getElementById("set-saved-banner");
-    if (b) b.style.display = "block";
+    if (b) {
+      b.classList.add("is-visible");
+      setTimeout(() => b.classList.remove("is-visible"), 3000);
+    }
+    params.delete("saved");
+    const qs = params.toString();
+    const cleanUrl = window.location.pathname + (qs ? "?" + qs : "") + window.location.hash;
+    window.history.replaceState(null, "", cleanUrl);
   }
   const input = document.getElementById("settings-filter");
   if (input) {
@@ -308,6 +398,21 @@
       });
     });
   }
+  document.querySelectorAll("[data-toggle-secret]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const wrap = btn.parentElement;
+      const field = wrap && wrap.querySelector("[data-secret-input]");
+      if (!field) return;
+      const reveal = field.type === "password";
+      field.type = reveal ? "text" : "password";
+      btn.setAttribute("aria-pressed", reveal ? "true" : "false");
+      btn.setAttribute("aria-label", reveal ? "Hide API key" : "Show API key");
+      const showIcon = btn.querySelector("[data-eye-show]");
+      const hideIcon = btn.querySelector("[data-eye-hide]");
+      if (showIcon) showIcon.style.display = reveal ? "none" : "";
+      if (hideIcon) hideIcon.style.display = reveal ? "" : "none";
+    });
+  });
 })();
 </script>
 {% endblock %}

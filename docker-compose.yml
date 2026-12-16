@@ -51,6 +51,9 @@ services:
       target: prod
     depends_on:
       - aspire-dashboard
+    env_file:
+      - path: .env
+        required: false
     environment:
       APP_ENV: "local"
       APP_HOST: "0.0.0.0"
