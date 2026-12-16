@@ -1,0 +1,65 @@
+{% extends "veda::layout" %}
+{% block title %}Baseline Comparison{% endblock %}
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.9rem;gap:0.75rem;flex-wrap:wrap;">
+  <div>
+    <a href="/sessions/{{ current_public_id }}" class="muted" style="text-decoration:none;font-size:0.85rem;">&larr; Back to Recording</a>
+    <h1 style="margin:0.25rem 0 0;font-size:1.25rem;">Compare to Known-Good Baseline</h1>
+  </div>
+  <div style="display:flex;gap:0.4rem;">
+    <a href="/sessions/{{ current_public_id }}/compare-baseline?register=plain"
+       class="btn"
+       style="{% if register != 'plain' %}opacity:0.65;{% endif %}">Plain English</a>
+    <a href="/sessions/{{ current_public_id }}/compare-baseline?register=technical"
+       class="btn"
+       style="{% if register != 'technical' %}opacity:0.65;{% endif %}">Technical</a>
+  </div>
+</div>
+
+<div class="grid-2" style="margin-bottom:1rem;">
+  <div class="panel">
+    <div class="muted" style="font-size:0.75rem;text-transform:uppercase;letter-spacing:0.06em;">Current Recording</div>
+    <div style="font-weight:600;font-size:1rem;margin-top:0.2rem;">
+      <a href="/sessions/{{ current_public_id }}" style="color:inherit;">{{ current_title }}</a>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="muted" style="font-size:0.75rem;text-transform:uppercase;letter-spacing:0.06em;">Pinned Known-Good Baseline</div>
+    <div style="font-weight:600;font-size:1rem;margin-top:0.2rem;">
+      <a href="/sessions/{{ baseline.session_public_id }}" style="color:inherit;">{{ baseline.session_title }}</a>
+    </div>
+    <div class="muted" style="font-size:0.8rem;margin-top:0.2rem;">
+      Readiness score {{ baseline.readiness_score }}/100 ({{ baseline.readiness_status }})
+    </div>
+  </div>
+</div>
+
+<div class="panel">
+  {% if comparison.rows %}
+  <table>
+    <thead>
+      <tr>
+        <th>Measurement</th>
+        <th>Baseline</th>
+        <th>Current</th>
+        <th>Shift</th>
+        <th>Assessment</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in comparison.rows %}
+      <tr>
+        <td><strong>{% if register == 'plain' %}{{ row.label_plain }}{% else %}{{ row.label_technical }}{% endif %}</strong></td>
+        <td class="mono">{{ row.baseline_value }}</td>
+        <td class="mono">{{ row.current_value }}</td>
+        <td class="mono"><strong>{{ row.delta_text }}</strong></td>
+        <td class="muted">{% if register == 'plain' %}{{ row.note_plain }}{% else %}{{ row.note_technical }}{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">No overlapping numeric channels were recorded across both drives.</p>
+  {% endif %}
+</div>
+{% endblock %}

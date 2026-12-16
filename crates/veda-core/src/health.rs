@@ -11,6 +11,7 @@ use crate::analysis::{
     CanonicalChannel, DrivingPhase, DrivingRegion, SessionAnalysis, classify_driving_phases,
     is_closed_loop_frame, resolve_canonical_channel,
 };
+use crate::build_profile::{FuelType, VehicleBuildProfile};
 use crate::channel::Channel;
 use crate::frame::FrameIndex;
 use crate::session::Session;
@@ -107,20 +108,33 @@ pub struct HealthCheckResult {
 }
 
 /// Evaluates all six deterministic First-Look health checks against `session`
-/// and `analysis`.
+/// and `analysis` using universal physics thresholds.
 #[must_use]
 pub fn evaluate_first_look_health(
     session: &Session,
     analysis: &SessionAnalysis,
 ) -> Vec<HealthCheckResult> {
+    evaluate_first_look_health_with_profile(session, analysis, None)
+}
+
+/// Evaluates all six deterministic First-Look health checks, optionally honoring
+/// a vehicle's configured [`VehicleBuildProfile`] targets (custom thermostat,
+/// WOT lambda target, diesel lean operation, and 1:1 rising-rate PFI fuel
+/// pressure checks).
+#[must_use]
+pub fn evaluate_first_look_health_with_profile(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    profile: Option<&VehicleBuildProfile>,
+) -> Vec<HealthCheckResult> {
     let regions = classify_driving_phases(session, analysis);
     vec![
         check_fuel_balance(session, analysis),
         check_koeo_parity(session, analysis),
-        check_cooling(session, &regions),
+        check_cooling(session, &regions, profile),
         check_charging_voltage(session),
-        check_lambda_control(session, analysis, &regions),
-        check_fuel_rail_pressure(session, analysis, &regions),
+        check_lambda_control(session, analysis, &regions, profile),
+        check_fuel_rail_pressure(session, analysis, &regions, profile),
     ]
 }
 
@@ -777,7 +791,11 @@ fn check_koeo_parity(session: &Session, analysis: &SessionAnalysis) -> HealthChe
     clippy::too_many_lines,
     reason = "evaluates overheat, mapped-thermostat margin, cruise drop, and short cold-start guard"
 )]
-fn check_cooling(session: &Session, _regions: &[DrivingRegion]) -> HealthCheckResult {
+fn check_cooling(
+    session: &Session,
+    _regions: &[DrivingRegion],
+    profile: Option<&VehicleBuildProfile>,
+) -> HealthCheckResult {
     let ect_ch = resolve_canonical_channel(session, CanonicalChannel::CoolantTemp);
     let rpm_ch = resolve_canonical_channel(session, CanonicalChannel::Rpm);
     let vss_ch = find_vss(session);
@@ -966,12 +984,15 @@ fn check_cooling(session: &Session, _regions: &[DrivingRegion]) -> HealthCheckRe
         );
     }
 
-    // 3. Failure to warm up vs. short cold-start guard.
+    // 3. Failure to warm up vs. short cold-start guard (honors custom thermostat_open_c).
     let run_dur_s = first_run_ms.map_or(0, |f| last_run_ms.saturating_sub(f)) / 1_000;
     let _ = start_ect;
-    if max_ect < 78.0 {
+    let warm_floor_c = profile
+        .and_then(|p| p.thermostat_open_c)
+        .map_or(78.0, |t| (t - 6.0).clamp(55.0, 82.0));
+    if max_ect < warm_floor_c {
         if run_dur_s >= 420 {
-            let status = if max_ect < 72.0 {
+            let status = if max_ect < warm_floor_c - 6.0 {
                 HealthStatus::Attention
             } else {
                 HealthStatus::Watch
@@ -1304,6 +1325,7 @@ fn check_lambda_control(
     session: &Session,
     analysis: &SessionAnalysis,
     regions: &[DrivingRegion],
+    profile: Option<&VehicleBuildProfile>,
 ) -> HealthCheckResult {
     let lam_ch = resolve_canonical_channel(session, CanonicalChannel::Lambda);
     let rpm_ch = resolve_canonical_channel(session, CanonicalChannel::Rpm);
@@ -1383,15 +1405,21 @@ fn check_lambda_control(
         let is_cl = is_closed_loop_frame(session, frame);
 
         // High-load lean protection: modern Euro 6 / Tier 3 turbo GDI engines
-        // intentionally run 1.00 lambda at light boost (1-5 psi), so gate >= 0.98
-        // to genuine high boost (>= Baro + 35 kPa) or open-loop heavy load, and
-        // require >= 1.03 when still in closed-loop light boost.
+        // intentionally run 1.00 lambda at light boost (1-5 psi), so gate to
+        // genuine high boost (>= Baro + 35 kPa) or open-loop heavy load. When a
+        // VehicleBuildProfile specifies `target_wot_lambda`, use `target + 0.06`
+        // (and skip gasoline stoich lean alerts on Diesel profiles).
+        let is_diesel = profile.is_some_and(|p| p.fuel_type == FuelType::Diesel);
+        let wot_lean_limit = profile
+            .and_then(|p| p.target_wot_lambda)
+            .map_or(0.98, |t| (t + 0.06).min(1.05));
         let high_boost = map.is_some_and(|m| m >= baro + 35.0);
         let heavy_load = is_boost_frame[i]
             || (rpm.is_some_and(|r| r >= 3_000.0) && map.is_some_and(|m| m >= baro * 0.90));
-        if (high_boost && v >= 0.98)
-            || (!is_cl && heavy_load && v >= 0.98)
-            || (is_cl && heavy_load && v >= 1.03)
+        if !is_diesel
+            && ((high_boost && v >= wot_lean_limit)
+                || (!is_cl && heavy_load && v >= wot_lean_limit)
+                || (is_cl && heavy_load && v >= 1.03))
         {
             load_lean[i] = true;
         }
@@ -1550,6 +1578,7 @@ fn check_fuel_rail_pressure(
     session: &Session,
     analysis: &SessionAnalysis,
     regions: &[DrivingRegion],
+    profile: Option<&VehicleBuildProfile>,
 ) -> HealthCheckResult {
     let frp_ch = resolve_canonical_channel(session, CanonicalChannel::Frp);
     let rpm_ch = resolve_canonical_channel(session, CanonicalChannel::Rpm);
@@ -1631,7 +1660,14 @@ fn check_fuel_rail_pressure(
 
     running_vals.sort_by(f64::total_cmp);
     let median_frp = running_vals[running_vals.len() / 2];
-    let is_gdi = median_frp >= 1_000.0;
+    let is_gdi = profile.map_or(median_frp >= 1_000.0, |p| {
+        p.fueling_architecture.is_high_pressure_di()
+    });
+    let pfi_base_frp = profile
+        .filter(|p| !p.fueling_architecture.is_high_pressure_di())
+        .and_then(|p| p.target_frp_idle_kpa);
+    let pfi_rising_rate =
+        pfi_base_frp.is_some() && profile.is_some_and(|p| p.induction_type.is_forced_induction());
 
     if is_gdi && map_ch.is_none() {
         return make_check(
@@ -1728,8 +1764,20 @@ fn check_fuel_rail_pressure(
             if !p.is_finite() || p <= 0.0 {
                 continue;
             }
-            if median_frp > 0.0 && p < median_frp {
-                let drop_pct = ((median_frp - p) / median_frp) * 100.0;
+            // When a forced-induction PFI build defines `target_frp_idle_kpa`,
+            // check 1:1 boost-referenced rising-rate expected pressure:
+            // expected_frp = base_frp + max(0, MAP - Baro).
+            let expected_frp = if pfi_rising_rate
+                && let (Some(base), Some(mc)) = (pfi_base_frp, map_ch)
+                && let Some(raw_map) = mc.numeric_at(frame)
+            {
+                let boost_gauge = (to_kpa(f64::from(raw_map), mc.unit()) - baro).max(0.0);
+                base + boost_gauge
+            } else {
+                pfi_base_frp.unwrap_or(median_frp)
+            };
+            if expected_frp > 0.0 && p < expected_frp {
+                let drop_pct = ((expected_frp - p) / expected_frp) * 100.0;
                 frame_drop_pct[i] = drop_pct;
                 if drop_pct >= 20.0 {
                     sag_attn[i] = true;

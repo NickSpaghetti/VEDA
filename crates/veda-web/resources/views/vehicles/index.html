@@ -16,7 +16,7 @@
       <tbody>
         {% for v in vehicles %}
         <tr>
-          <td><strong>{{ v.name }}</strong></td>
+          <td><a href="/vehicles/{{ v.id }}" style="color:inherit;text-decoration:underline;text-underline-offset:3px;"><strong>{{ v.name }}</strong></a></td>
           <td class="muted">{{ v.summary }}</td>
           <td class="mono">{{ v.protocol }}</td>
         </tr>
