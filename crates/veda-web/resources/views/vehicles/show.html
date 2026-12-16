@@ -1,0 +1,189 @@
+{% extends "veda::layout" %}
+{% block title %}{{ vehicle.name }} Build Profile{% endblock %}
+{% block content %}
+<div style="margin-bottom:0.85rem;">
+  <a href="/vehicles" class="muted" style="text-decoration:none;font-size:0.85rem;">&larr; Back to Vehicles</a>
+</div>
+
+<div class="grid-2">
+  <div class="panel">
+    <h1 style="margin:0 0 0.25rem;font-size:1.25rem;">{{ vehicle.name }}</h1>
+    <p class="muted" style="margin:0 0 0.9rem;">{{ vehicle.summary }} ({{ vehicle.protocol }})</p>
+
+    {% if vehicle.factory_aspiration or vehicle.factory_fuel_type or vehicle.vin_prefix %}
+    <div style="padding:0.75rem 0.9rem;border-radius:10px;background:var(--surface-2,#1f2329);margin-bottom:1rem;">
+      <div style="font-size:0.72rem;text-transform:uppercase;letter-spacing:0.06em;color:var(--muted,#9aa3b2);margin-bottom:0.25rem;">
+        Factory hint, confirm if modified
+      </div>
+      <div style="font-size:0.85rem;">
+        {% if vehicle.vin_prefix %}<span>VIN prefix <strong class="mono">{{ vehicle.vin_prefix }}</strong></span>{% endif %}
+        {% if vehicle.factory_aspiration %}<span> Aspiration: <strong>{{ vehicle.factory_aspiration }}</strong></span>{% endif %}
+        {% if vehicle.factory_fuel_type %}<span> Fuel: <strong>{{ vehicle.factory_fuel_type }}</strong></span>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <h2 style="margin:0 0 0.5rem;font-size:1rem;">One-Click Build Presets</h2>
+    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem;">
+      Pick the closest setup to skip manual entry. You can fine-tune any target below afterward.
+    </p>
+    <div style="display:grid;gap:0.5rem;margin-bottom:1.1rem;">
+      {% for preset in presets %}
+      <form method="post" action="/vehicles/{{ vehicle.public_id }}/profile" style="margin:0;">
+        <input type="hidden" name="preset_key" value="{{ preset.key }}">
+        <button type="submit" style="width:100%;text-align:left;padding:0.65rem 0.85rem;border:none;border-radius:10px;background:var(--surface-2,#1f2329);color:inherit;cursor:pointer;">
+          <div style="font-weight:600;font-size:0.88rem;">{{ preset.name }}</div>
+          <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">{{ preset.summary }}</div>
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+
+    <h2 style="margin:1rem 0 0.5rem;font-size:1rem;">Known-Good Baseline Drive</h2>
+    {% if baseline %}
+    <div style="padding:0.75rem 0.9rem;border-radius:10px;background:var(--surface-2,#1f2329);margin-bottom:0.85rem;">
+      <div style="font-weight:600;font-size:0.9rem;">
+        <a href="/sessions/{{ baseline.session_public_id }}" style="color:inherit;">{{ baseline.session_title }}</a>
+      </div>
+      <div class="muted" style="font-size:0.8rem;margin-top:0.2rem;">
+        Readiness: {{ baseline.readiness_status }} (score {{ baseline.readiness_score }}/100)
+      </div>
+      {% if baseline.override_reason %}
+      <div class="muted" style="font-size:0.8rem;margin-top:0.2rem;">
+        Override note: {{ baseline.override_reason }}
+      </div>
+      {% endif %}
+    </div>
+    {% else %}
+    <p class="muted" style="font-size:0.85rem;margin:0 0 0.85rem;">
+      No baseline pinned yet. Open any healthy recording below and pin it from the Report tab.
+    </p>
+    {% endif %}
+
+    {% if sessions %}
+    <h3 style="margin:0.85rem 0 0.4rem;font-size:0.92rem;">Recordings for this Vehicle</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Recording</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for s in sessions %}
+        <tr>
+          <td><a href="/sessions/{{ s.public_id }}" style="color:inherit;">{{ s.title }}</a></td>
+          <td class="muted">
+            {% if s.is_baseline %}
+            <strong>Active Baseline</strong>
+            {% elif baseline %}
+            <a href="/sessions/{{ s.public_id }}/compare-baseline" style="color:inherit;">Compare to Baseline</a>
+            {% else %}
+            Open to pin
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+
+  <div class="panel">
+    <h2 style="margin:0 0 0.5rem;font-size:1.1rem;">Build Profile Targets</h2>
+    <p class="muted" style="margin:0 0 0.85rem;font-size:0.84rem;">
+      Each save records a new dated revision so older recordings stay evaluated against the setup active when they were logged.
+    </p>
+
+    {% if error %}
+    <div class="alert">{{ error }}</div>
+    {% endif %}
+
+    <form method="post" action="/vehicles/{{ vehicle.public_id }}/profile">
+      <label for="label">Build Revision Label</label>
+      <input id="label" name="label" type="text" required maxlength="100"
+             value="{% if active_profile %}{{ active_profile.label }}{% else %}Stock{% endif %}"
+             placeholder="Stage 1 Pump 93">
+
+      <label for="fuel_type">Fuel Type</label>
+      <select id="fuel_type" name="fuel_type">
+        <option value="gasoline" {% if not active_profile or active_profile.fuel_type == "gasoline" %}selected{% endif %}>Pump Gasoline</option>
+        <option value="e85" {% if active_profile and active_profile.fuel_type == "e85" %}selected{% endif %}>E85 Ethanol</option>
+        <option value="flex_fuel" {% if active_profile and active_profile.fuel_type == "flex_fuel" %}selected{% endif %}>Flex Fuel</option>
+        <option value="diesel" {% if active_profile and active_profile.fuel_type == "diesel" %}selected{% endif %}>Diesel</option>
+        <option value="race_gas" {% if active_profile and active_profile.fuel_type == "race_gas" %}selected{% endif %}>Race Gasoline</option>
+        <option value="methanol" {% if active_profile and active_profile.fuel_type == "methanol" %}selected{% endif %}>Methanol</option>
+      </select>
+
+      <label for="induction_type">Induction</label>
+      <select id="induction_type" name="induction_type">
+        <option value="na" {% if not active_profile or active_profile.induction_type == "na" %}selected{% endif %}>Naturally Aspirated</option>
+        <option value="turbo" {% if active_profile and active_profile.induction_type == "turbo" %}selected{% endif %}>Single Turbocharged</option>
+        <option value="twin_turbo" {% if active_profile and active_profile.induction_type == "twin_turbo" %}selected{% endif %}>Twin Turbocharged</option>
+        <option value="supercharged" {% if active_profile and active_profile.induction_type == "supercharged" %}selected{% endif %}>Supercharged</option>
+        <option value="twincharged" {% if active_profile and active_profile.induction_type == "twincharged" %}selected{% endif %}>Twincharged</option>
+      </select>
+
+      <label for="fueling_architecture">Fueling Architecture</label>
+      <select id="fueling_architecture" name="fueling_architecture">
+        <option value="pfi" {% if not active_profile or active_profile.fueling_architecture == "pfi" %}selected{% endif %}>Port Fuel Injection</option>
+        <option value="gdi" {% if active_profile and active_profile.fueling_architecture == "gdi" %}selected{% endif %}>Gasoline Direct Injection</option>
+        <option value="dual_pfi_gdi" {% if active_profile and active_profile.fueling_architecture == "dual_pfi_gdi" %}selected{% endif %}>Dual Port and Direct Injection</option>
+        <option value="diesel_crdi" {% if active_profile and active_profile.fueling_architecture == "diesel_crdi" %}selected{% endif %}>Common-Rail Diesel Injection</option>
+      </select>
+
+      <label for="target_boost_gauge_kpa">Target Boost Pressure (kilopascals gauge, leave blank for naturally aspirated; 100 kPa is about 14.5 psi)</label>
+      <input id="target_boost_gauge_kpa" name="target_boost_gauge_kpa" type="number" step="0.1" min="0" max="600"
+             value="{% if active_profile and active_profile.target_boost_gauge_kpa is not none %}{{ active_profile.target_boost_gauge_kpa }}{% endif %}"
+             placeholder="120">
+
+      <label for="target_wot_lambda">Target Full-Throttle Equivalence Ratio (lambda, for example 0.82 for pump turbo or 0.78 for E85)</label>
+      <input id="target_wot_lambda" name="target_wot_lambda" type="number" step="0.01" min="0.55" max="1.25"
+             value="{% if active_profile and active_profile.target_wot_lambda is not none %}{{ active_profile.target_wot_lambda }}{% endif %}"
+             placeholder="0.82">
+
+      <label for="target_frp_idle_kpa">Base Fuel Rail Pressure at Idle (kilopascals, unlocks 1:1 rising-rate check on port-injected forced induction)</label>
+      <input id="target_frp_idle_kpa" name="target_frp_idle_kpa" type="number" step="1" min="1" max="300000"
+             value="{% if active_profile and active_profile.target_frp_idle_kpa is not none %}{{ active_profile.target_frp_idle_kpa }}{% endif %}"
+             placeholder="300">
+
+      <label for="thermostat_open_c">Thermostat Opening Temperature (degrees Celsius)</label>
+      <input id="thermostat_open_c" name="thermostat_open_c" type="number" step="0.5" min="50" max="120"
+             value="{% if active_profile and active_profile.thermostat_open_c is not none %}{{ active_profile.thermostat_open_c }}{% endif %}"
+             placeholder="88">
+
+      <label for="redline_rpm">Redline Engine Speed (RPM)</label>
+      <input id="redline_rpm" name="redline_rpm" type="number" step="50" min="2000" max="20000"
+             value="{% if active_profile and active_profile.redline_rpm is not none %}{{ active_profile.redline_rpm }}{% endif %}"
+             placeholder="6500">
+
+      <label for="notes">Build Notes</label>
+      <textarea id="notes" name="notes" rows="2" maxlength="1000">{% if active_profile and active_profile.notes %}{{ active_profile.notes }}{% endif %}</textarea>
+
+      <button type="submit" class="btn">Save Build Profile Revision</button>
+    </form>
+
+    {% if history %}
+    <h3 style="margin:1.25rem 0 0.5rem;font-size:0.95rem;">Profile Revision History</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Revision</th>
+          <th>Setup</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for h in history %}
+        <tr>
+          <td><strong>{{ h.label }}</strong></td>
+          <td class="muted">{{ h.fuel_label }}, {{ h.induction_label }}</td>
+          <td class="mono">{% if h.is_active %}Active{% else %}Superseded{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

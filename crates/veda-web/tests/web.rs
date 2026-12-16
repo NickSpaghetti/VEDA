@@ -735,3 +735,118 @@ async fn diagnostic_guide_and_sensor_glossary_lookup_work(app: Application) -> l
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    // 1. Create a vehicle and extract its public_id from /vehicles.
+    app.post(web::VEHICLES)
+        .form([
+            ("name", "Track Turbo"),
+            ("year", "2020"),
+            ("make", "Subaru"),
+            ("model", "WRX"),
+            ("protocol", "obd2"),
+        ])
+        .await
+        .assert_redirect();
+
+    let list_html = app.get(web::VEHICLES).await.assert_ok().text();
+    let vehicle_id = list_html
+        .split("/vehicles/")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("");
+    assert!(public_id::is_valid(vehicle_id));
+
+    // 2. Visit GET /vehicles/{id} and apply a one-click Archetype Preset.
+    let show_url = format!("/vehicles/{vehicle_id}");
+    app.get(&show_url)
+        .await
+        .assert_ok()
+        .assert_see("One-Click Build Presets")
+        .assert_see("Modified Turbo E85 Ethanol");
+
+    let profile_url = format!("/vehicles/{vehicle_id}/profile");
+    app.post(&profile_url)
+        .form([("preset_key", "archetype/stock-turbo-gdi")])
+        .await
+        .assert_redirect();
+
+    // 3. Save a second custom SCD Type 2 revision; verify both Active and Superseded appear.
+    app.post(&profile_url)
+        .form([
+            ("label", "Stage 2 E85"),
+            ("fuel_type", "e85"),
+            ("induction_type", "turbo"),
+            ("fueling_architecture", "pfi"),
+            ("target_boost_gauge_kpa", "160"),
+            ("target_wot_lambda", "0.78"),
+            ("target_frp_idle_kpa", "300"),
+            ("thermostat_open_c", "82"),
+            ("redline_rpm", "7200"),
+        ])
+        .await
+        .assert_redirect();
+
+    let after_html = app.get(&show_url).await.assert_ok().text();
+    assert!(after_html.contains("Stage 2 E85"));
+    assert!(after_html.contains("Active"));
+    assert!(after_html.contains("Superseded"));
+
+    // 4. Upload two recordings assigned to this vehicle via /sessions.
+    let csv_base = "Time (s),Fuel System Status,Engine RPM (rpm),Intake MAP (kPa),Short Term Fuel Trim (%),Long Term Fuel Trim (%),Engine Coolant Temp (C),Control Module Voltage (V)\n\
+0,CL,1800,45,0.5,0.5,90,14.1\n\
+5,CL,1800,45,0.5,0.5,90,14.1\n\
+10,CL,1800,45,0.5,0.5,90,14.1\n\
+15,CL,1800,45,0.5,0.5,90,14.1\n";
+    let resp1 = app
+        .post(web::SESSIONS)
+        .attach(
+            "recording",
+            Attachment::from_data(csv_base.as_bytes().to_vec(), "healthy.csv"),
+        )
+        .form([("title", "Healthy Baseline"), ("vehicle_id", vehicle_id)])
+        .await;
+    resp1.assert_redirect();
+    let loc1 = resp1.header("location").unwrap_or("");
+    let base_sid = loc1.trim_start_matches("/sessions/");
+    assert!(public_id::is_valid(base_sid));
+
+    let csv_drift = "Time (s),Fuel System Status,Engine RPM (rpm),Intake MAP (kPa),Short Term Fuel Trim (%),Long Term Fuel Trim (%),Engine Coolant Temp (C),Control Module Voltage (V)\n\
+0,CL,1800,45,4.0,7.0,98,13.2\n\
+5,CL,1800,45,4.0,7.0,98,13.2\n\
+10,CL,1800,45,4.0,7.0,98,13.2\n\
+15,CL,1800,45,4.0,7.0,98,13.2\n";
+    let resp2 = app
+        .post(web::SESSIONS)
+        .attach(
+            "recording",
+            Attachment::from_data(csv_drift.as_bytes().to_vec(), "drifted.csv"),
+        )
+        .form([("title", "Drifted Pull"), ("vehicle_id", vehicle_id)])
+        .await;
+    resp2.assert_redirect();
+    let loc2 = resp2.header("location").unwrap_or("");
+    let cur_sid = loc2.trim_start_matches("/sessions/");
+    assert!(public_id::is_valid(cur_sid));
+
+    // 5. Pin the healthy recording as the vehicle's Known-Good Baseline.
+    app.post(format!("/sessions/{base_sid}/baseline"))
+        .form([("override_reason", "")])
+        .await
+        .assert_redirect();
+
+    // 6. Compare the drifted recording against the pinned Known-Good Baseline.
+    app.get(format!(
+        "/sessions/{cur_sid}/compare-baseline?register=plain"
+    ))
+    .await
+    .assert_ok()
+    .assert_see("Compare to Known-Good Baseline")
+    .assert_see("Healthy Baseline")
+    .assert_see("Closed-loop fuel balance");
+
+    Ok(())
+}

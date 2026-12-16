@@ -24,8 +24,8 @@ use veda_core::{
 
 use crate::blobs::{BlobStore, MAX_BLOB_BYTES};
 use crate::charts::{
-    HighlightView, SeriesQuery, build_chart_series, build_highlights, list_channel_summaries,
-    select_trim_bins,
+    HighlightView, SeriesQuery, build_chart_series_with_profile, build_highlights,
+    list_channel_summaries, select_trim_bins,
 };
 use crate::public_id;
 use crate::realtime::{ReportPublishedEvent, publish_report_update, subscribe_report_updates};
@@ -189,18 +189,20 @@ struct SessionListView {
 }
 
 #[derive(Debug, FromRow)]
-struct SessionDetailRow {
-    id: i64,
-    public_id: String,
-    title: String,
-    original_filename: String,
-    source_format: String,
-    frame_count: i64,
-    channel_count: i64,
-    duration_ms: i64,
-    raw_blob_id: i64,
-    normalized_blob_id: i64,
-    analysis_blob_id: i64,
+pub(crate) struct SessionDetailRow {
+    pub(crate) id: i64,
+    pub(crate) public_id: String,
+    pub(crate) vehicle_id: Option<i64>,
+    pub(crate) build_profile_id: Option<i64>,
+    pub(crate) title: String,
+    pub(crate) original_filename: String,
+    pub(crate) source_format: String,
+    pub(crate) frame_count: i64,
+    pub(crate) channel_count: i64,
+    pub(crate) duration_ms: i64,
+    pub(crate) raw_blob_id: i64,
+    pub(crate) normalized_blob_id: i64,
+    pub(crate) analysis_blob_id: i64,
 }
 
 #[derive(Debug, FromRow)]
@@ -322,6 +324,8 @@ pub async fn api_v1_sessions_analysis(
         .select([
             diagnostic_sessions::ID,
             diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::VEHICLE_ID,
+            diagnostic_sessions::BUILD_PROFILE_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -622,6 +626,13 @@ async fn ingest_parsed_session(
     } else {
         auto_match_or_create_vehicle_from_vin(raw_bytes, &source_format).await?
     };
+    let build_profile_id = if let Some(vid) = vehicle_id {
+        crate::profiles::load_active_build_profile(vid)
+            .await?
+            .map(|(pid, _)| pid)
+    } else {
+        None
+    };
 
     let frame_count = i64::try_from(session.frame_count()).unwrap_or(0);
     let channel_count = i64::try_from(session.channels().len()).unwrap_or(0);
@@ -636,6 +647,7 @@ async fn ingest_parsed_session(
     let values = Values::new()
         .set(diagnostic_sessions::PUBLIC_ID, session_public_id.clone())
         .set(diagnostic_sessions::VEHICLE_ID, vehicle_id)
+        .set(diagnostic_sessions::BUILD_PROFILE_ID, build_profile_id)
         .set(diagnostic_sessions::TITLE, title.clone())
         .set(diagnostic_sessions::ORIGINAL_FILENAME, filename)
         .set(diagnostic_sessions::SOURCE_FORMAT, source_format.as_str())
@@ -932,7 +944,7 @@ pub async fn reports_sidebar(
     let register = normalize_register(query.register.as_deref(), &report_row.default_register);
     let (row, session, analysis) = load_session_and_analysis_by_pk(report_row.session_id).await?;
     render_sidebar_fragment(
-        &row.public_id,
+        &row,
         &session,
         &analysis,
         Some(report_row),
@@ -1007,6 +1019,10 @@ async fn render_workbench_view(
     let public_id = row.public_id.clone();
     let raw_sha256 = lookup_blob_sha256(row.raw_blob_id).await?;
     let normalized_sha256 = lookup_blob_sha256(row.normalized_blob_id).await?;
+    let has_vehicle = row.vehicle_id.is_some();
+    let build_profile = resolve_session_profile(&row).await?;
+    let (active_baseline, baseline_readiness, is_current_baseline) =
+        load_baseline_sidebar_state(&row, &session, &analysis, build_profile.as_ref()).await?;
 
     let session_view = SessionDetailView {
         id: row.public_id,
@@ -1054,7 +1070,11 @@ async fn render_workbench_view(
         .iter()
         .map(|f| f.code().to_owned())
         .collect();
-    let health_checks = veda_core::health::evaluate_first_look_health(&session, &analysis);
+    let health_checks = veda_core::health::evaluate_first_look_health_with_profile(
+        &session,
+        &analysis,
+        build_profile.as_ref(),
+    );
 
     Ok(view(
         views::SESSIONS_SHOW,
@@ -1065,6 +1085,11 @@ async fn render_workbench_view(
             baro_label => baro_label,
             highlights => highlights,
             health_checks => health_checks,
+            build_profile => build_profile,
+            active_baseline => active_baseline,
+            baseline_readiness => baseline_readiness,
+            is_current_baseline => is_current_baseline,
+            has_vehicle => has_vehicle,
             channels => channels,
             bins_mode => default_axis.as_str(),
             bins_title => bins_title,
@@ -1208,8 +1233,9 @@ pub async fn sessions_series(
     RoutePath(id): RoutePath<String>,
     Query(query): Query<SeriesQuery>,
 ) -> laravel::Result<Response> {
-    let (_row, session, analysis) = load_session_and_analysis(&id).await?;
-    let payload = build_chart_series(&session, &analysis, &query);
+    let (row, session, analysis) = load_session_and_analysis(&id).await?;
+    let profile = resolve_session_profile(&row).await?;
+    let payload = build_chart_series_with_profile(&session, &analysis, &query, profile.as_ref());
     Ok(json_response(StatusCode::OK, &payload))
 }
 
@@ -1263,7 +1289,7 @@ pub async fn sessions_sidebar(
         });
     let register = normalize_register(query.register.as_deref(), default_reg);
     render_sidebar_fragment(
-        &row.public_id,
+        &row,
         &session,
         &analysis,
         latest_report,
@@ -1274,13 +1300,14 @@ pub async fn sessions_sidebar(
 }
 
 async fn render_sidebar_fragment(
-    public_id: &str,
+    row: &SessionDetailRow,
     session: &Session,
     analysis: &SessionAnalysis,
     report_row: Option<ReportRow>,
     tab: Option<&str>,
     register: ReadingRegister,
 ) -> laravel::Result<View> {
+    let public_id = &row.public_id;
     let active_tab = tab.map_or(SidebarTab::Report, SidebarTab::parse);
 
     let (summary_text, highlights, report_meta) =
@@ -1293,7 +1320,14 @@ async fn render_sidebar_fragment(
         .koeo_map_baro
         .as_ref()
         .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
-    let health_checks = veda_core::health::evaluate_first_look_health(session, analysis);
+    let build_profile = resolve_session_profile(row).await?;
+    let health_checks = veda_core::health::evaluate_first_look_health_with_profile(
+        session,
+        analysis,
+        build_profile.as_ref(),
+    );
+    let (active_baseline, baseline_readiness, is_current_baseline) =
+        load_baseline_sidebar_state(row, session, analysis, build_profile.as_ref()).await?;
 
     Ok(view(
         views::SESSIONS_SIDEBAR,
@@ -1305,6 +1339,11 @@ async fn render_sidebar_fragment(
             baro_label => baro_label,
             highlights => highlights,
             health_checks => health_checks,
+            build_profile => build_profile,
+            active_baseline => active_baseline,
+            baseline_readiness => baseline_readiness,
+            is_current_baseline => is_current_baseline,
+            has_vehicle => row.vehicle_id.is_some(),
             channels => channels,
             bins_mode => default_axis.as_str(),
             bins_title => bins_title,
@@ -1314,6 +1353,47 @@ async fn render_sidebar_fragment(
             report_meta => report_meta,
         },
     ))
+}
+
+async fn resolve_session_profile(
+    row: &SessionDetailRow,
+) -> laravel::Result<Option<veda_core::build_profile::VehicleBuildProfile>> {
+    if let Some(pid) = row.build_profile_id
+        && let Some(p) = crate::profiles::load_build_profile_by_id(pid).await?
+    {
+        return Ok(Some(p));
+    }
+    if let Some(vid) = row.vehicle_id {
+        return Ok(crate::profiles::load_active_build_profile(vid)
+            .await?
+            .map(|(_, p)| p));
+    }
+    Ok(None)
+}
+
+async fn load_baseline_sidebar_state(
+    row: &SessionDetailRow,
+    session: &Session,
+    analysis: &SessionAnalysis,
+    profile: Option<&veda_core::build_profile::VehicleBuildProfile>,
+) -> laravel::Result<(
+    Option<crate::profiles::ActiveBaselineSummary>,
+    Option<veda_core::build_profile::BaselineReadiness>,
+    bool,
+)> {
+    let Some(vid) = row.vehicle_id else {
+        return Ok((None, None, false));
+    };
+    let active = crate::profiles::load_active_baseline(vid).await?;
+    let is_current = active.as_ref().is_some_and(|b| b.session_id == row.id);
+    let readiness = if is_current {
+        None
+    } else {
+        Some(veda_core::build_profile::evaluate_baseline_readiness(
+            session, analysis, profile,
+        ))
+    };
+    Ok((active, readiness, is_current))
 }
 
 async fn load_latest_report_row(session_id: i64) -> laravel::Result<Option<ReportRow>> {
@@ -1485,13 +1565,15 @@ fn normalize_register(requested: Option<&str>, fallback: &str) -> ReadingRegiste
         .unwrap_or(ReadingRegister::Technical)
 }
 
-async fn load_session_and_analysis(
+pub(crate) async fn load_session_and_analysis(
     public_id: &str,
 ) -> laravel::Result<(SessionDetailRow, Session, SessionAnalysis)> {
     let row = db::table(diagnostic_sessions::TABLE)
         .select([
             diagnostic_sessions::ID,
             diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::VEHICLE_ID,
+            diagnostic_sessions::BUILD_PROFILE_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -1517,6 +1599,8 @@ async fn load_session_and_analysis_by_pk(
         .select([
             diagnostic_sessions::ID,
             diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::VEHICLE_ID,
+            diagnostic_sessions::BUILD_PROFILE_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -1674,6 +1758,8 @@ pub async fn sessions_export(
         .select([
             diagnostic_sessions::ID,
             diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::VEHICLE_ID,
+            diagnostic_sessions::BUILD_PROFILE_ID,
             diagnostic_sessions::TITLE,
             diagnostic_sessions::ORIGINAL_FILENAME,
             diagnostic_sessions::SOURCE_FORMAT,
@@ -1869,6 +1955,6 @@ fn format_duration_ms(ms: i64) -> String {
     format!("{mins}:{secs:02}")
 }
 
-fn current_timestamp_string() -> String {
+pub(crate) fn current_timestamp_string() -> String {
     laravel::now().to_string()
 }

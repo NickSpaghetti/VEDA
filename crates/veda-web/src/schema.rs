@@ -80,6 +80,8 @@ pub mod diagnostic_sessions {
     pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Optional foreign key to `vehicles.id`.
     pub const VEHICLE_ID: &str = "vehicle_id";
+    /// Optional foreign key to `vehicle_build_profiles.id` stamped at ingest.
+    pub const BUILD_PROFILE_ID: &str = "build_profile_id";
     /// Session display title column.
     pub const TITLE: &str = "title";
     /// Original sanitized upload filename column.
@@ -142,6 +144,106 @@ pub mod app_settings {
     pub const KEY: &str = "key";
     /// Setting string value column.
     pub const VALUE: &str = "value";
+    /// Update timestamp column.
+    pub const UPDATED_AT: &str = super::UPDATED_AT;
+}
+
+/// `vehicle_build_profiles` table schema constants (3NF SCD Type 2).
+pub mod vehicle_build_profiles {
+    /// Table name.
+    pub const TABLE: &str = "vehicle_build_profiles";
+    /// Primary key column.
+    pub const ID: &str = super::ID;
+    /// 12-char `PlanetScale` `NanoID` public identifier.
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
+    /// Foreign key to `vehicles.id`.
+    pub const VEHICLE_ID: &str = "vehicle_id";
+    /// Build revision label column.
+    pub const LABEL: &str = "label";
+    /// Primary fuel type enum column.
+    pub const FUEL_TYPE: &str = "fuel_type";
+    /// Optional North American AKI octane rating.
+    pub const FUEL_OCTANE_AKI: &str = "fuel_octane_aki";
+    /// Optional ethanol content percentage.
+    pub const ETHANOL_CONTENT_PCT: &str = "ethanol_content_pct";
+    /// Induction architecture enum column.
+    pub const INDUCTION_TYPE: &str = "induction_type";
+    /// Fueling architecture enum column.
+    pub const FUELING_ARCHITECTURE: &str = "fueling_architecture";
+    /// Profile provenance enum column (`manual`, `archetype_preset`, `vin_hint`, `data_pack`).
+    pub const PROFILE_SOURCE: &str = "profile_source";
+    /// Optional archetype or Data Pack preset key.
+    pub const PRESET_KEY: &str = "preset_key";
+    /// Optional preset / Data Pack version.
+    pub const PRESET_VERSION: &str = "preset_version";
+    /// Gauge boost target in `kPa`.
+    pub const TARGET_BOOST_GAUGE_KPA: &str = "target_boost_gauge_kpa";
+    /// Cruise lambda target.
+    pub const TARGET_CRUISE_LAMBDA: &str = "target_cruise_lambda";
+    /// Full-throttle lambda target.
+    pub const TARGET_WOT_LAMBDA: &str = "target_wot_lambda";
+    /// Base / warm-idle fuel rail pressure target in `kPa`.
+    pub const TARGET_FRP_IDLE_KPA: &str = "target_frp_idle_kpa";
+    /// Full-throttle fuel rail pressure target in `kPa`.
+    pub const TARGET_FRP_WOT_KPA: &str = "target_frp_wot_kpa";
+    /// Warm closed-loop idle speed target in `rpm`.
+    pub const IDLE_RPM_TARGET: &str = "idle_rpm_target";
+    /// Engine redline in `rpm`.
+    pub const REDLINE_RPM: &str = "redline_rpm";
+    /// Thermostat opening temperature in degrees Celsius.
+    pub const THERMOSTAT_OPEN_C: &str = "thermostat_open_c";
+    /// Safe intake air temperature ceiling in degrees Celsius.
+    pub const MAX_IAT_C: &str = "max_iat_c";
+    /// Optional build notes.
+    pub const NOTES: &str = "notes";
+    /// SCD Type 2 start timestamp.
+    pub const EFFECTIVE_FROM: &str = "effective_from";
+    /// SCD Type 2 end timestamp (`NULL` while active).
+    pub const EFFECTIVE_TO: &str = "effective_to";
+    /// Creation timestamp column.
+    pub const CREATED_AT: &str = super::CREATED_AT;
+    /// Update timestamp column.
+    pub const UPDATED_AT: &str = super::UPDATED_AT;
+}
+
+/// `vehicle_baselines` table schema constants (Known-Good Baseline history).
+pub mod vehicle_baselines {
+    /// Table name.
+    pub const TABLE: &str = "vehicle_baselines";
+    /// Primary key column.
+    pub const ID: &str = super::ID;
+    /// 12-char `PlanetScale` `NanoID` public identifier.
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
+    /// Foreign key to `vehicles.id`.
+    pub const VEHICLE_ID: &str = "vehicle_id";
+    /// Foreign key to `diagnostic_sessions.id`.
+    pub const SESSION_ID: &str = "session_id";
+    /// Optional foreign key to `vehicle_build_profiles.id`.
+    pub const BUILD_PROFILE_ID: &str = "build_profile_id";
+    /// Readiness status (`ready`, `marginal`, `overridden`).
+    pub const READINESS_STATUS: &str = "readiness_status";
+    /// Deterministic quality score (`0..=100`).
+    pub const READINESS_SCORE: &str = "readiness_score";
+    /// Warm idle coverage duration in milliseconds.
+    pub const WARM_IDLE_DURATION_MS: &str = "warm_idle_duration_ms";
+    /// Cruise coverage duration in milliseconds.
+    pub const CRUISE_DURATION_MS: &str = "cruise_duration_ms";
+    /// Acceleration / boost coverage duration in milliseconds.
+    pub const WOT_DURATION_MS: &str = "wot_duration_ms";
+    /// Count of First-Look `Attention` checks at pin time.
+    pub const ATTENTION_CHECK_COUNT: &str = "attention_check_count";
+    /// Count of First-Look `Watch` checks at pin time.
+    pub const WATCH_CHECK_COUNT: &str = "watch_check_count";
+    /// Count of stored fault codes at pin time.
+    pub const ACTIVE_DTC_COUNT: &str = "active_dtc_count";
+    /// Required explanation when pinning an overridden baseline.
+    pub const OVERRIDE_REASON: &str = "override_reason";
+    /// Pin timestamp.
+    pub const PINNED_AT: &str = "pinned_at";
+    /// Superseded timestamp (`NULL` while active).
+    pub const SUPERSEDED_AT: &str = "superseded_at";
+    /// Creation timestamp column.
+    pub const CREATED_AT: &str = super::CREATED_AT;
     /// Update timestamp column.
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }

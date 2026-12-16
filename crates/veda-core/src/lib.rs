@@ -66,6 +66,7 @@
 //! ```
 
 pub mod analysis;
+pub mod build_profile;
 pub mod channel;
 pub mod contracts;
 pub mod csv;

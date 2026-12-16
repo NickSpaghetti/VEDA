@@ -9,10 +9,14 @@ pub mod views {
     pub const HOME: &str = "veda::home";
     /// Vehicle management index page.
     pub const VEHICLES_INDEX: &str = "veda::vehicles.index";
+    /// Vehicle detail, Build Profile, and Known-Good Baseline page.
+    pub const VEHICLES_SHOW: &str = "veda::vehicles.show";
     /// New session upload page.
     pub const SESSIONS_NEW: &str = "veda::sessions.new";
     /// Interactive session workbench and shared report page.
     pub const SESSIONS_SHOW: &str = "veda::sessions.show";
+    /// Session vs. Known-Good Baseline drift comparison page.
+    pub const SESSIONS_COMPARE_BASELINE: &str = "veda::sessions.compare_baseline";
     /// HTMX fuel-trim bins fragment.
     pub const SESSIONS_BINS: &str = "veda::sessions._bins";
     /// HTMX workbench sidebar fragment.
@@ -55,12 +59,20 @@ pub mod web {
     pub const HOME: &str = "/";
     /// Vehicles list and store route.
     pub const VEHICLES: &str = "/vehicles";
+    /// Single vehicle Build Profile and Known-Good Baseline route pattern.
+    pub const VEHICLE_SHOW: &str = "/vehicles/{id}";
+    /// Vehicle Build Profile SCD Type 2 save route pattern.
+    pub const VEHICLE_PROFILE: &str = "/vehicles/{id}/profile";
     /// New session upload form route.
     pub const SESSIONS_NEW: &str = "/sessions/new";
     /// Session upload POST route.
     pub const SESSIONS: &str = "/sessions";
     /// Session detail route pattern.
     pub const SESSION_SHOW: &str = "/sessions/{id}";
+    /// Pin session as vehicle's Known-Good Baseline route pattern.
+    pub const SESSION_BASELINE: &str = "/sessions/{id}/baseline";
+    /// Compare session against vehicle's Known-Good Baseline route pattern.
+    pub const SESSION_COMPARE_BASELINE: &str = "/sessions/{id}/compare-baseline";
     /// Session series JSON route pattern.
     pub const SESSION_SERIES: &str = "/sessions/{id}/series";
     /// Session fuel-trim bins HTMX route pattern.

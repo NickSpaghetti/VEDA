@@ -246,15 +246,31 @@ pub struct ChartSeriesPayload {
 }
 
 /// Builds the viewport-aware LTTB [`ChartSeriesPayload`] for `uPlot`.
+/// Builds a downsampled viewport series payload for a recording using universal
+/// reference bands.
+#[must_use]
+pub fn build_chart_series(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    query: &SeriesQuery,
+) -> ChartSeriesPayload {
+    build_chart_series_with_profile(session, analysis, query, None)
+}
+
+/// Builds a downsampled viewport series payload, optionally honoring a
+/// vehicle's configured [`veda_core::build_profile::VehicleBuildProfile`] for
+/// build-specific reference bands (target boost, WOT lambda, base FRP, custom
+/// thermostat).
 #[must_use]
 #[expect(
     clippy::too_many_lines,
     reason = "sequential viewport assembly keeps LTTB, lanes, minimap, regions, and scatter in one cohesive pass"
 )]
-pub fn build_chart_series(
+pub fn build_chart_series_with_profile(
     session: &Session,
     analysis: &SessionAnalysis,
     query: &SeriesQuery,
+    profile: Option<&veda_core::build_profile::VehicleBuildProfile>,
 ) -> ChartSeriesPayload {
     let total_frames = session.frame_count();
     let total_duration_s = if total_frames == 0 {
@@ -351,6 +367,7 @@ pub fn build_chart_series(
             baro_kpa,
             induction.baro_source,
             palette[lane_idx % palette.len()],
+            profile,
         );
         let values: Vec<Option<f64>> = sampled_frames
             .iter()
@@ -976,6 +993,7 @@ fn describe_lane(
     baro_kpa: f64,
     baro_source: BaroSource,
     fallback_color: &'static str,
+    profile: Option<&veda_core::build_profile::VehicleBuildProfile>,
 ) -> (
     String,
     String,
@@ -1046,6 +1064,14 @@ fn describe_lane(
             BaroSource::KoeoMap => "KOEO",
             BaroSource::Estimated => "est.",
         };
+        let target_band = profile.and_then(|p| p.target_boost_gauge_kpa).map(|g| {
+            let target_abs = baro_kpa + g;
+            LaneBand {
+                min: (target_abs - 10.0).max(baro_kpa),
+                max: target_abs + 10.0,
+                label: format!("Target {target_abs:.0} kPa ({g:.0} gauge)"),
+            }
+        });
         (
             label,
             unit,
@@ -1054,21 +1080,27 @@ fn describe_lane(
                 value: baro_kpa,
                 label: format!("{baro_kpa:.0} kPa Baro ({src})"),
             }),
-            None,
+            target_band,
         )
     } else if low.contains("lambda")
         || low.contains("eq_ratio")
         || low.contains("equivalence ratio")
     {
+        let wot_band = profile.and_then(|p| p.target_wot_lambda).map(|w| LaneBand {
+            min: (w - 0.03).max(0.55),
+            max: w + 0.03,
+            label: format!("WOT target {w:.2} lambda"),
+        });
+        let cruise_val = profile.and_then(|p| p.target_cruise_lambda).unwrap_or(1.0);
         (
             label,
             unit,
             "--c-lam",
             Some(LaneBaseline {
-                value: 1.0,
-                label: "1.00 stoich cruise".to_owned(),
+                value: cruise_val,
+                label: format!("{cruise_val:.2} cruise target"),
             }),
-            None,
+            wot_band,
         )
     } else if is_charging_volt {
         (
@@ -1086,19 +1118,32 @@ fn describe_lane(
             }),
         )
     } else if is_ect_c {
+        let min_c = profile
+            .and_then(|p| p.thermostat_open_c)
+            .map_or(82.0, |t| (t - 4.0).clamp(55.0, 95.0));
         (
             label,
             unit,
             fallback_color,
             None,
             Some(LaneBand {
-                min: 82.0,
+                min: min_c,
                 max: 105.0,
-                label: "82-105 C warm".to_owned(),
+                label: format!("{min_c:.0}-105 C warm"),
             }),
         )
     } else if low.contains("frp") || low.contains("rail") {
-        (label, unit, "--c-frp", None, None)
+        let base_line = if unit_low == "kpa" {
+            profile
+                .and_then(|p| p.target_frp_idle_kpa)
+                .map(|b| LaneBaseline {
+                    value: b,
+                    label: format!("{b:.0} kPa base target"),
+                })
+        } else {
+            None
+        };
+        (label, unit, "--c-frp", base_line, None)
     } else {
         (label, unit, fallback_color, None, None)
     }

@@ -108,6 +108,52 @@
   </div>
   {% endif %}
 
+  {% if build_profile or has_vehicle %}
+  <div class="wb-findings-head" style="margin-top:0.85rem;">
+    <span class="wb-section-label">Known-Good Baseline</span>
+    {% if build_profile %}
+    <span class="mono dim">{{ build_profile.label }}</span>
+    {% endif %}
+  </div>
+  <div style="padding:0.65rem 0.75rem;border-radius:10px;background:var(--surface-2,rgba(255,255,255,0.03));margin-bottom:0.75rem;font-size:0.78rem;">
+    {% if is_current_baseline %}
+      <div style="font-weight:600;color:var(--ok,#4ade80);">Active Known-Good Baseline</div>
+      <div class="muted" style="margin-top:0.2rem;">
+        Other drives for this vehicle can compare directly against this recording.
+      </div>
+    {% else %}
+      {% if active_baseline %}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.55rem;">
+        <span class="muted">Baseline: <strong>{{ active_baseline.session_title }}</strong></span>
+        <a href="/sessions/{{ session_id }}/compare-baseline?register={{ register }}"
+           style="padding:0.3rem 0.6rem;border-radius:8px;background:var(--surface-3,rgba(255,255,255,0.07));color:inherit;text-decoration:none;font-weight:600;white-space:nowrap;">
+          Compare to Baseline
+        </a>
+      </div>
+      {% endif %}
+      {% if baseline_readiness %}
+      <div class="muted" style="margin-bottom:0.45rem;">
+        Readiness score: <strong class="mono">{{ baseline_readiness.score }}/100</strong>
+        {% if baseline_readiness.requires_override %}
+          (active warnings detected, override note required)
+        {% endif %}
+      </div>
+      <form method="post" action="/sessions/{{ session_id }}/baseline" style="display:grid;gap:0.4rem;">
+        {% if baseline_readiness.requires_override %}
+        <input type="text" name="override_reason" required maxlength="240"
+               placeholder="Reason to pin despite warnings"
+               style="width:100%;padding:0.35rem 0.5rem;border:none;border-radius:6px;background:var(--surface-1,#14171c);color:inherit;font-size:0.76rem;">
+        {% endif %}
+        <button type="submit"
+                style="padding:0.38rem 0.65rem;border:none;border-radius:8px;background:var(--surface-3,rgba(255,255,255,0.08));color:inherit;cursor:pointer;font-weight:600;text-align:center;">
+          Pin as Known-Good Baseline
+        </button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
+
   <div class="wb-findings-head">
     <span class="wb-section-label">Findings</span>
     <span class="mono dim">

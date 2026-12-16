@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod charts;
 pub mod handlers;
 pub mod inspector;
+pub mod profiles;
 pub mod public_id;
 pub mod realtime;
 pub mod routes;
@@ -38,9 +39,16 @@ fn web_routes(route: &mut Router) {
     route.get(web::HOME, handlers::home);
     route.get(web::VEHICLES, handlers::vehicles_index);
     route.post(web::VEHICLES, handlers::vehicles_store);
+    route.get(web::VEHICLE_SHOW, profiles::vehicle_show);
+    route.post(web::VEHICLE_PROFILE, profiles::vehicle_profile_store);
     route.get(web::SESSIONS_NEW, handlers::sessions_new);
     route.post(web::SESSIONS, handlers::sessions_store);
     route.get(web::SESSION_SHOW, handlers::sessions_show);
+    route.post(web::SESSION_BASELINE, profiles::session_pin_baseline);
+    route.get(
+        web::SESSION_COMPARE_BASELINE,
+        profiles::session_compare_baseline,
+    );
     route.get(web::SESSION_SERIES, handlers::sessions_series);
     route.get(web::SESSION_BINS, handlers::sessions_bins);
     route.get(web::SESSION_SIDEBAR, handlers::sessions_sidebar);

@@ -40,6 +40,18 @@ pub fn new_report_id() -> String {
     generate()
 }
 
+/// Generates a 12-character `PlanetScale`-spec `NanoID` for a vehicle build profile.
+#[must_use]
+pub fn new_build_profile_id() -> String {
+    generate()
+}
+
+/// Generates a 12-character `PlanetScale`-spec `NanoID` for a pinned vehicle baseline.
+#[must_use]
+pub fn new_baseline_id() -> String {
+    generate()
+}
+
 /// Returns `true` if `id` is a valid 12-character lowercase alphanumeric `NanoID`.
 #[must_use]
 pub fn is_valid(id: &str) -> bool {
