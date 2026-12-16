@@ -589,6 +589,7 @@ async fn render_vehicle_show(
         notes: vehicle.notes.clone(),
     };
     let presets = archetype_presets();
+    let data_pack_specs = crate::plugins::load_enabled_data_pack_vehicle_specs().await?;
 
     Ok(view(
         views::VEHICLES_SHOW,
@@ -599,6 +600,7 @@ async fn render_vehicle_show(
             baseline => baseline,
             sessions => sessions,
             presets => presets,
+            data_pack_specs => data_pack_specs,
             error => error,
         },
     ))
@@ -632,7 +634,16 @@ pub async fn vehicle_profile_store(
     let form = request.parse::<BuildProfileFormInput>()?;
 
     let preset_key = trim_opt(form.preset_key);
-    let profile = if let Some(ref key) = preset_key
+    let data_pack_match = if let Some(ref key) = preset_key
+        && form.label.as_deref().is_none_or(|s| s.trim().is_empty())
+    {
+        crate::plugins::find_data_pack_vehicle_spec(key).await?
+    } else {
+        None
+    };
+    let profile = if let Some(dp) = data_pack_match {
+        dp
+    } else if let Some(ref key) = preset_key
         && let Some(preset) = find_archetype_preset(key)
         && form.label.as_deref().is_none_or(|s| s.trim().is_empty())
     {

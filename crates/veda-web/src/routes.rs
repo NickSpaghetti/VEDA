@@ -117,6 +117,10 @@ pub mod web {
     pub const SETTINGS_PLUGIN_SECRET: &str = "/settings/plugins/{plugin_id}/secret";
     /// Clear a stored encrypted plugin API key.
     pub const SETTINGS_PLUGIN_SECRET_CLEAR: &str = "/settings/plugins/{plugin_id}/secret/clear";
+    /// Install a Tier-1 declarative TOML Data Pack via multipart upload.
+    pub const SETTINGS_PLUGIN_INSTALL_PACK: &str = "/settings/plugins/install-pack";
+    /// Uninstall a user-installed BYOP plugin or Data Pack.
+    pub const SETTINGS_PLUGIN_UNINSTALL: &str = "/settings/plugins/{plugin_id}/uninstall";
     /// Application settings redirect after save.
     pub const SETTINGS_SAVED: &str = "/settings?saved=1";
     /// Diagnostic guides & sensor glossary route.

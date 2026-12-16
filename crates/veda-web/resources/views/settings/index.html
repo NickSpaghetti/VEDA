@@ -285,6 +285,18 @@
         <p>Manage built-in and Bring-Your-Own plugins. API keys are encrypted at rest with ChaCha20-Poly1305 and never returned in plaintext. Host per-plugin WASM memory ceiling: <span class="mono">{{ host_wasm_max_mem_mb }} MiB</span>.</p>
       </div>
 
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+        <div class="set-row-info">
+          <span class="set-row-title">Import BYOD Data Pack (.toml)</span>
+          <span class="set-row-desc">Bring Your Own Data: upload a Tier-1 declarative TOML pack for vehicle build specs or manufacturer OEM trouble codes that VEDA cannot bundle under MIT. Zero executable code, validated by schema and optional SHA-256 checksum.</span>
+        </div>
+        <form method="post" action="/settings/plugins/install-pack" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+          <input type="file" name="pack_file" accept=".toml,text/plain" required style="flex:1;min-width:200px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
+          <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" style="flex:1;min-width:200px;margin:0;padding:0.42rem 0.65rem;font-size:0.78rem;">
+          <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.78rem;white-space:nowrap;">Validate &amp; Install Pack</button>
+        </form>
+      </div>
+
       {% for p in plugin_cards %}
       <div class="set-row" style="flex-direction:column;align-items:stretch;gap:10px;" data-setting-item="plugin {{ p.name | lower }} {{ p.tier_label | lower }} {{ p.description | lower }}">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:wrap;">
@@ -304,6 +316,9 @@
               {% else %}
               <span class="set-badge mono">Zero-Key</span>
               {% endif %}
+              {% if p.sha256_short %}
+              <span class="set-badge mono">sha256 {{ p.sha256_short }}</span>
+              {% endif %}
             </div>
             <span class="set-row-desc" style="margin-top:4px;">{{ p.description }}</span>
             <div class="set-privacy" style="display:flex;gap:12px;flex-wrap:wrap;margin-top:4px;">
@@ -313,11 +328,20 @@
             </div>
           </div>
 
-          <form method="post" action="/settings/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
-            <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;{% if not p.enabled %}opacity:0.72;{% endif %}" {% if p.requires_api_key and not p.saved_key_hint and not p.enabled %}disabled title="Save an API key before enabling"{% endif %}>
-              {% if p.enabled %}Enabled{% else %}Enable{% endif %}
-            </button>
-          </form>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <form method="post" action="/settings/plugins/{{ p.plugin_id }}/toggle" style="margin:0;">
+              <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;{% if not p.enabled %}opacity:0.72;{% endif %}" {% if p.requires_api_key and not p.saved_key_hint and not p.enabled %}disabled title="Save an API key before enabling"{% endif %}>
+                {% if p.enabled %}Enabled{% else %}Enable{% endif %}
+              </button>
+            </form>
+            {% if p.is_removable %}
+            <form method="post" action="/settings/plugins/{{ p.plugin_id }}/uninstall" style="margin:0;">
+              <button type="submit" style="border:none;border-radius:7px;padding:0.42rem 0.7rem;background:var(--island,#181b20);color:var(--text-2);cursor:pointer;font-size:0.78rem;">
+                Uninstall
+              </button>
+            </form>
+            {% endif %}
+          </div>
         </div>
 
         {% if p.secret_key_name %}
