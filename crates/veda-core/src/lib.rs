@@ -70,6 +70,7 @@ pub mod build_profile;
 pub mod channel;
 pub mod contracts;
 pub mod csv;
+pub mod data_pack;
 pub mod dtc;
 pub mod error;
 pub mod export_csv;

@@ -5,11 +5,17 @@
 
 use laravel::axum::extract::Path as RoutePath;
 use laravel::db::{self, FromRow, Values, col};
-use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode};
+use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode, UploadedFile};
+use laravel::validation::Valid;
 use serde::Serialize;
+use veda_core::build_profile::VehicleBuildProfile;
+use veda_core::data_pack::{
+    DataPack, MAX_DATA_PACK_BYTES, OemDtcPackEntry, data_pack_sha256, parse_data_pack_toml,
+};
 use veda_core::plugin::{DEFAULT_WASM_MAX_MEM_MB, PluginManifest, builtin_plugin_manifests};
 
-use crate::handlers::current_timestamp_string;
+use crate::blobs::BlobStore;
+use crate::handlers::{current_timestamp_string, lookup_blob_sha256, upsert_blob_record};
 use crate::public_id;
 use crate::schema::{installed_plugins, plugin_config_values};
 use crate::secrets::{decrypt_secret, encrypt_secret};
@@ -21,7 +27,32 @@ pub const ENV_WASM_MAX_MEM_MB: &str = "VEDA_WASM_MAX_MEM_MB";
 struct InstalledPluginRow {
     id: i64,
     plugin_id: String,
+    source_type: String,
+    sha256: Option<String>,
+    pack_blob_id: Option<i64>,
     enabled: i64,
+}
+
+/// Multipart form payload for `POST /settings/plugins/install-pack`.
+#[laravel::input]
+#[validate(anyone)]
+#[derive(Debug)]
+pub struct InstallPackInput {
+    pack_file: Option<UploadedFile>,
+    expected_sha256: Option<String>,
+}
+
+/// View model for a vehicle spec preset loaded from an enabled Tier-1 Data Pack.
+#[derive(Debug, Clone, Serialize)]
+pub struct DataPackVehicleSpecView {
+    /// Full preset key (`"{pack_id}/{spec_key}"`).
+    pub key: String,
+    /// Display name of the vehicle spec.
+    pub name: String,
+    /// Plain English summary.
+    pub summary: String,
+    /// Originating Data Pack display name.
+    pub pack_name: String,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -91,6 +122,10 @@ pub struct PluginDashboardCard {
     pub max_memory_mb: u16,
     /// Whether the requested memory cap exceeds the host's configured ceiling.
     pub exceeds_host_memory_cap: bool,
+    /// Whether this plugin was installed via BYOP and can be uninstalled.
+    pub is_removable: bool,
+    /// Short verified SHA-256 prefix for BYOP Data Packs.
+    pub sha256_short: Option<String>,
 }
 
 /// Computes the canonical environment variable name for a plugin config key,
@@ -222,6 +257,10 @@ fn build_capabilities_summary(m: &PluginManifest) -> Vec<String> {
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if querying plugin tables fails.
+#[expect(
+    clippy::too_many_lines,
+    reason = "projects both built-in manifests and installed BYOP Data Packs into dashboard cards"
+)]
 pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboardCard>> {
     ensure_builtin_plugins_seeded().await?;
 
@@ -229,6 +268,9 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
         .select([
             installed_plugins::ID,
             installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .get::<InstalledPluginRow>()
@@ -284,10 +326,295 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             capabilities_summary: build_capabilities_summary(&m),
             max_memory_mb: req_mem,
             exceeds_host_memory_cap: req_mem > host_cap,
+            is_removable: false,
+            sha256_short: None,
         });
     }
 
+    // Append user-installed BYOP Tier-1 TOML Data Packs.
+    let store = BlobStore::from_env();
+    for r in rows
+        .iter()
+        .filter(|r| r.source_type != "builtin" && r.pack_blob_id.is_some())
+    {
+        if let Some(blob_id) = r.pack_blob_id
+            && let Ok(sha) = lookup_blob_sha256(blob_id).await
+            && let Ok(bytes) = store.get(&sha)
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Ok(pack) = parse_data_pack_toml(text)
+        {
+            let m = &pack.manifest;
+            let mut caps = build_capabilities_summary(m);
+            if !pack.vehicle_specs.is_empty() {
+                caps.push(format!("Vehicle specs: {}", pack.vehicle_specs.len()));
+            }
+            if !pack.oem_dtcs.is_empty() {
+                caps.push(format!("OEM codes: {}", pack.oem_dtcs.len()));
+            }
+            let req_mem = m.requested_memory_mb();
+            cards.push(PluginDashboardCard {
+                plugin_id: m.id.clone(),
+                name: m.name.clone(),
+                version: m.version.clone(),
+                tier_label: m.tier.label().to_owned(),
+                target_labels: m.targets.iter().map(|t| t.label().to_owned()).collect(),
+                description: m.description.clone(),
+                enabled: r.enabled != 0,
+                requires_api_key: false,
+                secret_key_name: None,
+                secret_label: None,
+                secret_description: None,
+                saved_key_hint: None,
+                key_from_env: false,
+                secret_env_var: None,
+                capabilities_summary: caps,
+                max_memory_mb: req_mem,
+                exceeds_host_memory_cap: req_mem > host_cap,
+                is_removable: true,
+                sha256_short: r.sha256.as_deref().map(|h| h.chars().take(12).collect()),
+            });
+        }
+    }
+
     Ok(cards)
+}
+
+/// Loads all currently enabled Tier-1 TOML Data Packs from content-addressed blob storage.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+pub async fn load_enabled_data_packs() -> laravel::Result<Vec<DataPack>> {
+    let rows = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .filter(col(installed_plugins::ENABLED).eq(1_i64))
+        .get::<InstalledPluginRow>()
+        .await?;
+
+    let store = BlobStore::from_env();
+    let mut packs = Vec::new();
+    for r in rows {
+        if let Some(blob_id) = r.pack_blob_id
+            && let Ok(sha) = lookup_blob_sha256(blob_id).await
+            && let Ok(bytes) = store.get(&sha)
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Ok(pack) = parse_data_pack_toml(text)
+        {
+            packs.push(pack);
+        }
+    }
+    Ok(packs)
+}
+
+/// Returns 1-click vehicle build preset cards from all enabled Tier-1 Data Packs.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if loading enabled packs fails.
+pub async fn load_enabled_data_pack_vehicle_specs() -> laravel::Result<Vec<DataPackVehicleSpecView>>
+{
+    let packs = load_enabled_data_packs().await?;
+    let mut out = Vec::new();
+    for pack in packs {
+        for spec in pack.vehicle_specs {
+            out.push(DataPackVehicleSpecView {
+                key: format!("{}/{}", pack.manifest.id, spec.key),
+                name: spec.name,
+                summary: spec.summary,
+                pack_name: pack.manifest.name.clone(),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves a `"{pack_id}/{spec_key}"` key from enabled Tier-1 Data Packs into a
+/// validated [`VehicleBuildProfile`].
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if loading enabled packs fails.
+pub async fn find_data_pack_vehicle_spec(
+    full_key: &str,
+) -> laravel::Result<Option<VehicleBuildProfile>> {
+    let packs = load_enabled_data_packs().await?;
+    for pack in packs {
+        for spec in &pack.vehicle_specs {
+            if format!("{}/{}", pack.manifest.id, spec.key) == full_key {
+                return Ok(Some(
+                    spec.to_build_profile(&pack.manifest.id, &pack.manifest.version),
+                ));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Searches OEM trouble codes across all enabled Tier-1 Data Packs.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if loading enabled packs fails.
+pub async fn search_enabled_data_pack_dtcs(
+    query: &str,
+    limit: usize,
+) -> laravel::Result<Vec<OemDtcPackEntry>> {
+    let q = query.trim().to_ascii_lowercase();
+    let packs = load_enabled_data_packs().await?;
+    let mut out = Vec::new();
+    for pack in packs {
+        for dtc in pack.oem_dtcs {
+            let matches = q.is_empty()
+                || dtc.code.to_ascii_lowercase().contains(&q)
+                || dtc.make.to_ascii_lowercase().contains(&q)
+                || dtc.title_plain.to_ascii_lowercase().contains(&q)
+                || dtc.title_technical.to_ascii_lowercase().contains(&q);
+            if matches {
+                out.push(dtc);
+                if out.len() >= limit {
+                    return Ok(out);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Validates and installs a Tier-1 declarative TOML Data Pack via multipart upload
+/// (`POST /settings/plugins/install-pack`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if blob storage or database writes fail.
+pub async fn plugin_install_pack(
+    Valid(form): Valid<InstallPackInput>,
+) -> laravel::Result<Response> {
+    let Some(file) = form.pack_file else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Choose a .toml Data Pack file to install.",
+        )
+            .into_response());
+    };
+    let bytes = file.bytes().await?;
+    if bytes.is_empty() || bytes.len() > MAX_DATA_PACK_BYTES {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Data Pack file must be between 1 byte and 1 MiB.",
+        )
+            .into_response());
+    }
+    let actual_sha256 = data_pack_sha256(&bytes);
+    if let Some(expected) = form
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !expected.eq_ignore_ascii_case(&actual_sha256)
+    {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("SHA-256 checksum mismatch: expected {expected}, computed {actual_sha256}."),
+        )
+            .into_response());
+    }
+    let Ok(raw_text) = std::str::from_utf8(&bytes) else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Data Pack file must be valid UTF-8 TOML.",
+        )
+            .into_response());
+    };
+    let pack = match parse_data_pack_toml(raw_text) {
+        Ok(p) => p,
+        Err(msg) => {
+            return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
+        }
+    };
+    if find_manifest(&pack.manifest.id).is_some() {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Data Pack ID collides with a built-in VEDA plugin ID.",
+        )
+            .into_response());
+    }
+
+    let store = BlobStore::from_env();
+    let stored = store.put(&bytes)?;
+    let blob_id =
+        upsert_blob_record(&stored.sha256, stored.byte_size, &stored.relative_path).await?;
+
+    let now = current_timestamp_string();
+    let existing = db::table(installed_plugins::TABLE)
+        .select([installed_plugins::ID])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(pack.manifest.id.as_str()))
+        .first::<IdOnlyRow>()
+        .await?;
+
+    if let Some(ex) = existing {
+        let vals = Values::new()
+            .set(installed_plugins::NAME, pack.manifest.name)
+            .set(installed_plugins::VERSION, pack.manifest.version)
+            .set(installed_plugins::SHA256, actual_sha256)
+            .set(installed_plugins::PACK_BLOB_ID, blob_id)
+            .set(installed_plugins::ENABLED, 1_i64)
+            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
+            .set(installed_plugins::UPDATED_AT, now);
+        db::table(installed_plugins::TABLE)
+            .filter(col(installed_plugins::ID).eq(ex.id))
+            .update(vals)
+            .await?;
+    } else {
+        let req_mem = i64::from(pack.manifest.requested_memory_mb());
+        let vals = Values::new()
+            .set(installed_plugins::PUBLIC_ID, public_id::new_plugin_id())
+            .set(installed_plugins::PLUGIN_ID, pack.manifest.id)
+            .set(installed_plugins::NAME, pack.manifest.name)
+            .set(installed_plugins::VERSION, pack.manifest.version)
+            .set(installed_plugins::TIER, pack.manifest.tier.as_str())
+            .set(installed_plugins::SOURCE_TYPE, "local")
+            .set(installed_plugins::SHA256, actual_sha256)
+            .set(installed_plugins::PACK_BLOB_ID, blob_id)
+            .set(installed_plugins::MAX_MEMORY_MB, req_mem)
+            .set(installed_plugins::ENABLED, 1_i64)
+            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
+            .set(installed_plugins::CREATED_AT, now.clone())
+            .set(installed_plugins::UPDATED_AT, now);
+        let _ = db::table(installed_plugins::TABLE)
+            .insert_get_id(vals, installed_plugins::ID)
+            .await?;
+    }
+
+    Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
+}
+
+/// Uninstalls a user-installed BYOP Data Pack (`POST /settings/plugins/{plugin_id}/uninstall`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if deleting the plugin row fails.
+pub async fn plugin_uninstall(
+    RoutePath(plugin_id): RoutePath<String>,
+) -> laravel::Result<Response> {
+    if find_manifest(&plugin_id).is_some() {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Built-in plugins cannot be uninstalled; disable them instead.",
+        )
+            .into_response());
+    }
+    db::table(installed_plugins::TABLE)
+        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
+        .delete()
+        .await?;
+    Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
 /// Loads and decrypts a stored plugin secret at runtime (never exposed to templates).
@@ -337,13 +664,14 @@ pub async fn load_decrypted_plugin_secret(
 /// Returns a [`laravel::Error`] if database reads or writes fail.
 pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
-    let Some(manifest) = find_manifest(&plugin_id) else {
-        return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
-    };
+    let manifest = find_manifest(&plugin_id);
     let Some(row) = db::table(installed_plugins::TABLE)
         .select([
             installed_plugins::ID,
             installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
@@ -355,8 +683,9 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
 
     let want_enable = row.enabled == 0;
     if want_enable
-        && manifest.requires_api_key()
-        && let Some(sec) = manifest.primary_secret_field()
+        && let Some(ref m) = manifest
+        && m.requires_api_key()
+        && let Some(sec) = m.primary_secret_field()
     {
         let has_db_key = db::table(plugin_config_values::TABLE)
             .select([plugin_config_values::ID])

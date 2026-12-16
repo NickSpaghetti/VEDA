@@ -1135,10 +1135,30 @@ pub async fn guide_sensor(Query(query): Query<GuideSensorQuery>) -> Response {
     }
 }
 
-/// Returns matching generic OBD-II catalog entries for Workbench autocomplete
-/// (`GET /dtc/suggest?q=lean`).
+/// Returns matching generic OBD-II and enabled Tier-1 OEM Data Pack catalog
+/// entries for Workbench autocomplete (`GET /dtc/suggest?q=lean`).
 pub async fn dtc_suggest(Query(query): Query<DtcSuggestQuery>) -> Response {
-    let items = veda_core::dtc::search_dtc_catalog(query.q.as_deref().unwrap_or_default(), 8);
+    let q = query.q.as_deref().unwrap_or_default();
+    let mut items: Vec<serde_json::Value> = veda_core::dtc::search_dtc_catalog(q, 8)
+        .into_iter()
+        .filter_map(|item| serde_json::to_value(item).ok())
+        .collect();
+    if let Ok(extra) = crate::plugins::search_enabled_data_pack_dtcs(q, 8).await {
+        for dtc in extra {
+            if items.len() >= 12 {
+                break;
+            }
+            items.push(serde_json::json!({
+                "code": dtc.code,
+                "title_plain": dtc.title_plain,
+                "title_technical": dtc.title_technical,
+                "summary_plain": dtc.summary_plain,
+                "summary_technical": dtc.summary_technical,
+                "make": dtc.make,
+                "source": "data_pack",
+            }));
+        }
+    }
     json_response(StatusCode::OK, &serde_json::json!({ "items": items }))
 }
 
@@ -1849,7 +1869,7 @@ async fn load_vehicle_views() -> laravel::Result<Vec<VehicleView>> {
         .collect())
 }
 
-async fn upsert_blob_record(
+pub(crate) async fn upsert_blob_record(
     sha256: &str,
     byte_size: u64,
     storage_path: &str,
@@ -1893,7 +1913,7 @@ async fn upsert_blob_record(
     }
 }
 
-async fn lookup_blob_sha256(blob_id: i64) -> laravel::Result<String> {
+pub(crate) async fn lookup_blob_sha256(blob_id: i64) -> laravel::Result<String> {
     let row = db::table(telemetry_blobs::TABLE)
         .select([telemetry_blobs::ID, telemetry_blobs::SHA256])
         .filter(col(telemetry_blobs::ID).eq(blob_id))

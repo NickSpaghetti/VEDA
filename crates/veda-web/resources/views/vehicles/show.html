@@ -23,6 +23,27 @@
     </div>
     {% endif %}
 
+    {% if data_pack_specs %}
+    <h2 style="margin:0 0 0.5rem;font-size:1rem;">Installed Data Pack Specs</h2>
+    <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem;">
+      One-click platform targets loaded from your enabled Tier-1 TOML Data Packs.
+    </p>
+    <div style="display:grid;gap:0.5rem;margin-bottom:1.1rem;">
+      {% for spec in data_pack_specs %}
+      <form method="post" action="/vehicles/{{ vehicle.public_id }}/profile" style="margin:0;">
+        <input type="hidden" name="preset_key" value="{{ spec.key }}">
+        <button type="submit" style="width:100%;text-align:left;padding:0.65rem 0.85rem;border:none;border-radius:10px;background:var(--surface-2,#1f2329);color:inherit;cursor:pointer;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="font-weight:600;font-size:0.88rem;color:var(--accent);">{{ spec.name }}</span>
+            <span class="mono muted" style="font-size:0.72rem;">{{ spec.pack_name }}</span>
+          </div>
+          <div class="muted" style="font-size:0.78rem;margin-top:0.15rem;">{{ spec.summary }}</div>
+        </button>
+      </form>
+      {% endfor %}
+    </div>
+    {% endif %}
+
     <h2 style="margin:0 0 0.5rem;font-size:1rem;">One-Click Build Presets</h2>
     <p class="muted" style="margin:0 0 0.75rem;font-size:0.84rem;">
       Pick the closest setup to skip manual entry. You can fine-tune any target below afterward.

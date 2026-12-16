@@ -86,6 +86,11 @@ fn web_routes(route: &mut Router) {
         web::SETTINGS_PLUGIN_SECRET_CLEAR,
         plugins::plugin_clear_secret,
     );
+    route.post(
+        web::SETTINGS_PLUGIN_INSTALL_PACK,
+        plugins::plugin_install_pack,
+    );
+    route.post(web::SETTINGS_PLUGIN_UNINSTALL, plugins::plugin_uninstall);
 }
 
 fn data_api_routes(route: &mut Router) {

@@ -216,3 +216,80 @@ fn cli_returns_nonzero_and_structured_error_on_missing_file()
     assert!(stderr.contains("\"code\":\"io_error\""));
     Ok(())
 }
+
+#[test]
+fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
+-> Result<(), Box<dyn std::error::Error>> {
+    // 1. Verify the committed example Tier-1 Data Pack.
+    let example_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("data-packs")
+        .join("foobar-motors.toml");
+    let ex_out = Command::new(veda_bin())
+        .args(["plugin", "verify", example_path.to_str().unwrap_or("")])
+        .output()?;
+    assert!(
+        ex_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&ex_out.stderr)
+    );
+    let ex_doc: serde_json::Value = serde_json::from_slice(&ex_out.stdout)?;
+    assert_eq!(ex_doc["valid"], true);
+    assert_eq!(ex_doc["plugin_id"], "foobar-motors-pack");
+    assert_eq!(ex_doc["vehicle_spec_count"], 1);
+    assert_eq!(ex_doc["oem_dtc_count"], 1);
+
+    // 2. Scaffold a fresh Data Pack + WASM manifest via `veda plugin init` and verify both.
+    let tmp_dir = std::env::temp_dir().join("veda_cli_plugin_test");
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir)?;
+
+    let pack_path = tmp_dir.join("my-custom-pack.toml");
+    let init_pack = Command::new(veda_bin())
+        .args([
+            "plugin",
+            "init",
+            "my-custom-pack",
+            "--tier",
+            "data-pack",
+            "--output",
+            pack_path.to_str().unwrap_or(""),
+        ])
+        .output()?;
+    assert!(init_pack.status.success());
+
+    let verify_pack = Command::new(veda_bin())
+        .args(["plugin", "verify", pack_path.to_str().unwrap_or("")])
+        .output()?;
+    assert!(verify_pack.status.success());
+    let vp_doc: serde_json::Value = serde_json::from_slice(&verify_pack.stdout)?;
+    assert_eq!(vp_doc["valid"], true);
+    assert_eq!(vp_doc["tier"], "data_pack");
+
+    let wasm_path = tmp_dir.join("veda-plugin.toml");
+    let init_wasm = Command::new(veda_bin())
+        .args([
+            "plugin",
+            "init",
+            "my-wasm-plugin",
+            "--tier",
+            "wasm",
+            "--output",
+            wasm_path.to_str().unwrap_or(""),
+        ])
+        .output()?;
+    assert!(init_wasm.status.success());
+
+    let verify_wasm = Command::new(veda_bin())
+        .args(["plugin", "verify", wasm_path.to_str().unwrap_or("")])
+        .output()?;
+    assert!(verify_wasm.status.success());
+    let wasm_doc: serde_json::Value = serde_json::from_slice(&verify_wasm.stdout)?;
+    assert_eq!(wasm_doc["valid"], true);
+    assert_eq!(wasm_doc["tier"], "wasm");
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    Ok(())
+}

@@ -3,6 +3,7 @@
 //! Command-line interface and MCP server entrypoint for VEDA.
 
 mod mcp;
+mod plugin;
 mod pull;
 
 use std::env;
@@ -152,6 +153,11 @@ enum Commands {
         #[command(subcommand)]
         action: ContractsAction,
     },
+    /// Scaffold and verify BYOP Data Packs and plugin manifests.
+    Plugin {
+        #[command(subcommand)]
+        action: plugin::PluginAction,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -221,6 +227,7 @@ fn main() -> ExitCode {
         Commands::Validate { session, report } => run_validate(&session, &report),
         Commands::Mcp { transport, bind } => run_mcp(transport, &bind),
         Commands::Contracts { action } => run_contracts(action),
+        Commands::Plugin { action } => plugin::run_plugin(action),
     }
 }
 

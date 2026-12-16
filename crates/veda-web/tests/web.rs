@@ -908,3 +908,130 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end BYOP Tier-1 Data Pack upload, SHA-256 check, vehicle spec apply, OEM DTC suggest, and uninstall"
+)]
+async fn tier1_byop_data_pack_install_vehicle_spec_and_oem_dtc_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    let pack_toml = r#"
+[manifest]
+id = "community-gdi-pack"
+name = "Community Turbo GDI Pack"
+version = "1.1.0"
+tier = "data_pack"
+targets = ["web", "cli", "tui", "mcp"]
+description = "Verified factory specs and OEM DTCs."
+
+[[vehicle_specs]]
+key = "rs-23-gdi"
+name = "2.3L Turbo GDI Factory Spec"
+summary = "Peak 160 kPa gauge boost, 6800 RPM redline."
+fuel_type = "gasoline"
+induction_type = "turbo"
+fueling_architecture = "gdi"
+target_boost_gauge_kpa = 160.0
+target_cruise_lambda = 1.00
+target_wot_lambda = 0.81
+target_frp_idle_kpa = 4500.0
+redline_rpm = 6800
+thermostat_open_c = 90.0
+
+[[oem_dtcs]]
+code = "P1450"
+make = "Example"
+title_plain = "Fuel tank vacuum cannot bleed down"
+title_technical = "Unable to Bleed Up Fuel Tank Vacuum"
+summary_plain = "Check fuel vapor purge valve."
+summary_technical = "Inspect EVAP purge solenoid."
+"#;
+    let valid_sha = veda_core::data_pack::data_pack_sha256(pack_toml.as_bytes());
+
+    // 1. Wrong SHA-256 checksum is rejected (422).
+    app.post(web::SETTINGS_PLUGIN_INSTALL_PACK)
+        .attach(
+            "pack_file",
+            Attachment::from_data(pack_toml.as_bytes().to_vec(), "pack.toml"),
+        )
+        .form([(
+            "expected_sha256",
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )])
+        .await
+        .assert_status(422);
+
+    // 2. Valid upload + matching SHA-256 installs and enables the pack.
+    app.post(web::SETTINGS_PLUGIN_INSTALL_PACK)
+        .attach(
+            "pack_file",
+            Attachment::from_data(pack_toml.as_bytes().to_vec(), "pack.toml"),
+        )
+        .form([("expected_sha256", valid_sha.as_str())])
+        .await
+        .assert_redirect();
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("Community Turbo GDI Pack")
+        .assert_see("Vehicle specs: 1")
+        .assert_see("OEM codes: 1");
+
+    // 3. Vehicle spec appears on /vehicles/{id} and applies in one click.
+    app.post(web::VEHICLES)
+        .form([("name", "Pack Test Car"), ("protocol", "obd2")])
+        .await
+        .assert_redirect();
+    let list_html = app.get(web::VEHICLES).await.assert_ok().text();
+    let vehicle_id = list_html
+        .split("/vehicles/")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("");
+    assert!(public_id::is_valid(vehicle_id));
+
+    let show_url = format!("/vehicles/{vehicle_id}");
+    app.get(&show_url)
+        .await
+        .assert_ok()
+        .assert_see("Installed Data Pack Specs")
+        .assert_see("2.3L Turbo GDI Factory Spec");
+
+    app.post(format!("/vehicles/{vehicle_id}/profile"))
+        .form([("preset_key", "community-gdi-pack/rs-23-gdi")])
+        .await
+        .assert_redirect();
+
+    app.get(&show_url)
+        .await
+        .assert_ok()
+        .assert_see("2.3L Turbo GDI Factory Spec")
+        .assert_see("6800");
+
+    // 4. OEM DTC P1450 merges into /dtc/suggest autocomplete.
+    let suggest: serde_json::Value = app
+        .get(format!("{}?q=P1450", web::DTC_SUGGEST))
+        .await
+        .assert_ok()
+        .json();
+    assert!(
+        suggest
+            .get("items")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|items| items
+                .iter()
+                .any(|item| item.get("code").and_then(serde_json::Value::as_str) == Some("P1450")))
+    );
+
+    // 5. Uninstalling removes the BYOP pack cleanly.
+    app.post("/settings/plugins/community-gdi-pack/uninstall")
+        .await
+        .assert_redirect();
+    let after_html = app.get(web::SETTINGS).await.assert_ok().text();
+    assert!(!after_html.contains("Community Turbo GDI Pack"));
+
+    Ok(())
+}

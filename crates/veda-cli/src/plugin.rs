@@ -1,0 +1,274 @@
+#![forbid(unsafe_code)]
+
+//! `veda plugin init` and `veda plugin verify` CLI subcommands for scaffolding
+//! and validating Tier-1 Data Packs and Tier-2 WASM plugin manifests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use clap::{Subcommand, ValueEnum};
+use serde::Serialize;
+use veda_core::data_pack::{data_pack_sha256, parse_data_pack_toml};
+use veda_core::plugin::parse_manifest_toml;
+
+/// Starter template tier for `veda plugin init`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum InitTier {
+    /// Tier-1 declarative TOML Data Pack (zero executable code).
+    DataPack,
+    /// Tier-2 sandboxed WebAssembly plugin manifest (`veda-plugin.toml`).
+    Wasm,
+}
+
+/// Subcommands under `veda plugin`.
+#[derive(Debug, Subcommand)]
+pub enum PluginAction {
+    /// Scaffold a valid starter Data Pack or WASM plugin manifest template.
+    Init {
+        /// Unique lowercase plugin slug (e.g. `my-platform-pack`).
+        id: String,
+        /// Plugin tier template (`data-pack` or `wasm`).
+        #[arg(long, value_enum, default_value_t = InitTier::DataPack)]
+        tier: InitTier,
+        /// Output file path (defaults to `<id>.toml` or `veda-plugin.toml`).
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
+    /// Validate a Data Pack or plugin manifest TOML file and print its SHA-256 digest.
+    Verify {
+        /// Path to the `.toml` Data Pack or `veda-plugin.toml` manifest file.
+        path: PathBuf,
+    },
+}
+
+#[derive(Debug, Serialize)]
+struct InitOutput<'a> {
+    plugin_id: &'a str,
+    tier: &'a str,
+    path: String,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+struct VerifyOutput<'a> {
+    valid: bool,
+    plugin_id: &'a str,
+    name: &'a str,
+    version: &'a str,
+    tier: &'a str,
+    vehicle_spec_count: usize,
+    oem_dtc_count: usize,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+struct PluginError<'a> {
+    code: &'a str,
+    error: String,
+}
+
+fn emit_json<T: Serialize>(value: &T) -> ExitCode {
+    match serde_json::to_string_pretty(value) {
+        Ok(s) => {
+            println!("{s}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("serialization failed: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn emit_err(code: &'static str, msg: String) -> ExitCode {
+    if let Ok(s) = serde_json::to_string_pretty(&PluginError { code, error: msg }) {
+        eprintln!("{s}");
+    }
+    ExitCode::FAILURE
+}
+
+fn valid_slug(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+fn render_data_pack_template(id: &str) -> String {
+    format!(
+        r#"# VEDA Tier-1 Declarative Data Pack
+# Verify before uploading to /settings#sec-plugins:
+#   veda plugin verify {id}.toml
+
+[manifest]
+id = "{id}"
+name = "{id} Pack"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web", "cli", "tui", "mcp"]
+description = "Custom vehicle build targets and OEM trouble codes."
+
+[manifest.capabilities]
+reads_masked_vin = false
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 1
+
+[[vehicle_specs]]
+key = "example-spec"
+name = "Example Build Spec"
+summary = "Replace these canonical SI targets with your platform values."
+fuel_type = "gasoline"
+fuel_octane_aki = 93
+ethanol_content_pct = 10.0
+induction_type = "turbo"
+fueling_architecture = "gdi"
+target_boost_gauge_kpa = 140.0
+target_cruise_lambda = 1.00
+target_wot_lambda = 0.82
+target_frp_idle_kpa = 4500.0
+target_frp_wot_kpa = 18000.0
+idle_rpm_target = 750
+redline_rpm = 6800
+thermostat_open_c = 90.0
+max_iat_c = 60.0
+
+[[oem_dtcs]]
+code = "P1450"
+make = "Example"
+title_plain = "Fuel tank vacuum cannot bleed down"
+title_technical = "Unable to Bleed Up Fuel Tank Vacuum"
+summary_plain = "Inspect the fuel vapor purge valve and canister vent solenoid."
+summary_technical = "Check EVAP purge solenoid stuck open or blocked canister vent."
+channels = ["evap", "ftp", "stft"]
+"#
+    )
+}
+
+fn render_wasm_manifest_template(id: &str) -> String {
+    format!(
+        r#"# VEDA Tier-2 Sandboxed WASM Plugin Manifest
+# Verify with:
+#   veda plugin verify veda-plugin.toml
+
+id = "{id}"
+name = "{id} Plugin"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "cli"]
+description = "Sandboxed WebAssembly plugin for VEDA."
+
+[capabilities]
+reads_masked_vin = true
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 8
+
+[[config_fields]]
+key = "api_key"
+label = "API Key"
+description = "Optional personal API key stored AEAD-encrypted at rest."
+kind = "secret"
+required = false
+"#
+    )
+}
+
+/// Dispatches `veda plugin init` and `veda plugin verify`.
+#[must_use]
+pub fn run_plugin(action: PluginAction) -> ExitCode {
+    match action {
+        PluginAction::Init { id, tier, output } => run_init(&id, tier, output.as_deref()),
+        PluginAction::Verify { path } => run_verify(&path),
+    }
+}
+
+fn run_init(id: &str, tier: InitTier, output: Option<&Path>) -> ExitCode {
+    if !valid_slug(id) {
+        return emit_err(
+            "validation_error",
+            "Plugin ID must be 1 to 64 lowercase ASCII letters, digits, hyphens, or underscores."
+                .to_owned(),
+        );
+    }
+    let (tier_str, default_name, body) = match tier {
+        InitTier::DataPack => (
+            "data_pack",
+            format!("{id}.toml"),
+            render_data_pack_template(id),
+        ),
+        InitTier::Wasm => (
+            "wasm",
+            "veda-plugin.toml".to_owned(),
+            render_wasm_manifest_template(id),
+        ),
+    };
+    let dest = output.map_or_else(|| PathBuf::from(&default_name), Path::to_path_buf);
+    if let Some(parent) = dest.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        return emit_err(
+            "io_error",
+            format!("Failed to create output directory: {e}"),
+        );
+    }
+    if let Err(e) = fs::write(&dest, body.as_bytes()) {
+        return emit_err("io_error", format!("Failed to write template: {e}"));
+    }
+    let sha256 = data_pack_sha256(body.as_bytes());
+    emit_json(&InitOutput {
+        plugin_id: id,
+        tier: tier_str,
+        path: dest.display().to_string(),
+        sha256,
+    })
+}
+
+fn run_verify(path: &Path) -> ExitCode {
+    let bytes = match fs::read(path) {
+        Ok(b) => b,
+        Err(e) => {
+            return emit_err(
+                "io_error",
+                format!("Failed to read {}: {e}", path.display()),
+            );
+        }
+    };
+    let Ok(raw) = std::str::from_utf8(&bytes) else {
+        return emit_err("parse_error", "File must be valid UTF-8 TOML.".to_owned());
+    };
+    let sha256 = data_pack_sha256(&bytes);
+
+    if raw.contains("[manifest]") {
+        match parse_data_pack_toml(raw) {
+            Ok(pack) => emit_json(&VerifyOutput {
+                valid: true,
+                plugin_id: &pack.manifest.id,
+                name: &pack.manifest.name,
+                version: &pack.manifest.version,
+                tier: pack.manifest.tier.as_str(),
+                vehicle_spec_count: pack.vehicle_specs.len(),
+                oem_dtc_count: pack.oem_dtcs.len(),
+                sha256,
+            }),
+            Err(msg) => emit_err("validation_error", msg),
+        }
+    } else {
+        match parse_manifest_toml(raw) {
+            Ok(m) => emit_json(&VerifyOutput {
+                valid: true,
+                plugin_id: &m.id,
+                name: &m.name,
+                version: &m.version,
+                tier: m.tier.as_str(),
+                vehicle_spec_count: 0,
+                oem_dtc_count: 0,
+                sha256,
+            }),
+            Err(msg) => emit_err("validation_error", msg),
+        }
+    }
+}
