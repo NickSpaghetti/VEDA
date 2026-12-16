@@ -75,6 +75,39 @@
     <p class="wb-summary-text">{{ summary_text }}</p>
   </div>
 
+  {% if health_checks and health_checks | length > 0 %}
+  <div class="wb-findings-head" style="margin-top:0.75rem;">
+    <span class="wb-section-label">First-Look Health</span>
+    <span class="mono dim">{{ health_checks | length }} checks</span>
+  </div>
+  <div class="wb-findings-list" id="wb-health-list" style="margin-bottom:0.75rem;">
+    {% for hc in health_checks %}
+    <button
+      type="button"
+      class="wb-finding"
+      data-health-channels='{{ hc.jump_channel_ids | tojson }}'
+      data-health-start="{% if hc.start_frame is not none %}{{ hc.start_frame }}{% endif %}"
+      data-health-end="{% if hc.end_frame is not none %}{{ hc.end_frame }}{% endif %}"
+      onclick="window.vedaWorkbench && window.vedaWorkbench.jumpToHealthCheck(this)"
+      style="text-align:left;"
+    >
+      <div class="wb-finding-head">
+        <span class="wb-finding-title" style="display:inline-flex;align-items:center;gap:0.4rem;">
+          <span class="wb-status-dot is-{{ hc.ui_code }}" aria-hidden="true"></span>
+          {% if register == "plain" %}{{ hc.title_plain }}{% else %}{{ hc.title_technical }}{% endif %}
+        </span>
+        <span class="mono wb-finding-metric">
+          {% if register == "plain" %}{{ hc.metric_plain }}{% else %}{{ hc.metric_technical }}{% endif %}
+        </span>
+      </div>
+      <div class="wb-finding-detail">
+        {% if register == "plain" %}{{ hc.detail_plain }}{% else %}{{ hc.detail_technical }}{% endif %}
+      </div>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   <div class="wb-findings-head">
     <span class="wb-section-label">Findings</span>
     <span class="mono dim">

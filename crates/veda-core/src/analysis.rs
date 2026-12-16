@@ -87,6 +87,8 @@ pub enum CanonicalChannel {
     IntakeAirTemp,
     /// Ambient air temperature (`degC`).
     AmbientAirTemp,
+    /// Control module / battery charging system voltage (`V`).
+    BatteryVoltage,
 }
 
 /// Key-on engine-off (`RPM == 0`) parity check between two physical sensors.
@@ -353,6 +355,13 @@ fn matches_role(raw_label: &str, role: CanonicalChannel) -> bool {
         CanonicalChannel::IntakeAirTemp => lower == "iat" || lower.contains("intake air temp"),
         CanonicalChannel::AmbientAirTemp => {
             lower.contains("ambient air temp") || lower.contains("ambient temp")
+        }
+        CanonicalChannel::BatteryVoltage => {
+            lower == "voltage"
+                || lower == "vpwr"
+                || lower.contains("battery volt")
+                || lower.contains("module volt")
+                || lower.contains("system volt")
         }
     }
 }

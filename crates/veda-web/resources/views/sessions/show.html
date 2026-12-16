@@ -1758,10 +1758,10 @@
               ctx.rect(left, top, width, height);
               ctx.clip();
 
-              // Subtle neutral normal operating spec band (-5%..+5% on Fuel Trim lanes).
-              if (state.specBands && (lane.id === "total_trim" || (lane.unit === "%" && lane.label.toLowerCase().includes("trim")))) {
-                const yHi = u.valToPos(5, "y", true);
-                const yLo = u.valToPos(-5, "y", true);
+              // Subtle universal normal operating spec band (Fuel Trim +/-5%, Voltage 12.6-14.8V, ECT 82-105C).
+              if (state.specBands && lane.band) {
+                const yHi = u.valToPos(lane.band.max, "y", true);
+                const yLo = u.valToPos(lane.band.min, "y", true);
                 const topY = Math.max(top, Math.min(yHi, yLo));
                 const botY = Math.min(top + height, Math.max(yHi, yLo));
                 if (botY > topY) {
@@ -2415,6 +2415,44 @@
       state.selectedWindow = { startFrame, endFrame };
       state.viewStart = Math.max(0, startFrame - 2);
       state.viewEnd = endFrame + 2;
+      fetchSeries();
+    },
+    jumpToHealthCheck(btn) {
+      if (!btn) return;
+      let channels = [];
+      try {
+        channels = JSON.parse(btn.dataset.healthChannels || "[]");
+      } catch (_) {}
+      if (Array.isArray(channels) && channels.length > 0) {
+        state.selectedChannels = channels.slice(0, 4);
+        const chList = document.getElementById("wb-channel-list");
+        if (chList) {
+          const active = new Set(state.selectedChannels);
+          chList.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+            cb.checked = active.has(cb.value);
+          });
+        }
+      }
+      const rawStart = btn.dataset.healthStart;
+      const rawEnd = btn.dataset.healthEnd;
+      const hasWindow =
+        rawStart !== undefined && rawStart !== "" && rawEnd !== undefined && rawEnd !== "";
+      if (channels.length === 0 && !hasWindow) {
+        return;
+      }
+      if (hasWindow) {
+        const s = Number(rawStart);
+        const e = Number(rawEnd);
+        if (Number.isFinite(s) && Number.isFinite(e)) {
+          state.selectedWindow = { startFrame: s, endFrame: e };
+          state.viewStart = Math.max(0, s - 2);
+          state.viewEnd = e + 2;
+        }
+      } else {
+        state.selectedWindow = null;
+        state.viewStart = null;
+        state.viewEnd = null;
+      }
       fetchSeries();
     },
     copyShareLink(btn) {

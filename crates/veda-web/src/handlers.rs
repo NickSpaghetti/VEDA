@@ -1054,6 +1054,7 @@ async fn render_workbench_view(
         .iter()
         .map(|f| f.code().to_owned())
         .collect();
+    let health_checks = veda_core::health::evaluate_first_look_health(&session, &analysis);
 
     Ok(view(
         views::SESSIONS_SHOW,
@@ -1063,6 +1064,7 @@ async fn render_workbench_view(
             summary_text => summary_text,
             baro_label => baro_label,
             highlights => highlights,
+            health_checks => health_checks,
             channels => channels,
             bins_mode => default_axis.as_str(),
             bins_title => bins_title,
@@ -1291,6 +1293,7 @@ async fn render_sidebar_fragment(
         .koeo_map_baro
         .as_ref()
         .map(|p| format!("Baro {:.0} kPa", p.reference_mean));
+    let health_checks = veda_core::health::evaluate_first_look_health(session, analysis);
 
     Ok(view(
         views::SESSIONS_SIDEBAR,
@@ -1301,6 +1304,7 @@ async fn render_sidebar_fragment(
             summary_text => summary_text,
             baro_label => baro_label,
             highlights => highlights,
+            health_checks => health_checks,
             channels => channels,
             bins_mode => default_axis.as_str(),
             bins_title => bins_title,
