@@ -531,8 +531,8 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
     app.get(web::SETTINGS)
         .await
         .assert_ok()
-        .assert_see("Plugins &amp; Add-ons")
-        .assert_see("NHTSA vPIC Partial-VIN Enricher");
+        .assert_see("Plugins Dashboard")
+        .assert_see("NHTSA vPIC VIN Enricher");
 
     app.post(web::SETTINGS)
         .form([
@@ -847,6 +847,64 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
     .assert_see("Compare to Known-Good Baseline")
     .assert_see("Healthy Baseline")
     .assert_see("Closed-loop fuel balance");
+
+    Ok(())
+}
+
+#[laravel::test(app = test_app)]
+async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
+    app: Application,
+) -> laravel::Result<()> {
+    // 1. /settings renders Plugins Dashboard with Zero-Key and API Key Required badges.
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("Plugins Dashboard")
+        .assert_see("Zero-Key")
+        .assert_see("API Key Required");
+
+    // 2. Enabling a key-required plugin without a key is rejected (422).
+    app.post("/settings/plugins/auto-dev-vin/toggle")
+        .await
+        .assert_status(422);
+
+    // 3. Save an API key -> stored AEAD encrypted at rest, never echoed in HTML.
+    let secret = "demo-plugin-token-9988";
+    app.post("/settings/plugins/auto-dev-vin/secret")
+        .form([("config_key", "api_key"), ("secret_value", secret)])
+        .await
+        .assert_redirect();
+
+    let html = app.get(web::SETTINGS).await.assert_ok().text();
+    assert!(html.contains("Key Saved (••••9988)"));
+    assert!(
+        !html.contains(secret),
+        "plaintext API key must never appear in rendered HTML"
+    );
+
+    // Verify decryption round-trip via vault helper.
+    let decrypted =
+        veda_web::plugins::load_decrypted_plugin_secret("auto-dev-vin", "api_key").await?;
+    assert_eq!(decrypted.as_deref(), Some(secret));
+
+    // 4. Now enabling auto-dev-vin succeeds.
+    app.post("/settings/plugins/auto-dev-vin/toggle")
+        .await
+        .assert_redirect();
+
+    // 5. Clearing the key removes the secret and disables the plugin.
+    app.post("/settings/plugins/auto-dev-vin/secret/clear")
+        .form([("config_key", "api_key")])
+        .await
+        .assert_redirect();
+
+    let cleared =
+        veda_web::plugins::load_decrypted_plugin_secret("auto-dev-vin", "api_key").await?;
+    assert_eq!(cleared, None);
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("API Key Required");
 
     Ok(())
 }

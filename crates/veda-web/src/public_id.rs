@@ -52,6 +52,12 @@ pub fn new_baseline_id() -> String {
     generate()
 }
 
+/// Generates a 12-character `PlanetScale`-spec `NanoID` for an installed plugin row.
+#[must_use]
+pub fn new_plugin_id() -> String {
+    generate()
+}
+
 /// Returns `true` if `id` is a valid 12-character lowercase alphanumeric `NanoID`.
 #[must_use]
 pub fn is_valid(id: &str) -> bool {

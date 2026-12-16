@@ -424,34 +424,15 @@ pub fn run_vin_enricher_plugins(
 /// Returns a [`laravel::Error`] if loading settings or rendering fails.
 pub async fn settings_index() -> laravel::Result<View> {
     let settings = load_settings().await?;
-    let plugins = vec![
-        PluginDescriptor {
-            id: PluginId::NhtsaVpic.as_str(),
-            name: "NHTSA vPIC Partial-VIN Enricher",
-            category: "VIN Enrichment",
-            description: "Enriches auto-detected vehicles with exact Model, Trim, Turbo/NA Aspiration, and Fuel Type from the US government public-domain vPIC API.",
-            privacy_note: "Opt-in network call to vpic.nhtsa.dot.gov. Sends only the masked 11-character prefix (check digit and 6-digit serial number are stripped before leaving your machine).",
-            setting_key: SettingKey::PluginNhtsaVpic.as_str(),
-            enabled: settings.plugin_nhtsa_vpic,
-            installed: true,
-        },
-        PluginDescriptor {
-            id: PluginId::OemDtcPacks.as_str(),
-            name: "Community OEM DTC Packs (P1xxx / B1xxx / C1xxx / U1xxx)",
-            category: "Diagnostic Packs",
-            description: "Import community CSV or JSON OEM fault-code packs keyed by Make and VIN WMI without bundling proprietary manuals in VEDA core.",
-            privacy_note: "100% local and offline. Packs stay on your machine.",
-            setting_key: SettingKey::PluginOemDtcPacks.as_str(),
-            enabled: false,
-            installed: false,
-        },
-    ];
+    let plugin_cards = crate::plugins::load_plugin_dashboard_cards().await?;
+    let host_wasm_max_mem_mb = crate::plugins::host_wasm_max_memory_mb();
 
     Ok(view(
         views::SETTINGS_INDEX,
         data! {
             settings => settings,
-            plugins => plugins,
+            plugin_cards => plugin_cards,
+            host_wasm_max_mem_mb => host_wasm_max_mem_mb,
         },
     ))
 }

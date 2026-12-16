@@ -39,3 +39,7 @@ e2e/playwright-report/
 
 # Tear property-based testing saved failure tapes
 .tear-failures/
+
+# Local environment files (never commit secrets)
+.env
+.env.local

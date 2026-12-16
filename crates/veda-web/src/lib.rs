@@ -12,11 +12,13 @@ pub mod blobs;
 pub mod charts;
 pub mod handlers;
 pub mod inspector;
+pub mod plugins;
 pub mod profiles;
 pub mod public_id;
 pub mod realtime;
 pub mod routes;
 pub mod schema;
+pub mod secrets;
 pub mod settings;
 pub mod telemetry;
 pub mod testing;
@@ -78,6 +80,12 @@ fn web_routes(route: &mut Router) {
     );
     route.get(web::SETTINGS, settings::settings_index);
     route.post(web::SETTINGS, settings::settings_update);
+    route.post(web::SETTINGS_PLUGIN_TOGGLE, plugins::plugin_toggle);
+    route.post(web::SETTINGS_PLUGIN_SECRET, plugins::plugin_save_secret);
+    route.post(
+        web::SETTINGS_PLUGIN_SECRET_CLEAR,
+        plugins::plugin_clear_secret,
+    );
 }
 
 fn data_api_routes(route: &mut Router) {

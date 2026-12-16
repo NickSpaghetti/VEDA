@@ -81,6 +81,7 @@ pub mod glossary;
 pub mod health;
 pub mod inspect;
 pub mod lttb;
+pub mod plugin;
 pub mod report;
 pub mod session;
 pub mod tc;

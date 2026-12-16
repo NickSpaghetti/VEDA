@@ -247,3 +247,63 @@ pub mod vehicle_baselines {
     /// Update timestamp column.
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }
+
+/// `installed_plugins` table schema constants (3NF).
+pub mod installed_plugins {
+    /// Table name.
+    pub const TABLE: &str = "installed_plugins";
+    /// Primary key column.
+    pub const ID: &str = super::ID;
+    /// 12-char `PlanetScale` `NanoID` public identifier.
+    pub const PUBLIC_ID: &str = super::PUBLIC_ID;
+    /// Unique lowercase plugin slug (e.g. `"nhtsa-vpic"`).
+    pub const PLUGIN_ID: &str = "plugin_id";
+    /// Human-readable display name.
+    pub const NAME: &str = "name";
+    /// Semantic version string.
+    pub const VERSION: &str = "version";
+    /// Tier enum (`builtin`, `data_pack`, `wasm`).
+    pub const TIER: &str = "tier";
+    /// Source type (`builtin`, `local`, `url`).
+    pub const SOURCE_TYPE: &str = "source_type";
+    /// Optional origin URL for BYOP URL installs.
+    pub const SOURCE_URL: &str = "source_url";
+    /// Optional SHA-256 digest of the installed pack/WASM binary.
+    pub const SHA256: &str = "sha256";
+    /// Requested memory ceiling in MiB.
+    pub const MAX_MEMORY_MB: &str = "max_memory_mb";
+    /// Enabled flag (`0` or `1`).
+    pub const ENABLED: &str = "enabled";
+    /// Timestamp when the user accepted the capability consent card.
+    pub const CONSENT_ACCEPTED_AT: &str = "consent_accepted_at";
+    /// Creation timestamp column.
+    pub const CREATED_AT: &str = super::CREATED_AT;
+    /// Update timestamp column.
+    pub const UPDATED_AT: &str = super::UPDATED_AT;
+}
+
+/// `plugin_config_values` table schema constants (3NF with DB-enforced secret isolation).
+pub mod plugin_config_values {
+    /// Table name.
+    pub const TABLE: &str = "plugin_config_values";
+    /// Primary key column.
+    pub const ID: &str = super::ID;
+    /// Foreign key to `installed_plugins.id`.
+    pub const INSTALLED_PLUGIN_ID: &str = "installed_plugin_id";
+    /// Lowercase `snake_case` config key.
+    pub const CONFIG_KEY: &str = "config_key";
+    /// Secret isolation flag (`0` = plain, `1` = AEAD encrypted).
+    pub const IS_SECRET: &str = "is_secret";
+    /// Plaintext config value (`NULL` when `is_secret = 1`).
+    pub const PLAIN_VALUE: &str = "plain_value";
+    /// Hex-encoded `ChaCha20-Poly1305` ciphertext (`NULL` when `is_secret = 0`).
+    pub const CIPHERTEXT_HEX: &str = "ciphertext_hex";
+    /// Hex-encoded 96-bit nonce (`NULL` when `is_secret = 0`).
+    pub const NONCE_HEX: &str = "nonce_hex";
+    /// Masked display hint (e.g. `"••••4f9a"`).
+    pub const KEY_HINT: &str = "key_hint";
+    /// Creation timestamp column.
+    pub const CREATED_AT: &str = super::CREATED_AT;
+    /// Update timestamp column.
+    pub const UPDATED_AT: &str = super::UPDATED_AT;
+}
