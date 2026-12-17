@@ -17,14 +17,16 @@
       <p class="tool-card-body">{{ block.text }}</p>
     {% elif block.kind == "stat" %}
       <div class="tool-card">
-        <div class="tool-card-head">
-          <span class="tool-label" style="margin:0;">{{ block.label }}</span>
-          <span class="tool-badge">{{ block.tone }}</span>
-        </div>
-        <div class="mono" style="font-size:1.05rem;font-weight:700;color:{% if block.tone == 'success' %}var(--c-lam){% elif block.tone == 'danger' %}#ff453a{% else %}var(--accent){% endif %};">{{ block.value }}</div>
+        <span class="tool-label" style="margin:0;">{{ block.label }}</span>
+        <div class="mono" style="font-size:1.05rem;font-weight:700;color:{% if block.tone == 'success' %}var(--c-lam){% elif block.tone == 'danger' %}#ff453a{% elif block.tone == 'neutral' %}var(--text){% else %}var(--accent){% endif %};">{{ block.value }}</div>
       </div>
     {% elif block.kind == "badge" %}
-      <div><span class="tool-badge">{{ block.label }}</span></div>
+      <div><span class="tool-badge" style="color:{% if block.tone == 'success' %}var(--c-lam){% elif block.tone == 'danger' %}#ff453a{% elif block.tone == 'neutral' %}var(--text-2){% else %}var(--accent){% endif %};">{{ block.label }}</span></div>
+    {% elif block.kind == "callout" %}
+      <div class="tool-card" style="background:var(--surface-2);">
+        <div class="tool-card-title" style="color:{% if block.tone == 'success' %}var(--c-lam){% elif block.tone == 'danger' %}#ff453a{% else %}var(--accent){% endif %};">{{ block.title }}</div>
+        <p class="tool-card-body">{{ block.text }}</p>
+      </div>
     {% elif block.kind == "key_value_list" %}
       <div class="tool-card">
         {% for entry in block.entries %}
@@ -68,6 +70,11 @@
       <div class="tool-calc-row">
         <label class="tool-label">{{ block.label }}</label>
         <input type="text" name="{{ block.name }}" value="{{ block.value }}" placeholder="{{ block.placeholder }}" class="mono tool-input">
+      </div>
+    {% elif block.kind == "number_input" %}
+      <div class="tool-calc-row">
+        <label class="tool-label">{{ block.label }}{% if block.unit %} ({{ block.unit }}){% endif %}</label>
+        <input type="number" name="{{ block.name }}" value="{{ block.value }}" {% if block.min %}min="{{ block.min }}"{% endif %} {% if block.max %}max="{{ block.max }}"{% endif %} {% if block.step %}step="{{ block.step }}"{% endif %} class="mono tool-input">
       </div>
     {% elif block.kind == "select" %}
       <div class="tool-calc-row">

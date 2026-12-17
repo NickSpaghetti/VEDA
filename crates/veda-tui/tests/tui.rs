@@ -637,3 +637,45 @@ accent = "#ff5500"
     let broken = ThemeConfig::parse_toml("theme = [unterminated");
     assert_eq!(Palette::resolve(&broken, None, None), Palette::apple_dark());
 }
+
+#[test]
+fn tui_ex_commands_verify_and_preview_wasm_plugins() -> Result<(), Box<dyn std::error::Error>> {
+    let (_name, session) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
+    let app = TestApp::new(120, 40);
+    let state = build_tui(&app, TuiState::new("sample_lsx9.tc".to_owned(), session));
+    let _ = app.render();
+
+    let e85_wasm = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins")
+        .join("foobar-e85-blend")
+        .join("foobar-e85-blend.wasm");
+
+    // 1. `:plugin-verify <path.wasm>` validates the packed WASM binary and opens the overlay.
+    app.press(":");
+    app.type_text(&format!("plugin-verify {}", e85_wasm.display()));
+    app.press("return");
+    assert!(state.borrow().plugin_overlay.is_some());
+    let verify_screen = app.render().text();
+    assert!(verify_screen.contains("foobar-e85-blend"));
+    assert!(verify_screen.contains("Valid WASM Plugin"));
+
+    app.press("escape");
+    assert!(state.borrow().plugin_overlay.is_none());
+
+    // 2. `:plugin <path.wasm>` runs render_panel in wasmi and previews plain text in the TUI.
+    app.press(":");
+    app.type_text(&format!("plugin {}", e85_wasm.display()));
+    app.press("return");
+    assert!(state.borrow().plugin_overlay.is_some());
+    let plugin_screen = app.render().text();
+    assert!(plugin_screen.contains("E85 Blend Advisor"));
+    assert!(plugin_screen.contains("Target Mix: E50"));
+
+    app.press("escape");
+    assert!(state.borrow().plugin_overlay.is_none());
+
+    Ok(())
+}

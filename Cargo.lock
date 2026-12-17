@@ -4420,7 +4420,16 @@ dependencies = [
  "sha2 0.10.9",
  "tear-pbt",
  "toml",
+ "veda-plugin-sdk",
  "wasmi",
+]
+
+[[package]]
+name = "veda-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4430,6 +4439,7 @@ dependencies = [
  "clap",
  "opentui",
  "serde",
+ "serde_json",
  "toml",
  "veda-core",
 ]

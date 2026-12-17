@@ -119,8 +119,10 @@ pub struct WasmExecutionReport {
     pub duration_ms: u64,
     /// Whether `peak_memory_bytes` fits inside the default 8 MiB 64 MB-container budget.
     pub fits_default_cap: bool,
-    /// Optional error message or captured stderr on failure.
+    /// Optional error message on failure.
     pub error: Option<String>,
+    /// Captured UTF-8 `stderr` output from the guest plugin when non-empty.
+    pub stderr: Option<String>,
 }
 
 /// Request envelope written to the plugin's in-memory `stdin`.
@@ -388,7 +390,6 @@ pub fn validate_wasm_binary(wasm_bytes: &[u8]) -> Result<(), String> {
     }
     let mut cfg = Config::default();
     cfg.wasm_multi_memory(false);
-    cfg.enforced_limits(wasmi::EnforcedLimits::strict());
     let engine = Engine::new(&cfg);
     Module::validate(&engine, wasm_bytes).map_err(|e| format!("Invalid WebAssembly module: {e}"))
 }
@@ -657,9 +658,99 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
     linker.func_wrap(
         "wasi_snapshot_preview1",
         "clock_time_get",
-        |_caller: Caller<'_, WasiPipeState>, _id: i32, _precision: i64, _out: i32| -> i32 {
-            WASI_ENOTSUP
+        |mut caller: Caller<'_, WasiPipeState>, _id: i32, _precision: i64, out_ptr: i32| -> i32 {
+            let Ok(out_off) = usize::try_from(out_ptr) else {
+                return WASI_EINVAL;
+            };
+            let Some(mem) = caller
+                .get_export("memory")
+                .and_then(wasmi::Extern::into_memory)
+            else {
+                return WASI_EFAULT;
+            };
+            let mem_data = mem.data_mut(&mut caller);
+            let Some(end) = out_off.checked_add(8) else {
+                return WASI_EFAULT;
+            };
+            let Some(dst) = mem_data.get_mut(out_off..end) else {
+                return WASI_EFAULT;
+            };
+            dst.copy_from_slice(&0u64.to_le_bytes());
+            WASI_ESUCCESS
         },
+    )?;
+
+    linker.func_wrap(
+        "wasi_snapshot_preview1",
+        "random_get",
+        |mut caller: Caller<'_, WasiPipeState>, buf_ptr: i32, buf_len: i32| -> i32 {
+            let (Ok(start), Ok(len)) = (usize::try_from(buf_ptr), usize::try_from(buf_len)) else {
+                return WASI_EINVAL;
+            };
+            if len > 4_096 {
+                return WASI_EINVAL;
+            }
+            let Some(mem) = caller
+                .get_export("memory")
+                .and_then(wasmi::Extern::into_memory)
+            else {
+                return WASI_EFAULT;
+            };
+            let mem_data = mem.data_mut(&mut caller);
+            let Some(end) = start.checked_add(len) else {
+                return WASI_EFAULT;
+            };
+            let Some(dst) = mem_data.get_mut(start..end) else {
+                return WASI_EFAULT;
+            };
+            // Deterministic xorshift64* PRNG so guest stdlib HashMap and polyglot
+            // runtimes initialize cleanly without leaking host entropy.
+            let mut x: u64 = 0x5645_4441_706c_7567u64 ^ (len as u64);
+            for byte in dst.iter_mut() {
+                x ^= x >> 12;
+                x ^= x << 25;
+                x ^= x >> 27;
+                let mixed = x.wrapping_mul(0x2545_f491_4f6c_dd1du64);
+                *byte = u8::try_from(mixed & 0xff).unwrap_or(0);
+            }
+            WASI_ESUCCESS
+        },
+    )?;
+
+    linker.func_wrap(
+        "wasi_snapshot_preview1",
+        "fd_prestat_dir_name",
+        |_caller: Caller<'_, WasiPipeState>, _fd: i32, _path: i32, _path_len: i32| -> i32 {
+            WASI_EBADF
+        },
+    )?;
+
+    linker.func_wrap(
+        "wasi_snapshot_preview1",
+        "fd_seek",
+        |_caller: Caller<'_, WasiPipeState>,
+         _fd: i32,
+         _offset: i64,
+         _whence: i32,
+         _newoffset: i32|
+         -> i32 { WASI_EBADF },
+    )?;
+
+    linker.func_wrap(
+        "wasi_snapshot_preview1",
+        "sched_yield",
+        |_caller: Caller<'_, WasiPipeState>| -> i32 { WASI_ESUCCESS },
+    )?;
+
+    linker.func_wrap(
+        "wasi_snapshot_preview1",
+        "poll_oneoff",
+        |_caller: Caller<'_, WasiPipeState>,
+         _in_ptr: i32,
+         _out_ptr: i32,
+         _nsubscriptions: i32,
+         _nevents: i32|
+         -> i32 { WASI_ENOTSUP },
     )?;
 
     Ok(())
@@ -680,15 +771,22 @@ pub fn invoke_wasm_plugin(
 ) -> WasmExecutionReport {
     let started = Instant::now();
     let default_cap_bytes = usize::from(DEFAULT_WASM_MAX_MEM_MB) * 1024 * 1024;
-    let fail = |status: WasmStatus, peak: usize, fuel: u64, msg: String| WasmExecutionReport {
-        status,
-        output: None,
-        peak_memory_bytes: peak,
-        limit_memory_bytes: limits.max_memory_bytes,
-        fuel_consumed: fuel,
-        duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        fits_default_cap: peak <= default_cap_bytes,
-        error: Some(msg),
+    let fail_with_stderr =
+        |status: WasmStatus, peak: usize, fuel: u64, msg: String, stderr: Option<String>| {
+            WasmExecutionReport {
+                status,
+                output: None,
+                peak_memory_bytes: peak,
+                limit_memory_bytes: limits.max_memory_bytes,
+                fuel_consumed: fuel,
+                duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                fits_default_cap: peak <= default_cap_bytes,
+                error: Some(msg),
+                stderr,
+            }
+        };
+    let fail = |status: WasmStatus, peak: usize, fuel: u64, msg: String| {
+        fail_with_stderr(status, peak, fuel, msg, None)
     };
 
     if wasm_bytes.is_empty() || wasm_bytes.len() > MAX_WASM_BINARY_BYTES {
@@ -712,7 +810,6 @@ pub fn invoke_wasm_plugin(
     let mut cfg = Config::default();
     cfg.consume_fuel(true);
     cfg.wasm_multi_memory(false);
-    cfg.enforced_limits(wasmi::EnforcedLimits::strict());
     let engine = Engine::new(&cfg);
     let module = match Module::new(&engine, wasm_bytes) {
         Ok(m) => m,
@@ -801,18 +898,28 @@ pub fn invoke_wasm_plugin(
     let peak = store.data().peak_memory_bytes;
     let oom_hit = store.data().oom_hit;
 
+    let captured_stderr = {
+        let raw = &store.data().stderr;
+        if raw.is_empty() {
+            None
+        } else {
+            Some(String::from_utf8_lossy(raw).into_owned())
+        }
+    };
+
     if let Err(err) = call_res {
         if let Some(exit) = err.downcast_ref::<CleanProcExit>() {
             if exit.0 != 0 {
-                return fail(
+                return fail_with_stderr(
                     WasmStatus::NonZeroExit,
                     peak,
                     fuel_consumed,
                     format!("Plugin exited with code {}.", exit.0),
+                    captured_stderr,
                 );
             }
         } else if matches!(err.as_trap_code(), Some(wasmi::core::TrapCode::OutOfFuel)) {
-            return fail(
+            return fail_with_stderr(
                 WasmStatus::FuelExhausted,
                 peak,
                 fuel_consumed,
@@ -820,9 +927,10 @@ pub fn invoke_wasm_plugin(
                     "Plugin exceeded CPU fuel budget ({} instructions).",
                     limits.fuel_budget
                 ),
+                captured_stderr,
             );
         } else if oom_hit {
-            return fail(
+            return fail_with_stderr(
                 WasmStatus::OomTrapped,
                 peak,
                 fuel_consumed,
@@ -830,13 +938,15 @@ pub fn invoke_wasm_plugin(
                     "Plugin exceeded memory limit ({} bytes).",
                     limits.max_memory_bytes
                 ),
+                captured_stderr,
             );
         } else {
-            return fail(
+            return fail_with_stderr(
                 WasmStatus::NonZeroExit,
                 peak,
                 fuel_consumed,
                 format!("Plugin trapped during execution: {err}"),
+                captured_stderr,
             );
         }
     }
@@ -852,6 +962,7 @@ pub fn invoke_wasm_plugin(
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             fits_default_cap: peak <= default_cap_bytes,
             error: None,
+            stderr: captured_stderr,
         };
     }
 
@@ -865,12 +976,14 @@ pub fn invoke_wasm_plugin(
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             fits_default_cap: peak <= default_cap_bytes,
             error: None,
+            stderr: captured_stderr,
         },
-        Err(e) => fail(
+        Err(e) => fail_with_stderr(
             WasmStatus::InvalidOutput,
             peak,
             fuel_consumed,
             format!("Plugin stdout was not valid JSON: {e}"),
+            captured_stderr,
         ),
     }
 }

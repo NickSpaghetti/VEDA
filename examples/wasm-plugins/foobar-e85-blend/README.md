@@ -1,43 +1,20 @@
-# FooBar E85 Blend Advisor (Example Tier-2 WASM UI Plugin)
+# FooBar E85 Blend Advisor (Rust `veda-plugin-sdk` Example)
 
-This example demonstrates how a single self-contained `.wasm` file can contribute:
+This example is a real, interactive Tier-2 WASM plugin written in zero-`unsafe` Rust using the standalone `veda-plugin-sdk` crate. It contributes:
 
-1. A **Right Tool Rail sidebar panel** (`[[ui_panels]]`)
+1. A **Right Tool Rail sidebar panel** (`[[ui_panels]]` with `icon = "fuel"`)
 2. A **Left Navigation Sidebar full page** (`[[ui_pages]]`)
 
-using the typed Rust fluent builder in `veda_core::plugin_ui::Panel` without hand-writing JSON, HTML, CSS, or any custom DSL.
+## Build and Pack
 
-## What a Plugin Author Writes in Rust
-
-```rust
-use veda_core::plugin_ui::{BadgeTone, Panel};
-
-pub fn render_panel() -> Panel {
-    Panel::new("E85 Blend Advisor")
-        .subtitle("Target E50 mix for a 12 gallon tank")
-        .stat("Target Mix", "E50", BadgeTone::Accent)
-        .text("Add 6.4 gallons of E85 and 5.6 gallons of 93 octane E10 pump gas.")
-        .divider()
-        .input("target_e", "Target Ethanol Percent", "50", "50")
-        .button("recalculate", "Recalculate Mix")
-        .table(
-            ["Fuel", "Gallons"],
-            vec![
-                vec!["E85 (85%)".to_owned(), "6.4".to_owned()],
-                vec!["Pump E10 (10%)".to_owned(), "5.6".to_owned()],
-            ],
-        )
-}
+```bash
+rustup target add wasm32-wasip1
+cargo build --release --target wasm32-wasip1
+veda plugin pack veda-plugin.toml target/wasm32-wasip1/release/foobar-e85-blend.wasm -o foobar-e85-blend.wasm
 ```
 
 ## Installing in VEDA
 
-1. Open **Settings -> Plugins -> Install Tier-2 WASM Plugin**.
-2. Upload `foobar-e85-blend.wasm` (the manifest is already embedded inside its `"veda_manifest"` custom section).
-3. Click the new **E85 Blend** icon in the Right Tool Rail or **E85 Blend Sheet** under **Plugins** in the Left Navigation Sidebar.
-
-## Packing Your Own `.wasm`
-
-```bash
-veda plugin pack --manifest veda-plugin.toml --wasm target/wasm32-wasip1/release/my_plugin.wasm --out my-plugin.wasm
-```
+1. Open **Settings -> Plugins -> Install BYOP WASM Plugin (.wasm)**.
+2. Upload `foobar-e85-blend.wasm` (its manifest is embedded inside the `"veda_manifest"` custom section).
+3. Click the **gas can** icon on the Right Tool Rail or **Plugins -> E85 Blend Sheet** in the Left Sidebar.
