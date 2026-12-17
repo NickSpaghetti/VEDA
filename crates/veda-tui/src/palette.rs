@@ -1,6 +1,6 @@
-//! Ghostty Apple System Colors palette and TOML theme configuration (`~/.config/veda/config.toml`).
+//! Ghostty Apple System Colors palette and TOML theme configuration.
 //!
-//! Defines plain `opentui::Color` values shared across all `veda-tui` screens
+//! Defines plain `opentui::Color` values loaded from `~/.config/veda/config.toml`
 //! with zero custom DSL parsers, zero regular expressions, and graceful
 //! fallbacks to `apple-dark` on missing or malformed overrides.
 
@@ -12,45 +12,45 @@ use std::path::{Path, PathBuf};
 use opentui::prelude::Color;
 use serde::Deserialize;
 
-/// Maximum theme config file size accepted by [`load_palette`] (64 KiB).
+/// Maximum theme config file size of 64 KiB accepted by [`load_palette`].
 pub const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 
 /// Unified Ghostty Apple System Colors surface and trace palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Palette {
-    /// Primary canvas background (`#1e1e1e` dark / `#feffff` light).
+    /// Primary canvas background, `#1e1e1e` dark or `#feffff` light.
     pub bg: Color,
-    /// Secondary panel background (`#252526` dark / `#f5f5f7` light).
+    /// Secondary panel background, `#252526` dark or `#f5f5f7` light.
     pub surface_1: Color,
-    /// Selected row and modal surface (`#2f2f31` dark / `#eaeaee` light).
+    /// Selected row and modal surface, `#2f2f31` dark or `#eaeaee` light.
     pub surface_2: Color,
-    /// Active pane header and selection surface (`#3f638b` dark / `#abd8ff` light).
+    /// Active pane header and selection surface, `#3f638b` dark or `#abd8ff` light.
     pub surface_active: Color,
-    /// Primary accent color (`#0a84ff` dark / `#0869cb` light).
+    /// Primary accent color, `#0a84ff` dark or `#0869cb` light.
     pub accent: Color,
-    /// Primary foreground text (`#ffffff` dark / `#1a1a1a` light).
+    /// Primary foreground text, `#ffffff` dark or `#1a1a1a` light.
     pub text: Color,
-    /// Secondary muted text (`#98989d` dark / `#5c5c60` light).
+    /// Secondary muted text, `#98989d` dark or `#5c5c60` light.
     pub text_2: Color,
-    /// Dim metadata and hints (`#6e6e73` dark / `#8e8e93` light).
+    /// Dim metadata and hints, `#6e6e73` dark or `#8e8e93` light.
     pub text_3: Color,
-    /// Fuel-trim / warning trace (`#cdac08` dark / `#b58900` light).
+    /// Fuel-trim and warning trace, `#cdac08` dark or `#b58900` light.
     pub c_trim: Color,
-    /// Intake MAP / blue trace (`#479ec2` dark / `#0869cb` light).
+    /// Intake MAP and blue trace, `#479ec2` dark or `#0869cb` light.
     pub c_map: Color,
-    /// Lambda / green trace (`#26a439`).
+    /// Lambda and green trace, `#26a439`.
     pub c_lam: Color,
-    /// Fuel rail pressure / purple trace (`#9647bf`).
+    /// Fuel rail pressure and purple trace, `#9647bf`.
     pub c_frp: Color,
 }
 
 /// Optional per-token `#RRGGBB` color overrides deserialized from TOML.
 ///
-/// Accepts both hyphenated (`surface-1`, `trace-0`) and underscored
-/// (`surface_1`, `trace_0`) keys.
+/// Accepts both hyphenated keys like `surface-1` and `trace-0` and underscored
+/// keys like `surface_1` and `trace_0`.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct ColorOverrides {
-    /// Optional base preset (`"apple-dark"` or `"apple-light"`) for named `[themes.<name>]` entries.
+    /// Optional base preset such as `"apple-dark"` or `"apple-light"` for named themes.
     pub base: Option<String>,
     /// Canvas background hex color.
     pub background: Option<String>,
@@ -74,16 +74,16 @@ pub struct ColorOverrides {
     /// Dim metadata text hex color.
     #[serde(alias = "text-3")]
     pub text_3: Option<String>,
-    /// Trace color 0 (fuel trim / primary lane).
+    /// Trace color 0 for fuel trim and the primary lane.
     #[serde(alias = "trace-0")]
     pub trace_0: Option<String>,
-    /// Trace color 1 (MAP / second lane).
+    /// Trace color 1 for MAP and the second lane.
     #[serde(alias = "trace-1")]
     pub trace_1: Option<String>,
-    /// Trace color 2 (Lambda / third lane).
+    /// Trace color 2 for Lambda and the third lane.
     #[serde(alias = "trace-2")]
     pub trace_2: Option<String>,
-    /// Trace color 3 (Fuel rail pressure / fourth lane).
+    /// Trace color 3 for fuel rail pressure and the fourth lane.
     #[serde(alias = "trace-3")]
     pub trace_3: Option<String>,
 }
@@ -91,7 +91,7 @@ pub struct ColorOverrides {
 /// Declarative TOML theme configuration loaded from `~/.config/veda/config.toml`.
 #[derive(Debug, Default, Clone, Deserialize)]
 pub struct ThemeConfig {
-    /// Selected preset or user-defined theme name (`apple-dark`, `apple-light`, or `[themes.<name>]`).
+    /// Selected preset or user-defined theme name such as `apple-dark` or `apple-light`.
     pub theme: Option<String>,
     /// Optional `[colors]` override table.
     #[serde(default)]
@@ -99,15 +99,16 @@ pub struct ThemeConfig {
     /// Optional named custom themes under `[themes.<name>]`.
     #[serde(default)]
     pub themes: BTreeMap<String, ColorOverrides>,
-    /// Optional top-level color overrides (Ghostty-style flat `key = "#rrggbb"`).
+    /// Optional top-level Ghostty-style flat `key = "#rrggbb"` color overrides.
     #[serde(flatten)]
     pub root_colors: ColorOverrides,
 }
 
 impl ThemeConfig {
-    /// Parses a TOML configuration string, returning [`ThemeConfig::default`] on
-    /// syntax or type errors so malformed user configs never prevent `veda-tui`
-    /// from launching.
+    /// Parses a TOML configuration string into a [`ThemeConfig`].
+    ///
+    /// Returns [`ThemeConfig::default`] on syntax or type errors so malformed
+    /// user configs never prevent `veda-tui` from launching.
     #[must_use]
     pub fn parse_toml(raw: &str) -> Self {
         toml::from_str(raw).unwrap_or_default()
@@ -172,8 +173,9 @@ impl Palette {
         }
     }
 
-    /// Applies any valid `#RRGGBB` entries from `overrides` onto `self`,
-    /// ignoring missing or malformed hex values.
+    /// Applies valid `#RRGGBB` entries from `overrides` onto `self`.
+    ///
+    /// Missing or malformed hex values are ignored.
     #[must_use]
     pub fn with_overrides(mut self, overrides: &ColorOverrides) -> Self {
         if let Some(c) = overrides.background.as_deref().and_then(parse_hex_color) {
@@ -219,10 +221,12 @@ impl Palette {
         self
     }
 
-    /// Resolves a [`Palette`] using precedence `--theme` > `VEDA_THEME` >
-    /// `config.theme` > `apple-dark` (ignoring empty/whitespace-only values at
-    /// each tier), then layers user-defined named theme overrides (matched
-    /// case-insensitively) and individual color overrides.
+    /// Resolves a [`Palette`] from CLI, environment, and TOML theme configuration.
+    ///
+    /// Precedence follows `--theme`, then `VEDA_THEME`, then `config.theme`, and
+    /// finally `apple-dark`, ignoring empty or whitespace-only values at each
+    /// tier. User-defined named theme overrides are matched case-insensitively
+    /// before individual color overrides are layered on top.
     #[must_use]
     pub fn resolve(config: &ThemeConfig, cli_theme: Option<&str>, env_theme: Option<&str>) -> Self {
         let selected = non_empty(cli_theme)
@@ -277,8 +281,10 @@ impl Default for Palette {
     }
 }
 
-/// Returns the default VEDA TOML config path (`$XDG_CONFIG_HOME/veda/config.toml`
-/// or `$HOME/.config/veda/config.toml`), ignoring relative paths per the XDG Base
+/// Returns the default VEDA TOML config path under XDG or `$HOME`.
+///
+/// Checks `$XDG_CONFIG_HOME/veda/config.toml` before
+/// `$HOME/.config/veda/config.toml` and ignores relative paths per the XDG Base
 /// Directory Specification.
 #[must_use]
 pub fn default_config_path() -> Option<PathBuf> {
@@ -298,9 +304,10 @@ pub fn default_config_path() -> Option<PathBuf> {
     Some(home_path.join(".config").join("veda").join("config.toml"))
 }
 
-/// Loads `~/.config/veda/config.toml` (or `explicit_path`), merges `VEDA_THEME`
-/// and `cli_theme`, and returns a ready-to-use [`Palette`] with safe fallback to
-/// `apple-dark`.
+/// Loads the VEDA theme config and resolves a ready-to-use [`Palette`].
+///
+/// Reads `explicit_path` or `~/.config/veda/config.toml`, merges `VEDA_THEME`
+/// and `cli_theme`, and falls back safely to `apple-dark`.
 #[must_use]
 pub fn load_palette(cli_theme: Option<&str>, explicit_path: Option<&Path>) -> Palette {
     let env_theme = std::env::var("VEDA_THEME").ok();
@@ -359,8 +366,8 @@ impl std::fmt::Display for ConfigLoadError {
 }
 
 fn read_bounded_config(path: &Path) -> Result<String, ConfigLoadError> {
-    // Pre-open stat prevents blocking indefinitely on a FIFO (named pipe), while
-    // still following dotfile symlinks to regular files.
+    // Pre-open stat prevents blocking on a named pipe while still following
+    // symlinks to regular files.
     let pre_meta = std::fs::metadata(path).map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             ConfigLoadError::NotFound

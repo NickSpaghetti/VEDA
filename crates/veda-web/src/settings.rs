@@ -1,7 +1,7 @@
 //! Application settings store and opt-in community plugin/add-on registry.
 //!
-//! Keeps optional network-facing enrichers (such as the NHTSA vPIC partial-VIN
-//! decoder) cleanly decoupled from `veda-core` behind small boundary traits,
+//! Keeps optional network-facing enrichers, such as the NHTSA vPIC partial-VIN
+//! decoder, cleanly decoupled from `veda-core` behind small boundary traits,
 //! persisted in the strict 3NF `app_settings` table.
 
 use std::collections::BTreeMap;
@@ -25,19 +25,19 @@ const BOOL_FALSE: &str = "0";
 /// Typed application setting keys persisted in `app_settings`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingKey {
-    /// Automatically detect & create vehicles from embedded VINs (offline).
+    /// Automatically detect and create vehicles offline from embedded VINs.
     AutoVehicleFromVin,
-    /// Opt-in NHTSA vPIC partial-VIN enrichment plugin (off by default).
+    /// Opt-in NHTSA vPIC partial-VIN enrichment plugin, disabled by default.
     PluginNhtsaVpic,
-    /// Opt-in community OEM DTC pack loader (off by default).
+    /// Opt-in community OEM DTC pack loader, disabled by default.
     PluginOemDtcPacks,
-    /// Default reading register (`plain` or `technical`).
+    /// Default reading register: `plain` or `technical`.
     DefaultRegister,
-    /// Default finding window highlight (`brackets`, `wash`, or `off`).
+    /// Default finding window highlight: `brackets`, `wash`, or `off`.
     DefaultWindowMode,
-    /// Default spec bands visibility (`1` or `0`).
+    /// Default spec bands visibility: `1` or `0`.
     DefaultSpecBands,
-    /// Default MAP pressure display (`abs` or `gauge`).
+    /// Default MAP pressure display: `abs` or `gauge`.
     DefaultMapMode,
     /// Allow 3rd-party WASM plugins to exceed the default 8 MiB memory ceiling.
     AllowThirdPartyWasmMemOverride,
@@ -64,7 +64,7 @@ impl SettingKey {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowMode {
-    /// Crisp top/bottom brackets (default).
+    /// Crisp top/bottom brackets; the default mode.
     #[default]
     Brackets,
     /// Subtle translucent background wash.
@@ -74,7 +74,7 @@ pub enum WindowMode {
 }
 
 impl WindowMode {
-    /// Canonical wire string (`"brackets"`, `"wash"`, or `"off"`).
+    /// Canonical wire string: `"brackets"`, `"wash"`, or `"off"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -100,15 +100,15 @@ impl WindowMode {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MapDisplayMode {
-    /// Absolute manifold pressure (`kPa` / `psia`).
+    /// Absolute manifold pressure in `kPa` or `psia`.
     #[default]
     Abs,
-    /// Barometric-referenced gauge pressure (`psi` boost / vacuum).
+    /// Barometric-referenced gauge pressure in `psi` boost or vacuum.
     Gauge,
 }
 
 impl MapDisplayMode {
-    /// Canonical wire string (`"abs"` or `"gauge"`).
+    /// Canonical wire string: `"abs"` or `"gauge"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -182,7 +182,7 @@ pub struct PluginDescriptor {
     pub id: &'static str,
     /// Display name.
     pub name: &'static str,
-    /// Category (`"VIN Enrichment"`, `"Diagnostic Packs"`, etc.).
+    /// Category such as `"VIN Enrichment"` or `"Diagnostic Packs"`.
     pub category: &'static str,
     /// Plain-language summary of what the plugin does.
     pub description: &'static str,
@@ -199,13 +199,13 @@ pub struct PluginDescriptor {
 /// Optional vehicle enrichment returned by a [`VinEnricherPlugin`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct VinEnrichment {
-    /// Vehicle model name (e.g. `"Mustang"`).
+    /// Vehicle model name such as `"Mustang"`.
     pub model: Option<String>,
-    /// Trim level (e.g. `"EcoBoost"`).
+    /// Trim level such as `"EcoBoost"`.
     pub trim: Option<String>,
-    /// Engine aspiration (`"turbo"`, `"supercharged"`, `"na"`, etc.).
+    /// Engine aspiration such as `"turbo"`, `"supercharged"`, or `"na"`.
     pub aspiration: Option<String>,
-    /// Primary fuel type (`"gasoline"`, `"diesel"`, `"hybrid"`, `"electric"`).
+    /// Primary fuel type such as `"gasoline"`, `"diesel"`, `"hybrid"`, or `"electric"`.
     pub fuel_type: Option<String>,
     /// Provenance tag stored in `vehicles.vin_decode_source`.
     pub source: VinDecodeSource,
@@ -213,8 +213,8 @@ pub struct VinEnrichment {
 
 /// Boundary trait for optional, community-extensible VIN enrichment plugins.
 ///
-/// Plugins receive only the offline [`DecodedVin`] (which contains the masked
-/// 11-character `masked_prefix` with the 6-digit serial number stripped) so
+/// Plugins receive only the offline [`DecodedVin`], which carries the masked
+/// 11-character `masked_prefix` with the 6-digit serial number stripped, so
 /// personally identifying serial numbers never leave VEDA's core ingest boundary.
 pub trait VinEnricherPlugin: Send + Sync {
     /// Unique plugin identifier.
@@ -224,8 +224,9 @@ pub trait VinEnricherPlugin: Send + Sync {
     fn enrich(&self, decoded: &DecodedVin) -> Option<VinEnrichment>;
 }
 
-/// Built-in opt-in plugin querying the free, public-domain US NHTSA vPIC API
-/// using **only** the masked 11-character VIN prefix + model year.
+/// Built-in opt-in plugin querying the public US NHTSA vPIC API.
+///
+/// Sends only the masked 11-character VIN prefix and model year.
 #[derive(Debug, Default)]
 pub struct NhtsaVpicPlugin;
 
@@ -291,8 +292,9 @@ impl VinEnricherPlugin for NhtsaVpicPlugin {
     }
 }
 
-/// Builds a privacy-safe 17-character masked VIN by normalizing the 11-character
-/// prefix and zeroing the 6-digit serial number so raw serials never leave VEDA.
+/// Builds a privacy-safe 17-character masked VIN.
+///
+/// Normalizes the 11-character prefix and zeroes the 6-digit serial number so raw serials never leave VEDA.
 #[must_use]
 pub fn masked_17_vin(decoded: &DecodedVin) -> String {
     let mut prefix: String = decoded
@@ -379,8 +381,9 @@ pub fn parse_auto_dev_vin_response(bytes: &[u8]) -> Option<VinEnrichment> {
     })
 }
 
-/// Built-in opt-in BYOK plugin querying the Auto.dev Global VIN Decode API
-/// using only the zero-serial 17-character masked VIN.
+/// Built-in opt-in BYOK plugin for the Auto.dev Global VIN Decode API.
+///
+/// Queries Auto.dev using only the zero-serial 17-character masked VIN.
 #[derive(Debug)]
 pub struct AutoDevVinPlugin {
     api_key: String,
@@ -441,17 +444,17 @@ struct SettingRow {
     reason = "flat Jinja view-model booleans for Settings page checkboxes"
 )]
 pub struct AppSettingsView {
-    /// Auto-match / auto-create vehicles from embedded VINs (offline).
+    /// Auto-match and auto-create vehicles offline from embedded VINs.
     pub auto_vehicle_from_vin: bool,
     /// Opt-in NHTSA vPIC partial-VIN plugin enabled.
     pub plugin_nhtsa_vpic: bool,
-    /// Default reading register (`plain` or `technical`).
+    /// Default reading register: `plain` or `technical`.
     pub default_register: ReadingRegister,
-    /// Default finding window mode (`brackets`, `wash`, or `off`).
+    /// Default finding window mode: `brackets`, `wash`, or `off`.
     pub default_window_mode: WindowMode,
     /// Default spec bands visibility.
     pub default_spec_bands: bool,
-    /// Default MAP display (`abs` or `gauge`).
+    /// Default MAP display: `abs` or `gauge`.
     pub default_map_mode: MapDisplayMode,
     /// Allow 3rd-party WASM plugins to request above the default 8 MiB cap.
     pub allow_third_party_wasm_mem_override: bool,
@@ -561,7 +564,7 @@ pub async fn upsert_setting(key: SettingKey, value: &str) -> laravel::Result<()>
     Ok(())
 }
 
-/// Runs enabled [`VinEnricherPlugin`] instances against `decoded` (strictly opt-in).
+/// Runs enabled opt-in [`VinEnricherPlugin`] instances against `decoded`.
 #[must_use]
 pub fn run_vin_enricher_plugins(
     settings: &AppSettingsView,
@@ -574,9 +577,10 @@ pub fn run_vin_enricher_plugins(
     plugin.enrich(decoded)
 }
 
-/// Runs enabled VIN enrichment plugins asynchronously, checking the BYOK
-/// `auto-dev-vin` plugin first (via encrypted DB secret or `.env`) and falling
-/// back to the zero-key `nhtsa-vpic` plugin when enabled.
+/// Runs enabled VIN enrichment plugins asynchronously.
+///
+/// Checks WASM enrichers and the BYOK `auto-dev-vin` plugin first, using an
+/// encrypted DB secret or `.env`, then falls back to `nhtsa-vpic` when enabled.
 pub async fn run_enabled_vin_enrichers(
     settings: &AppSettingsView,
     decoded: &DecodedVin,
@@ -610,7 +614,7 @@ pub async fn run_enabled_vin_enrichers(
     None
 }
 
-/// Renders the matte Floating Islands Settings & Plugins page (`GET /settings`).
+/// Renders the Settings and Plugins page for `GET /settings`.
 ///
 /// # Errors
 ///
@@ -630,7 +634,7 @@ pub async fn settings_index() -> laravel::Result<View> {
     ))
 }
 
-/// Saves settings and redirects back to `/settings` (`POST /settings`, redirect-after-POST).
+/// Saves settings from `POST /settings` and redirects back to `/settings`.
 ///
 /// # Errors
 ///

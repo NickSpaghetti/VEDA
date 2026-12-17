@@ -1,9 +1,9 @@
 //! Centralized Neovim-style keybinding layer shared across every TUI screen.
 //!
-//! Wraps `opentui::keymap` so navigation (`h`/`j`/`k`/`l`, `gg`/`G`,
-//! `ctrl+d`/`ctrl+u`, `tab`/`shift+tab`), actions (`/`, `r`, `b`, `enter`,
-//! `<leader>o`, `?`, `:help`, `<leader>h`, `esc`, `q`), and the `?` help
-//! overlay stay identical across all panes and views.
+//! Wraps `opentui::keymap` so navigation chords such as `h`/`j`/`k`/`l`,
+//! `gg`/`G`, `ctrl+d`/`ctrl+u`, and `tab`/`shift+tab`, actions including `/`,
+//! `r`, `b`, `enter`, `<leader>o`, `?`, `:help`, `<leader>h`, `esc`, and `q`,
+//! and the `?` help overlay stay identical across all panes and views.
 
 use std::rc::Rc;
 
@@ -12,84 +12,84 @@ use opentui::keymap::{Binding, Command, Keymap, Layer};
 /// Named actions dispatched by the centralized VEDA Neovim keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TuiAction {
-    /// Move selection down (`j` / `down`).
+    /// Move selection down via `j` or `down`.
     MoveDown,
-    /// Move selection up (`k` / `up`).
+    /// Move selection up via `k` or `up`.
     MoveUp,
-    /// Scrub cursor left by one visual column (`h` / `left`).
+    /// Scrub cursor left by one visual column via `h` or `left`.
     FramePrev,
-    /// Scrub cursor right by one visual column (`l` / `right`).
+    /// Scrub cursor right by one visual column via `l` or `right`.
     FrameNext,
-    /// Fine-scrub cursor left by exactly 1 frame (`,`).
+    /// Fine-scrub cursor left by one frame via `,`.
     FramePrevFine,
-    /// Fine-scrub cursor right by exactly 1 frame (`.`).
+    /// Fine-scrub cursor right by one frame via `.`.
     FrameNextFine,
-    /// Coarse scrub frame cursor left (`H` / `shift+left`).
+    /// Coarse scrub frame cursor left via `H` or `shift+left`.
     FramePrevFast,
-    /// Coarse scrub frame cursor right (`L` / `shift+right`).
+    /// Coarse scrub frame cursor right via `L` or `shift+right`.
     FrameNextFast,
-    /// Zoom chart time window in (`+` / `=`).
+    /// Zoom chart time window in via `+` or `=`.
     ZoomIn,
-    /// Zoom chart time window out (`-`).
+    /// Zoom chart time window out via `-`.
     ZoomOut,
-    /// Reset chart zoom to full recording (`0`).
+    /// Reset chart zoom to the full recording via `0`.
     ZoomReset,
-    /// Jump cursor to the selected channel's peak value (`p`).
+    /// Jump cursor to the selected channel's peak value via `p`.
     JumpPeak,
-    /// Pin or unpin the selected channel in `[1] CHANNELS` for stacked comparison (`Space`).
+    /// Pin or unpin the selected channel in `[1] CHANNELS` via `Space`.
     TogglePin,
-    /// Jump cursor to the next detected driving-phase region (`]r`).
+    /// Jump cursor to the next detected driving-phase region via `]r`.
     NextRegion,
-    /// Jump cursor to the previous detected driving-phase region (`[r`).
+    /// Jump cursor to the previous detected driving-phase region via `[r`.
     PrevRegion,
-    /// Jump to first row (`gg`).
+    /// Jump to the first row via `gg`.
     JumpTop,
-    /// Jump to last row (`G`).
+    /// Jump to the last row via `G`.
     JumpBottom,
-    /// Page down (`ctrl+d`).
+    /// Page down via `ctrl+d`.
     PageDown,
-    /// Page up (`ctrl+u`).
+    /// Page up via `ctrl+u`.
     PageUp,
-    /// Focus next pane (`tab`).
+    /// Focus the next pane via `tab`.
     NextPane,
-    /// Focus previous pane (`shift+tab`).
+    /// Focus the previous pane via `shift+tab`.
     PrevPane,
-    /// Jump directly to `[1]` Channels pane (`1`).
+    /// Jump directly to `[1]` Channels pane via `1`.
     FocusChannels,
-    /// Jump directly to `[2]` Graph pane (`2`).
+    /// Jump directly to `[2]` Graph pane via `2`.
     FocusChart,
-    /// Jump directly to `[3]` Bins pane (`3`).
+    /// Jump directly to `[3]` Bins pane via `3`.
     FocusBins,
-    /// Jump directly to `[4]` Summary/Findings pane (`4`).
+    /// Jump directly to `[4]` Summary/Findings pane via `4`.
     FocusFindings,
     /// Enter `/` filter mode.
     EnterFilter,
-    /// Enter `:` ex-command mode (`:help`, `:open`, `:q`).
+    /// Enter `:` ex-command mode for `:help`, `:open`, or `:q`.
     EnterCommand,
-    /// Toggle Plain English and Shop Tech register (`r`).
+    /// Toggle Plain English and Shop Tech register via `r`.
     ToggleRegister,
-    /// Cycle diagnostic bin table (`b`: Airflow / MAP / RPM).
+    /// Cycle diagnostic bin table across Airflow, MAP, and RPM via `b`.
     CycleBinView,
-    /// Open the interactive session launcher and file picker (`<Space>o` / `:open`).
+    /// Open the interactive session launcher and file picker via `<Space>o` or `:open`.
     OpenLauncher,
-    /// Open the interactive launcher in side-by-side comparison mode (`c` / `:compare`).
+    /// Open the interactive launcher in comparison mode via `c` or `:compare`.
     OpenCompareLauncher,
-    /// Toggle the `?` / `:help` / `<leader>h` keybinding overlay.
+    /// Toggle the `?`, `:help`, or `<leader>h` keybinding overlay.
     ToggleHelp,
     /// Toggle the `i` inline sensor glossary info card for the selected channel.
     ToggleSensorInfo,
-    /// Confirm selection, open file/dir, or jump to finding evidence (`enter`).
+    /// Confirm selection, open a file or directory, or jump to finding evidence via `enter`.
     Confirm,
-    /// Close active overlay or exit filter/command mode (`esc`).
+    /// Close active overlay or exit filter or command mode via `esc`.
     Escape,
-    /// Quit the application (`q`).
+    /// Quit the application via `q`.
     Quit,
 }
 
 /// Static help entry rendered inside the `?` / `:help` overlay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HelpEntry {
-    /// Section heading (`Navigate`, `Graph & Zoom`, `Files & Reports`).
+    /// Section heading such as `Navigate`, `Graph & Zoom`, or `Files & Reports`.
     pub group: &'static str,
     /// Key chord or sequence shown on the left.
     pub keys: &'static str,

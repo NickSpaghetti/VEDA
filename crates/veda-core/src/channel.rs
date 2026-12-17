@@ -134,7 +134,7 @@ impl CategoricalColumn {
         Ok(next_idx)
     }
 
-    /// Appends one frame sample (`Some(label)` or `None` for missing).
+    /// Appends one frame sample, or `None` for a missing sample.
     ///
     /// # Errors
     ///

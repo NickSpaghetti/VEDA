@@ -26,9 +26,9 @@ pub enum SourceFormat {
     Tc,
     /// Open comma-separated values log.
     Csv,
-    /// ASAM MDF4 (`.mf4`) automotive measurement file.
+    /// ASAM MDF4 automotive measurement file with `.mf4` extension.
     Mdf4,
-    /// `TunerStudio` and `MegaSquirt` log (`.msl` or `.mlg`).
+    /// `TunerStudio` and `MegaSquirt` log in `.msl` or `.mlg` format.
     TunerStudio,
     /// Live capture from an OBD adapter.
     LiveObd,
@@ -54,7 +54,7 @@ impl SourceFormat {
         }
     }
 
-    /// Parses a known wire identifier (case-insensitive) into a [`SourceFormat`].
+    /// Parses a known case-insensitive wire identifier into a [`SourceFormat`].
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -85,17 +85,17 @@ impl fmt::Display for SourceFormat {
 /// Open-standard export format supported across CLI, MCP, and Web.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExportFormat {
-    /// Standard comma-separated values (`.csv`).
+    /// Standard comma-separated values `.csv` export.
     #[default]
     Csv,
-    /// Structured VEDA JSON document (`.json`).
+    /// Structured VEDA `.json` document export.
     Json,
-    /// ASAM MDF4 binary measurement container (`.mf4`).
+    /// ASAM MDF4 `.mf4` binary measurement container.
     Mf4,
 }
 
 impl ExportFormat {
-    /// Canonical lowercase format identifier (`"csv"`, `"json"`, or `"mf4"`).
+    /// Canonical lowercase format identifier: `"csv"`, `"json"`, or `"mf4"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -105,7 +105,7 @@ impl ExportFormat {
         }
     }
 
-    /// Parses an export format identifier (case-insensitive).
+    /// Parses a case-insensitive export format identifier.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -136,7 +136,7 @@ impl fmt::Display for ExportFormat {
 /// Vehicle diagnostic protocol used to capture a session.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VehicleProtocol {
-    /// Standard OBD-II (CAN, ISO 9141, KWP2000, J1850).
+    /// Standard OBD-II over CAN, ISO 9141, KWP2000, or J1850.
     Obd2,
     /// Pre-OBD-II blink codes or vendor serial telemetry.
     Obd1,
@@ -168,7 +168,7 @@ pub struct SessionMetadata {
     pub source_format: SourceFormat,
     /// Vehicle diagnostic protocol.
     pub protocol: VehicleProtocol,
-    /// Whether identifying metadata (VIN, adapter serials) has been stripped.
+    /// Whether identifying metadata such as VIN and adapter serials has been stripped.
     pub sanitized: bool,
     /// Optional Unix timestamp in seconds when the session was recorded.
     pub recorded_at_unix_s: Option<i64>,

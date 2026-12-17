@@ -1,7 +1,7 @@
 //! Optional OpenTelemetry OTLP exporter wiring for `veda-web`.
 //!
-//! When `OTEL_EXPORTER_OTLP_ENDPOINT` is present in the environment (for example
-//! pointing at the standalone Aspire Dashboard started via `make aspire-up`),
+//! When `OTEL_EXPORTER_OTLP_ENDPOINT` is present in the environment, such as
+//! pointing at the standalone Aspire Dashboard started via `make aspire-up`,
 //! [`init_from_env`] installs a `tracing` subscriber backed by
 //! `opentelemetry-otlp` over HTTP/protobuf and returns a [`TelemetryGuard`]
 //! that flushes pending spans on drop. When the variable is unset, startup

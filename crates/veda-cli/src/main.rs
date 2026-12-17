@@ -112,7 +112,7 @@ enum Commands {
         scrub_timestamps: bool,
         /// Path to the input .TC file.
         input: PathBuf,
-        /// Optional output path (defaults to modifying input in place).
+        /// Optional output path; defaults to modifying input in place.
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -123,7 +123,7 @@ enum Commands {
         to: ExportFormat,
         /// Path to the input .TC or .CSV recording.
         input: PathBuf,
-        /// Optional output file path (streams to stdout when omitted).
+        /// Optional output file path; streams to stdout when omitted.
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -141,7 +141,7 @@ enum Commands {
     },
     /// Run the VEDA MCP server over stdio or Streamable HTTP.
     Mcp {
-        /// MCP transport mode (`stdio` or `http`).
+        /// MCP transport mode, either `stdio` or `http`.
         #[arg(long, value_enum, default_value_t = McpTransport::Stdio)]
         transport: McpTransport,
         /// Bind address when `--transport http` is selected.
@@ -168,7 +168,7 @@ enum ContractsAction {
         #[arg(short, long, default_value = "schemas")]
         output: PathBuf,
     },
-    /// Verify checked-in contract files match code-generated specs (fails on drift).
+    /// Verify checked-in contract files match code-generated specs and fail on drift.
     Check {
         /// Directory containing checked-in contract files.
         #[arg(short, long, default_value = "schemas")]

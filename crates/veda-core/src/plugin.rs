@@ -1,18 +1,18 @@
 #![forbid(unsafe_code)]
 
-//! Unified Hybrid 3-Tier BYOP Plugin manifest, capability, and typed config
-//! schema shared across `veda-web`, `veda-cli`, `veda-tui`, and `veda-mcp`.
+//! Unified Hybrid 3-Tier BYOP Plugin manifest, capability, and config schema.
 //!
-//! Built-in first-party plugins, Tier-1 declarative TOML Data Packs, and Tier-2
+//! Shared across `veda-web`, `veda-cli`, `veda-tui`, and `veda-mcp`. Built-in
+//! first-party plugins, Tier-1 declarative TOML Data Packs, and Tier-2
 //! sandboxed WASM plugins all describe themselves with the exact same
 //! [`PluginManifest`] so the `/settings` Plugins Dashboard renders uniform
 //! capability summaries, target badges, and encrypted-at-rest API key forms.
 
 use serde::{Deserialize, Serialize};
 
-/// Default per-plugin WASM linear memory cap (MiB) protecting 64 MB containers.
+/// Default per-plugin WASM linear memory cap in MiB protecting 64 MB containers.
 pub const DEFAULT_WASM_MAX_MEM_MB: u16 = 8;
-/// Maximum allowed manifest memory request (MiB).
+/// Maximum allowed manifest memory request in MiB.
 pub const MAX_MANIFEST_MEM_MB: u16 = 512;
 
 /// Execution tier in VEDA's Hybrid 3-Tier BYOP Plugin Architecture.
@@ -22,7 +22,7 @@ pub enum PluginTier {
     /// First-party Rust plugin compiled into VEDA.
     #[default]
     Builtin,
-    /// Tier-1 declarative TOML Data Pack (zero executable code).
+    /// Tier-1 declarative TOML Data Pack with zero executable code.
     DataPack,
     /// Tier-2 sandboxed WebAssembly plugin executed in ephemeral `wasmi` stores.
     Wasm,
@@ -97,25 +97,25 @@ pub enum ConfigFieldKind {
     String,
     /// Boolean toggle.
     Bool,
-    /// Sensitive credential (API key / bearer token) stored AEAD-encrypted at rest.
+    /// Sensitive API key or bearer token stored AEAD-encrypted at rest.
     Secret,
 }
 
 /// One typed configuration field declared by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfigFieldSpec {
-    /// Stable `snake_case` config key (e.g. `"api_key"`).
+    /// Stable `snake_case` config key such as `"api_key"`.
     pub key: String,
     /// Human-readable label shown in `/settings`.
     pub label: String,
     /// Short explanation of what the field controls or where to obtain the key.
     pub description: String,
-    /// Field data kind (`string`, `bool`, or `secret`).
+    /// Field data kind: `string`, `bool`, or `secret`.
     pub kind: ConfigFieldKind,
     /// Whether this field must be populated before the plugin can be enabled.
     #[serde(default)]
     pub required: bool,
-    /// Optional default value (must be `None` for `Secret` fields).
+    /// Optional default value, which must be `None` for `Secret` fields.
     #[serde(default)]
     pub default_value: Option<String>,
 }
@@ -123,7 +123,7 @@ pub struct ConfigFieldSpec {
 /// Declared default-deny capabilities shown on the Capability Consent Card.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginCapabilities {
-    /// Plugin receives masked 11-character VIN prefix (serial stripped).
+    /// Plugin receives a masked 11-character VIN prefix with the serial stripped.
     #[serde(default)]
     pub reads_masked_vin: bool,
     /// Plugin receives read-only normalized telemetry channels.
@@ -132,7 +132,7 @@ pub struct PluginCapabilities {
     /// Allowlisted HTTPS hostnames the host may proxy on the plugin's behalf.
     #[serde(default)]
     pub allowed_http_hosts: Vec<String>,
-    /// Requested maximum WASM linear memory in MiB (defaults to 8 MiB).
+    /// Requested maximum WASM linear memory in MiB, defaulting to 8 MiB.
     #[serde(default)]
     pub max_memory_mb: Option<u16>,
 }
@@ -196,13 +196,13 @@ pub struct PluginPageSpec {
 /// Unified manifest shared by built-in plugins, Tier-1 Data Packs, and Tier-2 WASM plugins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
-    /// Unique lowercase slug (e.g. `"nhtsa-vpic"`, `"auto-dev-vin"`).
+    /// Unique lowercase slug such as `"nhtsa-vpic"` or `"auto-dev-vin"`.
     pub id: String,
     /// Human-readable display name.
     pub name: String,
-    /// Semantic version string (e.g. `"1.0.0"`).
+    /// Semantic version string such as `"1.0.0"`.
     pub version: String,
-    /// Execution tier (`builtin`, `data_pack`, or `wasm`).
+    /// Execution tier: `builtin`, `data_pack`, or `wasm`.
     pub tier: PluginTier,
     /// Supported VEDA host surfaces.
     pub targets: Vec<PluginTarget>,
@@ -367,8 +367,10 @@ pub fn parse_manifest_toml(raw: &str) -> Result<PluginManifest, String> {
     Ok(manifest)
 }
 
-/// Returns VEDA's first-party built-in plugin manifests, dogfooding the exact
-/// same [`PluginManifest`] schema as external BYOP packs and WASM plugins.
+/// Returns VEDA's first-party built-in plugin manifests.
+///
+/// Dogfoods the exact same [`PluginManifest`] schema used by external BYOP
+/// packs and WASM plugins.
 #[must_use]
 #[expect(
     clippy::too_many_lines,

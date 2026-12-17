@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Plugin registry persistence, encrypted-at-rest API key management, and
-//! `/settings` Plugins Dashboard hypermedia handlers.
+//! Plugin registry persistence, secret management, and dashboard handlers.
+//!
+//! Manages encrypted-at-rest API keys, Tier-1 Data Packs, Tier-2 WASM plugins,
+//! and `/settings` Plugins Dashboard hypermedia routes.
 
 use std::collections::BTreeMap;
 
@@ -97,7 +99,7 @@ pub struct InstallWasmInput {
 /// View model for a vehicle spec preset loaded from an enabled Tier-1 Data Pack.
 #[derive(Debug, Clone, Serialize)]
 pub struct DataPackVehicleSpecView {
-    /// Full preset key (`"{pack_id}/{spec_key}"`).
+    /// Full preset key formatted as `"{pack_id}/{spec_key}"`.
     pub key: String,
     /// Display name of the vehicle spec.
     pub name: String,
@@ -146,9 +148,9 @@ pub struct PluginDashboardCard {
     pub name: String,
     /// Semantic version.
     pub version: String,
-    /// Tier badge label (`Built-in`, `Data Pack`, `WASM`).
+    /// Tier badge label: `Built-in`, `Data Pack`, or `WASM`.
     pub tier_label: String,
-    /// Supported target surface badges (`Web`, `CLI`, `TUI`, `MCP`).
+    /// Supported target surface badges: `Web`, `CLI`, `TUI`, or `MCP`.
     pub target_labels: Vec<String>,
     /// Concise Plain English description.
     pub description: String,
@@ -156,19 +158,19 @@ pub struct PluginDashboardCard {
     pub enabled: bool,
     /// Whether this plugin requires an API key before enabling.
     pub requires_api_key: bool,
-    /// Config key of the primary secret field (e.g. `"api_key"`).
+    /// Config key of the primary secret field, such as `"api_key"`.
     pub secret_key_name: Option<String>,
     /// Human-readable label for the secret field.
     pub secret_label: Option<String>,
     /// Helper text for the secret field.
     pub secret_description: Option<String>,
-    /// Masked hint (`••••4f9a`) when a secret is stored encrypted at rest or via `.env`.
+    /// Masked hint such as `••••4f9a` when a secret is stored at rest or via `.env`.
     pub saved_key_hint: Option<String>,
-    /// Whether the active secret is supplied by an environment variable (`.env`).
+    /// Whether the active secret is supplied by an environment variable in `.env`.
     pub key_from_env: bool,
-    /// Canonical `.env` variable name for the secret field (e.g. `VEDA_PLUGIN_AUTO_DEV_VIN_API_KEY`).
+    /// Canonical `.env` variable name for the secret field, such as `VEDA_PLUGIN_AUTO_DEV_VIN_API_KEY`.
     pub secret_env_var: Option<String>,
-    /// Compact capability summary items (e.g. `"Reads: Masked VIN"`).
+    /// Compact capability summary items such as `"Reads: Masked VIN"`.
     pub capabilities_summary: Vec<String>,
     /// Requested memory cap in MiB.
     pub max_memory_mb: u16,
@@ -180,8 +182,9 @@ pub struct PluginDashboardCard {
     pub sha256_short: Option<String>,
 }
 
-/// Computes the canonical environment variable name for a plugin config key,
-/// e.g. `("auto-dev-vin", "api_key")` -> `"VEDA_PLUGIN_AUTO_DEV_VIN_API_KEY"`.
+/// Computes the canonical environment variable name for a plugin config key.
+///
+/// Maps `"auto-dev-vin"` and `"api_key"` to `"VEDA_PLUGIN_AUTO_DEV_VIN_API_KEY"`.
 #[must_use]
 pub fn plugin_config_env_var(plugin_id: &str, config_key: &str) -> String {
     let pid = plugin_id.replace('-', "_").to_ascii_uppercase();
@@ -189,8 +192,9 @@ pub fn plugin_config_env_var(plugin_id: &str, config_key: &str) -> String {
     format!("VEDA_PLUGIN_{pid}_{key}")
 }
 
-/// Computes the canonical environment variable name to auto-enable a plugin
-/// without clicking in the UI, e.g. `"auto-dev-vin"` -> `"VEDA_PLUGIN_AUTO_DEV_VIN_ENABLED"`.
+/// Computes the canonical environment variable name to auto-enable a plugin.
+///
+/// Maps `"auto-dev-vin"` to `"VEDA_PLUGIN_AUTO_DEV_VIN_ENABLED"`.
 #[must_use]
 pub fn plugin_enabled_env_var(plugin_id: &str) -> String {
     let pid = plugin_id.replace('-', "_").to_ascii_uppercase();
@@ -226,7 +230,7 @@ fn mask_hint(plaintext: &str) -> String {
     }
 }
 
-/// Reads the host WASM per-plugin memory ceiling (MiB), defaulting to 8 MiB.
+/// Reads the host WASM per-plugin memory ceiling in MiB, defaulting to 8 MiB.
 #[must_use]
 pub fn host_wasm_max_memory_mb() -> u16 {
     std::env::var(ENV_WASM_MAX_MEM_MB)
@@ -311,7 +315,7 @@ fn build_capabilities_summary(m: &PluginManifest) -> Vec<String> {
 /// View model for one button rendered inside the Right Tool Rail.
 #[derive(Debug, Clone, Serialize)]
 pub struct RailToolButtonView {
-    /// Unique tool ID (`"{plugin_id}:{panel_id}"`).
+    /// Unique tool ID formatted as `"{plugin_id}:{panel_id}"`.
     pub tool_id: String,
     /// Display title for tooltip and drawer header.
     pub title: String,
@@ -352,7 +356,7 @@ async fn load_installed_plugin_manifest(
 /// View model for one full page contributed to the Left Navigation Sidebar.
 #[derive(Debug, Clone, Serialize)]
 pub struct NavPluginPageView {
-    /// Target URL (`/p/{plugin_id}/{page_slug}`).
+    /// Target URL formatted as `/p/{plugin_id}/{page_slug}`.
     pub href: String,
     /// Display label shown in the Left Navigation Sidebar.
     pub title: String,
@@ -362,8 +366,9 @@ pub struct NavPluginPageView {
     pub plugin_name: String,
 }
 
-/// Renders the dynamic Right Tool Rail buttons from enabled built-in and
-/// installed plugins that declare `[[ui_panels]]`.
+/// Renders dynamic Right Tool Rail buttons from enabled plugins.
+///
+/// Includes built-in and installed plugins declaring `[[ui_panels]]`.
 ///
 /// # Errors
 ///
@@ -442,8 +447,9 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
     ))
 }
 
-/// Renders the dynamic Left Navigation Sidebar `Plugins` section from enabled
-/// plugins declaring `[[ui_pages]]`.
+/// Renders the Left Navigation Sidebar `Plugins` section from enabled plugins.
+///
+/// Includes enabled plugins declaring `[[ui_pages]]`.
 ///
 /// # Errors
 ///
@@ -631,7 +637,7 @@ fn split_form_action(
     (action_id, state, form)
 }
 
-/// Renders a Tier-2 WASM plugin's Right Tool Rail panel (`GET /plugins/{plugin_id}/panels/{panel_id}`).
+/// Renders a Tier-2 WASM Right Tool Rail panel for `GET /plugins/{plugin_id}/panels/{panel_id}`.
 ///
 /// # Errors
 ///
@@ -670,8 +676,7 @@ pub async fn plugin_panel_show(
     }
 }
 
-/// Handles an interactive HTMX action inside a Tier-2 WASM Right Tool Rail panel
-/// (`POST /plugins/{plugin_id}/panels/{panel_id}/action`).
+/// Handles an HTMX action for `POST /plugins/{plugin_id}/panels/{panel_id}/action`.
 ///
 /// # Errors
 ///
@@ -712,8 +717,7 @@ pub async fn plugin_panel_action(
     }
 }
 
-/// Renders a Tier-2 WASM plugin's full page inside the unified app shell
-/// (`GET /p/{plugin_id}/{page_slug}`).
+/// Renders a Tier-2 WASM plugin page for `GET /p/{plugin_id}/{page_slug}`.
 ///
 /// # Errors
 ///
@@ -755,8 +759,7 @@ pub async fn plugin_page_show(
     }
 }
 
-/// Handles an interactive HTMX action inside a Tier-2 WASM plugin full page
-/// (`POST /p/{plugin_id}/{page_slug}/action`).
+/// Handles an HTMX action for `POST /p/{plugin_id}/{page_slug}/action`.
 ///
 /// # Errors
 ///
@@ -877,7 +880,6 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
         });
     }
 
-    // Append user-installed BYOD Tier-1 Data Packs and BYOP Tier-2 WASM plugins.
     let store = BlobStore::from_env();
     for r in rows
         .iter()
@@ -1032,8 +1034,7 @@ pub async fn load_enabled_data_pack_vehicle_specs() -> laravel::Result<Vec<DataP
     Ok(out)
 }
 
-/// Resolves a `"{pack_id}/{spec_key}"` key from enabled Tier-1 Data Packs into a
-/// validated [`VehicleBuildProfile`].
+/// Resolves a `"{pack_id}/{spec_key}"` preset key into a [`VehicleBuildProfile`].
 ///
 /// # Errors
 ///
@@ -1084,8 +1085,7 @@ pub async fn search_enabled_data_pack_dtcs(
     Ok(out)
 }
 
-/// Validates and installs a Tier-1 declarative TOML Data Pack via multipart upload
-/// (`POST /settings/plugins/install-pack`).
+/// Validates and installs a Tier-1 TOML Data Pack via `POST /settings/plugins/install-pack`.
 ///
 /// # Errors
 ///
@@ -1197,7 +1197,7 @@ pub async fn plugin_install_pack(
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
-/// Uninstalls a user-installed BYOP Data Pack (`POST /settings/plugins/{plugin_id}/uninstall`).
+/// Uninstalls a user-installed BYOP Data Pack via `POST /settings/plugins/{plugin_id}/uninstall`.
 ///
 /// # Errors
 ///
@@ -1219,8 +1219,7 @@ pub async fn plugin_uninstall(
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
-/// Validates and installs a Tier-2 sandboxed `.wasm` plugin + `veda-plugin.toml`
-/// manifest via multipart upload (`POST /settings/plugins/install-wasm`).
+/// Validates and installs a Tier-2 `.wasm` plugin via `POST /settings/plugins/install-wasm`.
 ///
 /// # Errors
 ///
@@ -1376,8 +1375,10 @@ pub async fn plugin_install_wasm(
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
-/// Invokes all enabled Tier-2 WASM plugins declaring `reads_masked_vin = true`
-/// on the `vin_enrich` hook, emitting OpenTelemetry memory/fuel spans to Aspire.
+/// Invokes enabled Tier-2 WASM plugins on the `vin_enrich` hook.
+///
+/// Runs plugins declaring `reads_masked_vin = true` and emits OpenTelemetry
+/// memory and fuel spans to Aspire.
 ///
 /// # Errors
 ///
@@ -1530,7 +1531,7 @@ pub async fn is_plugin_enabled(plugin_id: &str) -> laravel::Result<bool> {
     Ok(row.is_some_and(|r| r.enabled != 0))
 }
 
-/// Loads and decrypts a stored plugin secret at runtime (never exposed to templates).
+/// Loads and decrypts a stored plugin secret at runtime; never exposed to templates.
 ///
 /// # Errors
 ///
@@ -1568,7 +1569,7 @@ pub async fn load_decrypted_plugin_secret(
         .or_else(|| env_secret_value(plugin_id, config_key)))
 }
 
-/// Toggles a plugin's enabled state (`POST /settings/plugins/{plugin_id}/toggle`).
+/// Toggles a plugin's enabled state via `POST /settings/plugins/{plugin_id}/toggle`.
 ///
 /// Refuses to enable a plugin that requires an API key until an encrypted key is stored.
 ///
@@ -1636,7 +1637,7 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
-/// Encrypts and saves (or rotates) a plugin API key (`POST /settings/plugins/{plugin_id}/secret`).
+/// Encrypts and saves or rotates a plugin API key via `POST /settings/plugins/{plugin_id}/secret`.
 ///
 /// # Errors
 ///
@@ -1748,8 +1749,9 @@ pub async fn plugin_save_secret(
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
-/// Clears a stored encrypted API key and disables the plugin if the key was required
-/// (`POST /settings/plugins/{plugin_id}/secret/clear`).
+/// Clears a stored encrypted API key via `POST /settings/plugins/{plugin_id}/secret/clear`.
+///
+/// Disables the plugin automatically if the cleared key was required.
 ///
 /// # Errors
 ///

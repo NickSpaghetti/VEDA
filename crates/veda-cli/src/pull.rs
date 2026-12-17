@@ -1,7 +1,7 @@
-//! Incremental Android `.TC` log extractor over ADB (`veda pull`).
+//! Incremental Android `.TC` log extractor over ADB for `veda pull`.
 //!
 //! Discovers `ThinkDiag`, `Kingbolen`, and Launch `.TC` recordings under
-//! `/sdcard/` (with a mandatory trailing slash so Android's symlink resolves),
+//! `/sdcard/`, using a mandatory trailing slash so Android's symlink resolves,
 //! recovers automatically from stale Linux ADB daemon state via
 //! `adb kill-server` and `adb start-server`, skips files already present
 //! locally, and optionally scrubs identifying metadata in place on pull.
@@ -56,14 +56,14 @@ pub struct AdbOutput {
     pub stderr: String,
 }
 
-/// Mockable ADB command execution boundary (`M-MOCKABLE-SYSCALLS`).
+/// Mockable ADB command execution boundary per `M-MOCKABLE-SYSCALLS`.
 pub trait AdbRunner {
     /// Executes `adb` with the given argument list.
     ///
     /// # Errors
     ///
-    /// Returns [`io::Error`] if spawning `adb` fails (for example when `adb`
-    /// is not installed on `PATH`).
+    /// Returns [`io::Error`] if spawning `adb` fails, such as when `adb`
+    /// is not installed on `PATH`.
     fn run(&self, args: &[&str]) -> io::Result<AdbOutput>;
 }
 
@@ -390,19 +390,16 @@ mod tests {
         let out_dir = std::env::temp_dir().join("veda_pull_unit_test");
         let _ = std::fs::remove_dir_all(&out_dir);
         std::fs::create_dir_all(&out_dir)?;
-        // Pre-populate one file to verify incremental skip.
         std::fs::write(out_dir.join("existing.TC"), b"already here")?;
 
         let mock = MockAdb {
             calls: RefCell::new(Vec::new()),
             devices_responses: RefCell::new(vec![
-                // First call simulates stale Linux ADB daemon returning no devices.
                 AdbOutput {
                     success: true,
                     stdout: "List of devices attached\n".into(),
                     stderr: String::new(),
                 },
-                // Second call after kill-server + start-server finds the device.
                 AdbOutput {
                     success: true,
                     stdout: "List of devices attached\nMOCKSERIAL01\tdevice\n".into(),

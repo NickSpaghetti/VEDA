@@ -1,7 +1,7 @@
 //! Compact Studio Dark `OpenTUI` application state and layout builder.
 //!
-//! Loads `.TC` and OBD-II `.CSV` sessions in-process via `veda-core` (zero
-//! subprocess overhead), renders synchronized LTTB sparklines, deterministic
+//! Loads `.TC` and OBD-II `.CSV` sessions in-process via `veda-core` without
+//! subprocess overhead, rendering synchronized LTTB sparklines, deterministic
 //! diagnostic bin tables, validated dual-register reports, and an interactive
 //! file-picker launcher.
 
@@ -37,10 +37,10 @@ use crate::render::{
     sample_window_buckets, sanitize_for_terminal, scroll_window, truncate_ascii,
 };
 
-/// Maximum session file size (`.TC` or `.CSV`) accepted by the TUI loader (512 MiB).
+/// Maximum `.TC` or `.CSV` session file size of 512 MiB accepted by the TUI loader.
 pub const MAX_SESSION_BYTES: u64 = 512 * 1024 * 1024;
 
-/// Maximum diagnostic report JSON size accepted by the TUI loader (8 MiB).
+/// Maximum diagnostic report JSON size of 8 MiB accepted by the TUI loader.
 pub const MAX_REPORT_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Maximum number of simultaneously pinned channels rendered in stacked Braille lanes.
@@ -56,7 +56,7 @@ pub enum TuiError {
         /// Underlying OS error.
         source: io::Error,
     },
-    /// Rejected non-regular file (such as `/dev/zero`, FIFO, or directory).
+    /// Rejected non-regular file such as `/dev/zero`, a FIFO, or a directory.
     NonRegularFile {
         /// Rejected path.
         path: PathBuf,
@@ -159,16 +159,16 @@ impl Error for TuiError {
 pub enum Screen {
     /// Interactive session launcher and directory/file picker.
     Launcher,
-    /// Full Studio Dark telemetry workbench (channels, sparklines, bins, findings).
+    /// Full Studio Dark telemetry workbench with channels, sparklines, bins, and findings.
     Workbench,
 }
 
 /// Active text register displayed in the top status bar and findings pane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Register {
-    /// Owner-friendly plain English register (`[PLAIN]`).
+    /// Owner-friendly plain English register, displayed as `[PLAIN]`.
     Plain,
-    /// Shop-technician technical register (`[TECH]`).
+    /// Shop-technician technical register, displayed as `[TECH]`.
     Tech,
 }
 
@@ -197,7 +197,7 @@ impl Register {
 pub enum ActivePane {
     /// `[1]` Channels list pane.
     Channels,
-    /// `[2]` Signal graph pane (selectable directly via `2` or `Tab` in compact mode).
+    /// `[2]` Signal graph pane, selectable via `2` or `Tab` in compact mode.
     Chart,
     /// `[3]` Diagnostic bins pane.
     Bins,
@@ -232,11 +232,11 @@ impl ActivePane {
 /// Responsive layout tier derived from the live terminal dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutTier {
-    /// Full 2-column workbench with 6-row chart (`rows >= 28 && cols >= 90`).
+    /// Full 2-column workbench with 6-row chart for terminals at least 90x28.
     Tall,
-    /// 2-column workbench with 4-row chart (`rows >= 18 && cols >= 78`).
+    /// 2-column workbench with 4-row chart for terminals at least 78x18.
     Medium,
-    /// Single-pane tabbed workbench for small or tiled terminals (`rows < 18 || cols < 78`).
+    /// Single-pane tabbed workbench for terminals smaller than 78x18.
     Compact,
 }
 
@@ -338,7 +338,7 @@ pub enum InputMode {
     Normal,
     /// `/` filter entry mode.
     Filter,
-    /// `:` ex-command entry mode (`:help`, `:open`, `:q`).
+    /// `:` ex-command entry mode for `:help`, `:open`, and `:q`.
     Command,
 }
 
@@ -368,7 +368,7 @@ pub struct TuiState {
     pub session: Option<Session>,
     /// Precomputed deterministic analysis for `session`.
     pub analysis: Option<SessionAnalysis>,
-    /// Optional comparison session display name (side-by-side delta mode).
+    /// Optional comparison session display name for side-by-side delta mode.
     pub compare_name: Option<String>,
     /// Optional second loaded telemetry session for side-by-side comparison.
     pub compare_session: Option<Session>,
@@ -381,13 +381,13 @@ pub struct TuiState {
 
     /// Selected index within the currently filtered channel list.
     pub selected_channel: usize,
-    /// Pinned session channel indices rendered as synchronized stacked lanes (up to 3).
+    /// Up to 3 pinned session channel indices rendered as synchronized stacked lanes.
     pub pinned_channels: Vec<usize>,
     /// Deterministic driving-phase regions detected for the active session.
     pub driving_regions: Vec<DrivingRegion>,
     /// Horizontal marquee tick for the currently selected channel label only.
     pub label_scroll_tick: usize,
-    /// Active responsive layout tier (`Tall`, `Medium`, or `Compact`).
+    /// Active responsive layout tier: `Tall`, `Medium`, or `Compact`.
     pub layout_tier: LayoutTier,
     /// Current chart plot width in columns, used for 1-column-per-press scrubbing.
     pub chart_plot_width: usize,
@@ -602,7 +602,7 @@ impl TuiState {
         self
     }
 
-    /// Loads or replaces the comparison recording (`Drive B`) for side-by-side deltas.
+    /// Loads or replaces the `Drive B` comparison recording for side-by-side deltas.
     pub fn load_comparison_session(&mut self, name: String, session: Session) {
         let analysis = analyze_session(&session);
         self.status_message = Some(format!(
@@ -1485,8 +1485,10 @@ fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, TuiError> 
     Ok(buf)
 }
 
-/// Loads a `.TC` or `.CSV` session in-process via `veda-core`, enforcing
-/// regular-file and [`MAX_SESSION_BYTES`] safety bounds.
+/// Loads a `.TC` or `.CSV` session in-process via `veda-core`.
+///
+/// Enforces regular-file and [`MAX_SESSION_BYTES`] safety bounds before
+/// parsing.
 ///
 /// # Errors
 ///
@@ -1528,15 +1530,15 @@ pub fn load_session_in_process(path: &Path) -> Result<(String, Session), TuiErro
     Ok((name, session))
 }
 
-/// Loads and validates a `report.json` against `session` using `veda_core::validate`,
-/// enforcing regular-file and [`MAX_REPORT_BYTES`] safety bounds.
+/// Loads and validates a `report.json` against `session` via `veda_core::validate`.
 ///
-/// Refuses any report that fails contract or deterministic telemetry checks.
+/// Enforces regular-file and [`MAX_REPORT_BYTES`] safety bounds and refuses any
+/// report that fails contract or deterministic telemetry checks.
 ///
 /// # Errors
 ///
 /// Returns [`TuiError`] if the file is non-regular, exceeds the size cap,
-/// cannot be read, or fails guardrail/contract validation.
+/// cannot be read, or fails guardrail or contract validation.
 pub fn load_validated_report(session: &Session, path: &Path) -> Result<DiagnosticReport, TuiError> {
     let bytes = read_bounded_bytes(path, MAX_REPORT_BYTES)?;
     let raw = String::from_utf8(bytes).map_err(|e| TuiError::Io {
@@ -1601,8 +1603,9 @@ pub fn build_tui(app: &App, initial: TuiState) -> Rc<RefCell<TuiState>> {
     build_tui_with_palette(app, initial, Palette::apple_dark())
 }
 
-/// Mounts the VEDA TUI onto `app` using a resolved [`Palette`] (from TOML config,
-/// `VEDA_THEME`, or `--theme`).
+/// Mounts the VEDA TUI onto `app` using a resolved [`Palette`].
+///
+/// The palette may come from TOML config, `VEDA_THEME`, or `--theme`.
 #[must_use]
 pub fn build_tui_with_palette(
     app: &App,
@@ -2154,7 +2157,6 @@ fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, pal
         refresh_ui(&mut s, &widgets_for_resize, palette, metrics);
     });
 
-    // Click-to-focus on pane headers [1], [2], [3], [4].
     for (hdr, target_pane) in [
         (&widgets.left_hdr, ActivePane::Channels),
         (&widgets.chart_hdr, ActivePane::Chart),
@@ -2176,9 +2178,8 @@ fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, pal
         });
     }
 
-    // Selected-only horizontal label scroll timer: ticks only when the selected
-    // channel name is wider than the current label column, and refreshes ONLY
-    // the channel list (never rescanning the chart, bins, or findings).
+    // Tick only when the selected channel label overflows its column, and
+    // refresh only the channel list so chart, bins, and findings are never rescanned.
     let state_for_tick = Rc::clone(state);
     let widgets_for_tick = widgets;
     let _ = app.set_interval(Duration::from_millis(300), move |cx| {
@@ -2605,7 +2606,6 @@ fn refresh_chart(
         return;
     };
 
-    // 1-line driving-phase REGIONS track aligned 1-to-1 with the current zoom window.
     let show_regions = !state.driving_regions.is_empty() && metrics.rows >= 12;
     if show_regions {
         let track = render_regions_track(
@@ -2634,7 +2634,6 @@ fn refresh_chart(
         return;
     }
 
-    // Side-by-side waveform comparison: stack Drive A above Drive B for the selected channel.
     if pinned_count == 0
         && let Some(ref cmp_session) = state.compare_session
     {
@@ -2652,7 +2651,6 @@ fn refresh_chart(
         return;
     }
 
-    // Single-lane mode (0 pinned -> selected channel; 1 pinned -> that pinned channel).
     widgets.lane1_hdr.visible(false);
     widgets.lane1_body.visible(false);
     widgets.lane2_hdr.visible(false);
@@ -2839,7 +2837,6 @@ fn refresh_compare_lanes(
         .fg(palette.trace_color(0))
         .height(5);
 
-    // Match the same sensor in Drive B by channel ID or lowercase label.
     let cmp_ch_idx = selected_ch_idx
         .and_then(|idx| primary.channels().get(idx))
         .and_then(|ch_a| {

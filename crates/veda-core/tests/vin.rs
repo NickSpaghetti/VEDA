@@ -1,5 +1,7 @@
-//! Integration tests for `veda_core::vin` ISO 3779 validation, offline WMI decoding,
-//! `.TC`/`.CSV` extraction, and keyed HMAC-SHA256 fingerprinting.
+//! Integration tests for `veda_core::vin`.
+//!
+//! Covers ISO 3779 validation, offline WMI decoding, `.TC` and `.CSV`
+//! extraction, and keyed HMAC-SHA256 fingerprinting.
 
 use veda_core::inspect::{TcDraftSpec, build_tc_draft};
 use veda_core::vin::{
@@ -8,7 +10,6 @@ use veda_core::vin::{
 
 #[test]
 fn decodes_valid_north_american_vin_and_masks_serial() {
-    // Valid ISO 3779 check digit (pos 9 = '1', pos 7 = 'C' -> 2010..2039 cycle, pos 10 = 'H' -> 2017).
     let decoded = decode_vin("1FA6P8CF1H5300123");
     assert!(decoded.is_some());
     if let Some(d) = decoded {
@@ -30,9 +31,7 @@ fn rejects_repeated_digit_bypass_and_scanner_placeholders() {
     assert_eq!(decode_vin("99999999999999999"), None);
     assert_eq!(decode_vin("12345678976543210"), None);
     assert_eq!(decode_vin("12345678901234567"), None);
-    // Invalid check digit on a North American VIN
     assert_eq!(decode_vin("1FA6P8CF0H5300123"), None);
-    // Forbidden letters I, O, Q
     assert_eq!(decode_vin("1FA6P8IF5H5300123"), None);
 }
 
@@ -67,7 +66,7 @@ fn extracts_vin_from_tc_and_csv_and_computes_keyed_hmac() {
     let from_csv = extract_vin_from_csv(csv);
     assert!(from_csv.is_some());
 
-    // Regression: real LSX9 recordings may store string-table payload_len = 0 (runs to EOF).
+    // Regression: real LSX9 recordings may store string-table payload_len = 0 meaning runs to EOF.
     let mut eof_tc = tc_bytes;
     let str_off =
         u32::from_le_bytes([eof_tc[0x0c], eof_tc[0x0d], eof_tc[0x0e], eof_tc[0x0f]]) as usize;

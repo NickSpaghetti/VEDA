@@ -2,7 +2,7 @@
 
 //! Headless Laravel Rust integration tests for `veda-web`.
 //!
-//! Covers SQLite migrations (`PRAGMA foreign_keys = ON`), hypermedia vehicle
+//! Covers SQLite migrations with `PRAGMA foreign_keys = ON`, hypermedia vehicle
 //! management, `.TC` and `.CSV` upload + content-addressed blob deduplication,
 //! deterministic analysis rendering, and open-standard exports.
 
@@ -99,7 +99,6 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         .assert_see("sample_lsx9.tc")
         .assert_see("Blob Provenance");
 
-    // Re-uploading the identical .TC bytes must deduplicate both raw and normalized blobs.
     let dup_upload = app
         .post("/sessions")
         .attach(
@@ -118,7 +117,6 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
     let blob_count = db::table("telemetry_blobs").count().await?;
     assert_eq!(blob_count, 3);
 
-    // Upload OBD-II CSV fixture as well.
     let csv_bytes = fs::read(fixtures_dir().join("sample_obd2.csv"))?;
     let csv_upload = app
         .post("/sessions")
@@ -140,7 +138,6 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         .assert_see("OBD2 CSV Sample")
         .assert_see("CSV");
 
-    // Open-standard exports (CSV, JSON, ASAM MDF4) all work from blob storage.
     app.get(web::session_export_url(first_id, "csv"))
         .await
         .assert_ok()
@@ -154,7 +151,6 @@ async fn tc_and_csv_uploads_deduplicate_blobs_and_export_open_standards(
         .assert_ok()
         .assert_download(&format!("veda-session-{first_id}.mf4"));
 
-    // Corrupt upload returns 422 hypermedia error without crashing.
     app.post("/sessions")
         .attach(
             "recording",
@@ -206,7 +202,6 @@ async fn data_api_v1_endpoints_honor_openapi_contract(app: Application) -> larav
 
 #[laravel::test(app = test_app)]
 async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel::Result<()> {
-    // Embedded uPlot and HTMX assets are served cleanly offline.
     app.get("/assets/uplot.min.js").await.assert_ok();
     app.get("/assets/uplot.min.css").await.assert_ok();
     app.get("/assets/htmx.min.js").await.assert_ok();
@@ -224,7 +219,6 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
     let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
     assert!(public_id::is_valid(&session_id));
 
-    // Read-only viewport LTTB series endpoint returns numeric lanes, minimap, and regions.
     let series = app
         .get(format!(
             "/sessions/{session_id}/series?start=0&end=4&max_points=128"
@@ -244,7 +238,6 @@ async fn uplot_series_and_htmx_workbench_fragments(app: Application) -> laravel:
     assert_eq!(body["presets"].as_array().map(Vec::len), Some(10));
     assert!(body["induction"]["classification"].is_string());
 
-    // HTMX Hypermedia fragment endpoints for diagnostic bins and sidebar tabs.
     app.get(format!("/sessions/{session_id}/bins?by=airflow"))
         .await
         .assert_ok()
@@ -303,7 +296,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
     let session_id = created.json()["id"].as_str().unwrap_or("").to_owned();
     assert!(public_id::is_valid(&session_id));
 
-    // Find a real numeric channel and its first finite sample from the fixture so our valid report passes guardrails.
     let mut anchor_channel = String::new();
     let mut anchor_frame = 0usize;
     let mut anchor_val = 0.0_f64;
@@ -328,7 +320,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
         "expected a finite numeric channel"
     );
 
-    // 1. Hallucinated report is strictly rejected at the persistence boundary (422) and never stored.
     let bad_report = DiagnosticReport {
         schema_version: REPORT_SCHEMA_VERSION.into(),
         session_id: format!("session_{session_id}").into(),
@@ -361,7 +352,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
         .assert_json_path("valid", false);
     assert_eq!(db::table("diagnostic_reports").count().await?, 0);
 
-    // 2. Valid evidence-backed report passes guardrails, persists, and emits live WebSocket broadcast.
     let mut ws_rx = veda_web::realtime::subscribe_report_updates();
     let good_report = DiagnosticReport {
         schema_version: REPORT_SCHEMA_VERSION.into(),
@@ -407,7 +397,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
     let share_token = pub_body["share_token"].as_str().unwrap_or("");
     assert_ne!(share_token, "");
 
-    // Live broadcast event was emitted for WebSocket subscribers.
     let event = ws_rx.try_recv().ok();
     assert!(
         event
@@ -416,7 +405,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
         "expected live report broadcast event"
     );
 
-    // 3. Read-only share link defaults to Shop Tech and shows Guardrails pass + Copy link.
     app.get(format!("/reports/{share_token}"))
         .await
         .assert_ok()
@@ -425,7 +413,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
         .assert_see("Copy link")
         .assert_see("Verified baseline sensor anchor");
 
-    // 4. HTMX register toggle swaps cleanly to Plain English and back to Shop Tech.
     app.get(format!(
         "/reports/{share_token}/sidebar?tab=report&register=plain"
     ))
@@ -441,7 +428,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
     .assert_ok()
     .assert_see("Verified baseline sensor anchor");
 
-    // 5. Unknown share token returns 404.
     app.get("/reports/nonexistent-token-0000")
         .await
         .assert_not_found();
@@ -453,7 +439,6 @@ async fn validated_reports_share_links_register_toggle_and_live_broadcast(
 async fn binary_inspector_playground_and_session_inspection_work(
     app: Application,
 ) -> laravel::Result<()> {
-    // 1. Standalone /inspector renders the matte Floating Islands playground.
     app.get("/inspector")
         .await
         .assert_ok()
@@ -461,7 +446,6 @@ async fn binary_inspector_playground_and_session_inspection_work(
         .assert_see("Live Validator")
         .assert_see("Structured Builder");
 
-    // 2. Built-in presets return valid JSON payloads with diagnostics/quick-fixes.
     let corrupt = app.get("/inspector/preset/corrupt").await;
     corrupt.assert_ok();
     let corrupt_json = corrupt.json();
@@ -472,7 +456,6 @@ async fn binary_inspector_playground_and_session_inspection_work(
             .is_some_and(|arr| !arr.is_empty())
     );
 
-    // 3. Structured Builder builds a downloadable .tc and .mf4 file cleanly.
     let spec = veda_core::inspect::TcDraftSpec::starter_valid();
     let built = app
         .post("/inspector/build")
@@ -487,7 +470,6 @@ async fn binary_inspector_playground_and_session_inspection_work(
         .await;
     dl_mf4.assert_ok().assert_download("veda_draft.mf4");
 
-    // 4. Per-session inspector works for both raw .TC and exported .MF4 + windowed slicing.
     let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
     let created = app
         .post("/api/v1/sessions")
@@ -527,7 +509,6 @@ async fn binary_inspector_playground_and_session_inspection_work(
 async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
     app: Application,
 ) -> laravel::Result<()> {
-    // 1. Settings page renders and saves preferences via redirect-after-POST.
     app.get(web::SETTINGS)
         .await
         .assert_ok()
@@ -554,7 +535,6 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
         .await
         .assert_redirect();
 
-    // 2. Uploading a .TC containing a valid VIN auto-creates a 2017 Ford vehicle offline.
     let tc_with_vin =
         veda_core::inspect::build_tc_draft(&veda_core::inspect::TcDraftSpec::starter_pii_demo());
     app.post(api_v1::SESSIONS)
@@ -571,7 +551,6 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
         .assert_ok()
         .assert_see("2017 Ford");
 
-    // 3. Uploading a second recording with the same VIN reuses the existing vehicle (no duplicate).
     app.post(api_v1::SESSIONS)
         .attach(
             "recording",
@@ -592,12 +571,10 @@ async fn settings_page_persists_and_vin_auto_creates_and_matches_vehicle(
 
 #[laravel::test(app = test_app)]
 async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> laravel::Result<()> {
-    // 1. Synthesize a P0171 lean idle fault draft via /inspector/fault/P0171.
     let synth: serde_json::Value = app.get("/inspector/fault/P0171").await.assert_ok().json();
     let draft = synth.get("draft").cloned();
     assert!(draft.is_some());
 
-    // 2. Open the draft directly in the Waveform Workbench via /inspector/open-in-workbench.
     let opened: serde_json::Value = app
         .post(web::INSPECTOR_OPEN_WORKBENCH)
         .json(serde_json::json!({
@@ -618,7 +595,6 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
         .unwrap_or("");
     assert_eq!(redirect_url, format!("/sessions/{session_id}?dtc=P0171"));
 
-    // 3. Evaluate P0171 against the ingested synthetic session -> causal window matched.
     let eval: serde_json::Value = app
         .get(format!("{}?code=P0171", web::session_dtc_url(session_id)))
         .await
@@ -636,7 +612,6 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
         "expected P0171 causal window on synthetic lean draft"
     );
 
-    // 4. OEM-specific code P1128 returns subsystem channels + context note without guessing.
     let oem: serde_json::Value = app
         .get(format!("{}?code=P1128", web::session_dtc_url(session_id)))
         .await
@@ -653,7 +628,6 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
             .is_some_and(|c| !c.is_empty())
     );
 
-    // 5. Autocomplete catalog endpoint returns matching codes by symptom keyword.
     let suggest: serde_json::Value = app
         .get(format!("{}?q=lean", web::DTC_SUGGEST))
         .await
@@ -668,8 +642,6 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
                 .any(|item| item.get("code").and_then(serde_json::Value::as_str) == Some("P0171")))
     );
 
-    // 6. Combined multi-DTC evaluation via ?codes=P0171,P0300 returns both evaluations
-    //    and deduplicated union of matched channels.
     let multi: serde_json::Value = app
         .get(format!(
             "{}?codes=P0171,P0300",
@@ -692,7 +664,6 @@ async fn dtc_filter_and_synthetic_fault_workbench_flow(app: Application) -> lara
             .is_some_and(|c| !c.is_empty())
     );
 
-    // 5. Invalid code returns 400 Bad Request with actionable message.
     app.get(format!(
         "{}?code=NOTACODE",
         web::session_dtc_url(session_id)
@@ -714,7 +685,6 @@ async fn diagnostic_guide_and_sensor_glossary_lookup_work(app: Application) -> l
     assert!(guide_html.contains("Universal standard"));
     assert!(guide_html.contains("Build-dependent"));
 
-    // Legacy singular /guide alias also renders cleanly.
     app.get(web::GUIDE).await.assert_ok();
 
     let sensor_json: serde_json::Value = app
@@ -740,7 +710,6 @@ async fn diagnostic_guide_and_sensor_glossary_lookup_work(app: Application) -> l
 async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
     app: Application,
 ) -> laravel::Result<()> {
-    // 1. Create a vehicle and extract its public_id from /vehicles.
     app.post(web::VEHICLES)
         .form([
             ("name", "Track Turbo"),
@@ -760,7 +729,6 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
         .unwrap_or("");
     assert!(public_id::is_valid(vehicle_id));
 
-    // 2. Visit GET /vehicles/{id} and apply a one-click Archetype Preset.
     let show_url = format!("/vehicles/{vehicle_id}");
     app.get(&show_url)
         .await
@@ -774,7 +742,6 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
         .await
         .assert_redirect();
 
-    // 3. Save a second custom SCD Type 2 revision; verify both Active and Superseded appear.
     app.post(&profile_url)
         .form([
             ("label", "Stage 2 E85"),
@@ -795,7 +762,6 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
     assert!(after_html.contains("Active"));
     assert!(after_html.contains("Superseded"));
 
-    // 4. Upload two recordings assigned to this vehicle via /sessions.
     let csv_base = "Time (s),Fuel System Status,Engine RPM (rpm),Intake MAP (kPa),Short Term Fuel Trim (%),Long Term Fuel Trim (%),Engine Coolant Temp (C),Control Module Voltage (V)\n\
 0,CL,1800,45,0.5,0.5,90,14.1\n\
 5,CL,1800,45,0.5,0.5,90,14.1\n\
@@ -832,13 +798,11 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
     let cur_sid = loc2.trim_start_matches("/sessions/");
     assert!(public_id::is_valid(cur_sid));
 
-    // 5. Pin the healthy recording as the vehicle's Known-Good Baseline.
     app.post(format!("/sessions/{base_sid}/baseline"))
         .form([("override_reason", "")])
         .await
         .assert_redirect();
 
-    // 6. Compare the drifted recording against the pinned Known-Good Baseline.
     app.get(format!(
         "/sessions/{cur_sid}/compare-baseline?register=plain"
     ))
@@ -855,7 +819,6 @@ async fn vehicle_build_profile_scd2_and_baseline_comparison_flow(
 async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
     app: Application,
 ) -> laravel::Result<()> {
-    // 1. /settings renders Plugins Dashboard with Zero-Key and API Key Required badges.
     app.get(web::SETTINGS)
         .await
         .assert_ok()
@@ -863,12 +826,10 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
         .assert_see("Zero-Key")
         .assert_see("API Key Required");
 
-    // 2. Enabling a key-required plugin without a key is rejected (422).
     app.post("/settings/plugins/auto-dev-vin/toggle")
         .await
         .assert_status(422);
 
-    // 3. Save an API key -> stored AEAD encrypted at rest, never echoed in HTML.
     let secret = "demo-plugin-token-9988";
     app.post("/settings/plugins/auto-dev-vin/secret")
         .form([("config_key", "api_key"), ("secret_value", secret)])
@@ -882,17 +843,14 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
         "plaintext API key must never appear in rendered HTML"
     );
 
-    // Verify decryption round-trip via vault helper.
     let decrypted =
         veda_web::plugins::load_decrypted_plugin_secret("auto-dev-vin", "api_key").await?;
     assert_eq!(decrypted.as_deref(), Some(secret));
 
-    // 4. Now enabling auto-dev-vin succeeds.
     app.post("/settings/plugins/auto-dev-vin/toggle")
         .await
         .assert_redirect();
 
-    // 5. Clearing the key removes the secret and disables the plugin.
     app.post("/settings/plugins/auto-dev-vin/secret/clear")
         .form([("config_key", "api_key")])
         .await
@@ -950,7 +908,6 @@ summary_technical = "Inspect EVAP purge solenoid."
 "#;
     let valid_sha = veda_core::data_pack::data_pack_sha256(pack_toml.as_bytes());
 
-    // 1. Wrong SHA-256 checksum is rejected (422).
     app.post(web::SETTINGS_PLUGIN_INSTALL_PACK)
         .attach(
             "pack_file",
@@ -963,7 +920,6 @@ summary_technical = "Inspect EVAP purge solenoid."
         .await
         .assert_status(422);
 
-    // 2. Valid upload + matching SHA-256 installs and enables the pack.
     app.post(web::SETTINGS_PLUGIN_INSTALL_PACK)
         .attach(
             "pack_file",
@@ -980,7 +936,6 @@ summary_technical = "Inspect EVAP purge solenoid."
         .assert_see("Vehicle specs: 1")
         .assert_see("OEM codes: 1");
 
-    // 3. Vehicle spec appears on /vehicles/{id} and applies in one click.
     app.post(web::VEHICLES)
         .form([("name", "Pack Test Car"), ("protocol", "obd2")])
         .await
@@ -1011,7 +966,6 @@ summary_technical = "Inspect EVAP purge solenoid."
         .assert_see("2.3L Turbo GDI Factory Spec")
         .assert_see("6800");
 
-    // 4. OEM DTC P1450 merges into /dtc/suggest autocomplete.
     let suggest: serde_json::Value = app
         .get(format!("{}?q=P1450", web::DTC_SUGGEST))
         .await
@@ -1026,7 +980,6 @@ summary_technical = "Inspect EVAP purge solenoid."
                 .any(|item| item.get("code").and_then(serde_json::Value::as_str) == Some("P1450")))
     );
 
-    // 5. Uninstalling removes the BYOP pack cleanly.
     app.post("/settings/plugins/community-gdi-pack/uninstall")
         .await
         .assert_redirect();
@@ -1051,7 +1004,6 @@ async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
     )?;
     let valid_sha = veda_core::data_pack::data_pack_sha256(&wasm_bytes);
 
-    // 1. Upload single self-contained .wasm binary with embedded veda_manifest custom section.
     app.post(web::SETTINGS_PLUGIN_INSTALL_WASM)
         .attach(
             "wasm_file",
@@ -1067,7 +1019,6 @@ async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
         .assert_see("FooBar Motors WASM VIN Enricher")
         .assert_see("Allow 3rd-Party WASM Plugins to Exceed Default Memory Cap");
 
-    // 2. Invoke the installed WASM plugin live through the host vin_enrich hook.
     let decoded = veda_core::vin::decode_vin("WP0AF2A99KS165242");
     assert!(decoded.is_some());
     if let Some(d) = decoded {
@@ -1078,7 +1029,6 @@ async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
         );
     }
 
-    // 3. Uninstall removes the WASM plugin cleanly.
     app.post("/settings/plugins/foobar-vin-enricher/uninstall")
         .await
         .assert_redirect();
@@ -1124,7 +1074,6 @@ async fn unified_sidebar_shell_and_right_tool_rail_endpoints(
         .assert_see("/vehicles")
         .assert_see("Vehicles");
 
-    // Both sidebar tools are dogfooded Built-in plugins: enabled by default and toggleable in Settings.
     app.get(web::TOOLS_RAIL)
         .await
         .assert_ok()

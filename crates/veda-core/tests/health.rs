@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! Unit tests for `veda_core::health` verifying all six First-Look health checks
-//! and real-world false-positive guards (smart alternators, short cold starts,
-//! healthy GDI decel vs mid-pull collapse, DFCO lambda, hot-restart IAT heatsoak,
-//! high-altitude KOEO, and missing-channel `NotRecorded`).
+//! Integration tests for `veda_core::health` First-Look health checks.
+//!
+//! Verifies all six checks and real-world false-positive guards including smart
+//! alternators, short cold starts, healthy GDI decel versus mid-pull collapse,
+//! DFCO lambda, hot-restart IAT heatsoak, high-altitude KOEO, and
+//! missing-channel `NotRecorded` handling.
 
 use veda_core::health::{HealthCheckId, HealthStatus, evaluate_first_look_health};
 use veda_core::{
@@ -32,11 +34,6 @@ fn find_check(
 )]
 fn smart_alternator_float_short_cold_start_and_high_altitude_koeo_do_not_false_alarm()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 30 frames at 1s spacing (30s total):
-    // - Frames 0..=4: KOEO at high altitude (Denver Baro = 83 kPa, MAP = 84 kPa -> Normal!)
-    // - Warm restart IAT = 38 C vs Ambient = 20 C (heatsoak -> Watch at most, never Attention!)
-    // - Running frames 5..30: smart alternator floats at 12.7 V then climbs to 14.3 V on decel -> Normal!
-    // - Rising cold-start ECT 40..62 C over 25s -> InsufficientData (never false stuck thermostat!)
     let n = 30usize;
     let timestamps: Vec<u32> = (0..n)
         .map(|i| u32::try_from(i * 1_000).unwrap_or(0))
@@ -64,11 +61,11 @@ fn smart_alternator_float_short_cold_start_and_high_altitude_koeo_do_not_false_a
             if i < 5 {
                 Some(12.4)
             } else if i == 5 {
-                Some(10.2) // normal cranking dip excluded!
+                Some(10.2)
             } else if i < 20 {
-                Some(12.7) // smart-alternator cruise float
+                Some(12.7)
             } else {
-                Some(14.3) // decel regen charge
+                Some(14.3)
             }
         })
         .collect();
@@ -120,25 +117,20 @@ fn smart_alternator_float_short_cold_start_and_high_altitude_koeo_do_not_false_a
     let checks = evaluate_first_look_health(&session, &analysis);
     assert_eq!(checks.len(), 6);
 
-    // High-altitude KOEO MAP=84 vs Baro=83 is healthy; IAT heatsoak (+18 C) is Watch
-    // and must report IAT heatsoak copy rather than blaming the healthy MAP sensor.
     let koeo_chk = find_check(&checks, HealthCheckId::KoeoParity);
     assert_eq!(koeo_chk.map(|c| c.status), Some(HealthStatus::Watch));
     assert!(
         koeo_chk.is_some_and(|c| c.title_technical.contains("IAT")),
         "expected IAT heatsoak copy when MAP is healthy"
     );
-    // Smart alternator + cranking dip -> Normal!
     assert_eq!(
         find_check(&checks, HealthCheckId::ChargingVoltage).map(|c| c.status),
         Some(HealthStatus::Normal)
     );
-    // Short rising cold-start log -> InsufficientData (never false stuck thermostat!).
     assert_eq!(
         find_check(&checks, HealthCheckId::Cooling).map(|c| c.status),
         Some(HealthStatus::InsufficientData)
     );
-    // Unrecorded channels honestly return NotRecorded (never false Normal!).
     assert_eq!(
         find_check(&checks, HealthCheckId::FuelBalance).map(|c| c.status),
         Some(HealthStatus::NotRecorded)
@@ -157,10 +149,6 @@ fn smart_alternator_float_short_cold_start_and_high_altitude_koeo_do_not_false_a
 #[test]
 fn healthy_gdi_decel_is_normal_while_mid_pull_collapse_and_lean_boost_flag_attention()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 25 frames at 1s spacing:
-    // - Frames 0..10: healthy idle/cruise (CL, lambda 1.00, FRP 4,500 kPa)
-    // - Frames 10..18: boost pull (RPM rising 2800 -> 5200, MAP 170 kPa, FRP collapses 18,000 -> 12,000 kPa, Lambda 1.02 lean!)
-    // - Frames 18..25: DFCO decel (OL-Drive, Lambda 2.00, FRP drops normally back to 4,200 kPa)
     let n = 25usize;
     let timestamps: Vec<u32> = (0..n)
         .map(|i| u32::try_from(i * 1_000).unwrap_or(0))
@@ -244,10 +232,6 @@ fn healthy_gdi_decel_is_normal_while_mid_pull_collapse_and_lean_boost_flag_atten
 #[test]
 fn healthy_gdi_decel_and_euro6_light_boost_stoich_return_normal()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 25 frames at 1s spacing:
-    // - Frames 0..12: healthy CL cruise (Lambda 1.00, FRP 4,500 kPa)
-    // - Frames 12..18: light boost 118 kPa (+17 kPa = 2.5 psi) in CL at 1.00 lambda (modern Euro 6 GDI -> Normal!)
-    // - Frames 18..25: DFCO decel (Lambda 2.00, FRP drops normally 16,000 -> 4,200 kPa -> Normal!)
     let n = 30usize;
     let timestamps: Vec<u32> = (0..n)
         .map(|i| u32::try_from(i * 1_000).unwrap_or(0))
@@ -328,10 +312,6 @@ fn healthy_gdi_decel_and_euro6_light_boost_stoich_return_normal()
 #[test]
 fn rich_at_idle_and_intermittent_overheat_are_classified_accurately()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 25 frames at 1s spacing:
-    // - Frames 0..15: idle (-18% total trim) -> Idle rich bias, NEVER "Load-rising lean"!
-    // - Frames 15..25: cruise (-10% total trim)
-    // - ECT: 109 C for 7s -> brief 113 C for 1s (< 3s attn gate) -> 109 C for 7s -> MUST still flag Watch!
     let n = 25usize;
     let timestamps: Vec<u32> = (0..n)
         .map(|i| u32::try_from(i * 1_000).unwrap_or(0))

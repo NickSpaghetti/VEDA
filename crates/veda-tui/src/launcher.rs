@@ -1,7 +1,7 @@
 //! Interactive Studio Dark session launcher, file picker, and bash-style path autocomplete.
 //!
-//! Allows starting `veda-tui` with no file argument (or pressing `<Space>o` /
-//! `:open` anytime) to type a path with `~/` expansion and bash-style `Tab`
+//! Allows starting `veda-tui` with no file argument, or pressing `<Space>o` or
+//! `:open` anytime, to type a path with `~/` expansion and bash-style `Tab`
 //! completion, or browse directories with Neovim keybindings to load `.TC`,
 //! `.CSV`, or validated `report.json` files in-process.
 
@@ -16,20 +16,20 @@ const MAX_DIR_ENTRIES: usize = 2_000;
 /// A single entry displayed inside the interactive file picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LauncherEntry {
-    /// Display name (trailing `/` for directories).
+    /// Display name with a trailing `/` for directories.
     pub label: String,
     /// Full filesystem path.
     pub path: PathBuf,
     /// `true` when this entry is a directory.
     pub is_dir: bool,
-    /// File size in bytes (`0` for directories).
+    /// File size in bytes, or `0` for directories.
     pub size_bytes: u64,
 }
 
 /// A single directory or `.tc`/`.csv`/`.json` path-autocomplete candidate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathSuggestion {
-    /// Compact display label (directories carry a trailing `/`).
+    /// Compact display label with a trailing `/` for directories.
     pub display: String,
     /// Completed path string inserted into the path input when accepted.
     pub full_path: String,
@@ -52,7 +52,7 @@ pub fn expand_tilde(input: &str) -> String {
     input.to_owned()
 }
 
-/// Suggests matching directories and VEDA files (`.tc`, `.csv`, `.json`) for `raw_input`.
+/// Suggests matching directories and `.tc`, `.csv`, or `.json` files for `raw_input`.
 ///
 /// Dotfiles stay hidden unless the typed filename prefix begins with `.`.
 #[must_use]
@@ -171,7 +171,7 @@ pub fn apply_bash_tab(
     Some(suggestions[idx].full_path.clone())
 }
 
-/// Lists navigable subdirectories and VEDA-compatible files (`.tc`, `.csv`, `.json`) in `dir`.
+/// Lists navigable subdirectories and `.tc`, `.csv`, or `.json` files in `dir`.
 #[must_use]
 pub fn list_launcher_entries(dir: &Path) -> Vec<LauncherEntry> {
     let mut dirs = Vec::new();

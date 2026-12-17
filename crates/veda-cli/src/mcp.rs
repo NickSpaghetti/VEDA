@@ -1,17 +1,17 @@
-//! Model Context Protocol (MCP) server over stdio and Streamable HTTP.
+//! Model Context Protocol server over stdio and Streamable HTTP.
 //!
 //! Exposes three deterministic VEDA tools over JSON-RPC 2.0:
 //!
 //! - `veda_analyze`: deterministic KOEO parity, Closed-Loop fuel-trim bins,
 //!   boost and FRP peaks, and EVAP purge correlation.
 //! - `veda_query`: frame-sliced or filtered channel queries with exact
-//!   aggregates (`count`, `min`, `max`, `mean`, `median`) and optional LTTB
+//!   aggregates `count`, `min`, `max`, `mean`, `median`, and optional LTTB
 //!   downsampling.
 //! - `veda_validate`: deterministic guardrail verification of an
 //!   agent-authored [`veda_core::DiagnosticReport`] against raw telemetry.
 //!
-//! The JSON-RPC dispatcher ([`handle_mcp_request`]) is transport-agnostic and
-//! shared by both `--transport stdio` and `--transport http` (`axum` + `tokio`).
+//! The JSON-RPC dispatcher [`handle_mcp_request`] is transport-agnostic and
+//! shared by both `--transport stdio` and `--transport http` over `axum` and `tokio`.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader};
@@ -36,11 +36,11 @@ const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 /// Typed MCP tool identifiers exposed by VEDA.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum McpTool {
-    /// Deterministic telemetry analysis tool (`veda_analyze`).
+    /// Deterministic telemetry analysis tool `veda_analyze`.
     Analyze,
-    /// Channel query and LTTB downsampling tool (`veda_query`).
+    /// Channel query and LTTB downsampling tool `veda_query`.
     Query,
-    /// Diagnostic report guardrail validator (`veda_validate`).
+    /// Diagnostic report guardrail validator `veda_validate`.
     Validate,
 }
 
@@ -158,8 +158,8 @@ pub fn pinned_tools_schema() -> Value {
 
 /// Dispatches a single JSON-RPC 2.0 MCP request.
 ///
-/// Returns `None` for JSON-RPC notifications (requests without an `id` or
-/// `notifications/*` methods).
+/// Returns `None` for JSON-RPC notifications without an `id` or
+/// `notifications/*` methods.
 #[must_use]
 pub fn handle_mcp_request(req: &Value) -> Option<Value> {
     let id = req.get("id").cloned();
@@ -197,7 +197,7 @@ pub fn handle_mcp_request(req: &Value) -> Option<Value> {
     }
 }
 
-/// Runs the MCP server over newline-delimited stdin/stdout (`--transport stdio`).
+/// Runs the MCP server over newline-delimited stdin and stdout for `--transport stdio`.
 ///
 /// # Errors
 ///
@@ -241,14 +241,14 @@ pub async fn run_stdio() -> io::Result<()> {
     Ok(())
 }
 
-/// Builds the `axum` [`Router`] implementing MCP Streamable HTTP (`POST /mcp`).
+/// Builds the `axum` [`Router`] implementing MCP Streamable HTTP at `POST /mcp`.
 pub fn build_http_router() -> Router {
     Router::new()
         .route("/mcp", post(http_mcp_handler))
         .route("/health", get(http_health_handler))
 }
 
-/// Runs the MCP server over Streamable HTTP (`--transport http --bind <addr>`).
+/// Runs the MCP server over Streamable HTTP for `--transport http --bind <addr>`.
 ///
 /// # Errors
 ///

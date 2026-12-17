@@ -17,12 +17,9 @@ const FRAME_COUNT: usize = 50_000;
 const NUMERIC_CHANNELS: usize = 36;
 const CATEGORICAL_CHANNELS: usize = 4;
 
-// 36 * 50_000 * 8 B (Option<f32>)  = 14,400,000 B
-//  4 * 50_000 * 4 B (Option<u16>)  =    800,000 B
-//  1 * 50_000 * 4 B (u32 ts)       =    200,000 B
-// Total raw payload               ~= 15,400,000 B (~14.7 MiB).
-// Budget leaves comfortable headroom for channel metadata while catching any
-// accidental per-frame heap allocation or row-oriented regression.
+// Raw payload is ~15.4 MB across 50,000 frames: 36 Option<f32> channels,
+// 4 Option<u16> channels, and 1 u32 timestamp column. Budget leaves metadata
+// headroom while catching per-frame allocation regressions.
 const MAX_PEAK_HEAP_BYTES: usize = 18_000_000;
 const MAX_TOTAL_ALLOCATIONS: u64 = 512;
 

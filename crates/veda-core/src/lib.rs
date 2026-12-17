@@ -12,26 +12,26 @@
 //! - [`mod@unit`] defines canonical physical [`Unit`] values parsed without regex.
 //! - [`fault`] defines [`FaultCode`], [`FaultSystem`], and [`FaultStatus`] across
 //!   OBD-II, OBD-I blink, and OEM protocols.
-//! - [`channel`] stores time-series data in a `Struct-of-Arrays` layout
-//!   ([`ChannelId`], [`Channel`], [`ChannelValues`], and [`CategoricalColumn`]) to
-//!   keep peak heap memory low on constrained hardware.
+//! - [`channel`] stores time-series data in a `Struct-of-Arrays` layout via
+//!   [`ChannelId`], [`Channel`], [`ChannelValues`], and [`CategoricalColumn`]
+//!   to keep peak heap memory low on constrained hardware.
 //! - [`session`] ties metadata, timestamps, channels, faults, and
 //!   [`PointMeasurement`] values into a validated [`Session`].
-//! - [`tc`] parses `ThinkCar` and Launch `.TC` (`LSX8` and `LSX9`) binary logs.
+//! - [`tc`] parses `ThinkCar` and Launch `.TC` `LSX8` and `LSX9` binary logs.
 //! - [`tc_sanitize`] scrubs identifying metadata in `.TC` recordings in place.
 //! - [`csv`] streams generic OBD-II CSV logs into columnar [`Session`] values.
 //! - [`mod@export_csv`], [`mod@export_json`], and [`mod@export_mdf4`] export any
-//!   [`Session`] to open standards (CSV, JSON, and ASAM MDF4).
+//!   [`Session`] to open standards including CSV, JSON, and ASAM MDF4.
 //! - [`report`] defines the versioned [`DiagnosticReport`] open data contract.
 //! - [`analysis`] computes deterministic KOEO parity, Closed-Loop fuel-trim
 //!   bins, peak boost and FRP, and EVAP purge splits.
-//! - [`lttb`] provides O(N) Largest-Triangle-Three-Buckets chart downsampling.
+//! - [`lttb`] provides linear-time Largest-Triangle-Three-Buckets chart downsampling.
 //! - [`validate`] enforces deterministic report guardrails against raw telemetry.
 //! - [`error`] exposes [`ModelError`] for all fallible domain operations.
 //!
 //! # Guarantees
 //!
-//! - Zero `unsafe` code (`#![forbid(unsafe_code)]`).
+//! - Zero `unsafe` code, enforced by `#![forbid(unsafe_code)]`.
 //! - Zero regular expressions in parsing or validation.
 //! - Every [`Channel`] in a [`Session`] has a unique [`ChannelId`] and matches
 //!   `Session::frame_count()`.

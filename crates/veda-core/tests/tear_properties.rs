@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Property-based bug-hunting suite for `veda-core` powered by `anomalyco/tear` (`tear-pbt`).
+//! Property-based bug-hunting suite for `veda-core` powered by `tear-pbt`.
 //!
 //! Verifies crash-freedom, offset-preserving sanitization, ISO 3779 VIN masking,
 //! SAE J2012 / UDS wire round-trips, LTTB downsampling invariants, and monotonic
@@ -40,7 +40,6 @@ fn tc_parser_inspector_and_sanitizer_never_panic_on_arbitrary_bytes(
     let _ = extract_vin_from_tc(&bytes);
     let _ = check_tc_sanitized(&bytes, SanitizeOptions::default());
 
-    // In-place sanitizer must never panic and must never shift or resize the buffer.
     let mut copy = bytes;
     let _ = sanitize_tc_in_place(&mut copy, SanitizeOptions::default());
     prop_assert_eq!(copy.len(), orig_len);

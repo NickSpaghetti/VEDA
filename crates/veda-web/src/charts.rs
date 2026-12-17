@@ -1,5 +1,6 @@
-//! Viewport-aware LTTB series builder, drive-region detector, and scatter payload
-//! for `uPlot` multi-channel rendering in `veda-web`.
+//! Viewport-aware LTTB series, drive-region, and scatter builders for `uPlot`.
+//!
+//! Produces multi-channel lane payloads and diagnostic summaries for `veda-web`.
 
 use serde::{Deserialize, Serialize};
 use veda_core::{
@@ -29,9 +30,9 @@ pub enum InductionClass {
 pub enum BaroSource {
     /// Live barometric pressure channel in the recording.
     LiveBaro,
-    /// Key-on engine-off (`KOEO`) intake MAP mean.
+    /// Key-on engine-off `KOEO` intake MAP mean.
     KoeoMap,
-    /// Standard sea-level atmospheric estimate (`101.3 kPa`).
+    /// Standard sea-level atmospheric estimate of `101.3 kPa`.
     #[default]
     Estimated,
 }
@@ -50,7 +51,7 @@ pub struct SeriesQuery {
     pub start: Option<usize>,
     /// Inclusive ending frame index for zoomed viewports.
     pub end: Option<usize>,
-    /// Maximum points per lane (clamped to [`MIN_VIEWPORT_POINTS`]..=[`MAX_VIEWPORT_POINTS`]).
+    /// Maximum points per lane, clamped to [`MIN_VIEWPORT_POINTS`]..=[`MAX_VIEWPORT_POINTS`].
     pub max_points: Option<usize>,
     /// Optional comma-separated list of channel IDs to include.
     pub channels: Option<String>,
@@ -61,7 +62,7 @@ pub struct SeriesQuery {
 pub struct LaneBaseline {
     /// Physical value on the lane's Y axis.
     pub value: f64,
-    /// Human-readable label shown inside the plot (for example `0% ideal`).
+    /// Human-readable label shown inside the plot, such as `0% ideal`.
     pub label: String,
 }
 
@@ -72,20 +73,20 @@ pub struct LaneBand {
     pub min: f64,
     /// Upper bound of the universal normal operating range.
     pub max: f64,
-    /// Short human-readable band label (for example `+/-5% normal`).
+    /// Short human-readable band label, such as `+/-5% normal`.
     pub label: String,
 }
 
 /// A single-unit `uPlot` lane payload with honest null gaps.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChartLane {
-    /// Stable channel identifier (`total_trim` for synthetic STFT+LTFT, or session channel ID).
+    /// Stable channel identifier: `total_trim` for synthetic STFT+LTFT, or a session channel ID.
     pub id: String,
     /// Display name for the dedicated lane header row.
     pub label: String,
-    /// Physical unit string (for example `%`, `kPa`, `lambda`).
+    /// Physical unit string, such as `%`, `kPa`, or `lambda`.
     pub unit: String,
-    /// CSS custom property name for the trace color (for example `--c-trim`).
+    /// CSS custom property name for the trace color, such as `--c-trim`.
     pub color_var: String,
     /// Minimum finite value across the full recording.
     pub min: Option<f64>,
@@ -93,16 +94,16 @@ pub struct ChartLane {
     pub max: Option<f64>,
     /// Optional physical reference baseline.
     pub baseline: Option<LaneBaseline>,
-    /// Optional universal normal operating range band (never set on build-dependent lanes).
+    /// Optional universal normal operating range band, never set on build-dependent lanes.
     pub band: Option<LaneBand>,
-    /// Downsampled Y values aligned 1-to-1 with `timestamps_s` (`None` renders as an honest gap).
+    /// Downsampled Y values aligned 1-to-1 with `timestamps_s`; `None` renders as an honest gap.
     pub values: Vec<Option<f64>>,
 }
 
 /// Named driving phase rendered in the dedicated `REGIONS` marker track.
 #[derive(Debug, Clone, Serialize)]
 pub struct DriveRegion {
-    /// Short region label (`KOEO`, `Boost`, `Idle`, or `Idle lean`).
+    /// Short region label: `KOEO`, `Boost`, `Idle`, or `Idle lean`.
     pub label: String,
     /// Inclusive starting frame index.
     pub start_frame: usize,
@@ -112,16 +113,16 @@ pub struct DriveRegion {
     pub start_s: f64,
     /// End timestamp in seconds.
     pub end_s: f64,
-    /// Whether this region represents a flagged anomaly (subtle `--c-trim` tint).
+    /// Whether this region represents a flagged anomaly with a subtle `--c-trim` tint.
     pub anomaly: bool,
 }
 
 /// One point in the diagnostic scatter plot.
 #[derive(Debug, Clone, Serialize)]
 pub struct ScatterPoint {
-    /// Horizontal value (typically airflow `RPM * MAP` or `MAP` kPa).
+    /// Horizontal value, typically airflow `RPM * MAP` or `MAP` kPa.
     pub x: f64,
-    /// Vertical value (typically Total Fuel Trim `%`).
+    /// Vertical value, typically Total Fuel Trim `%`.
     pub y: f64,
     /// Source frame index for cursor synchronization.
     pub frame: usize,
@@ -164,9 +165,9 @@ pub struct HighlightView {
     pub title: String,
     /// Concise body description.
     pub detail: String,
-    /// Right-aligned metric callout (for example `+28.9%` or `OK`).
+    /// Right-aligned metric callout, such as `+28.9%` or `OK`.
     pub metric: String,
-    /// Frame range caption (for example `F285-329`).
+    /// Frame range caption, such as `F285-329`.
     pub frame_caption: String,
     /// Inclusive start frame for chart window wash.
     pub start_frame: usize,
@@ -179,15 +180,15 @@ pub struct HighlightView {
 /// Barometric-aware induction classification for a telemetry session.
 #[derive(Debug, Clone, Serialize)]
 pub struct InductionSummary {
-    /// Induction classification (`forced_induction`, `naturally_aspirated`, or `unverified`).
+    /// Induction classification: `forced_induction`, `naturally_aspirated`, or `unverified`.
     pub classification: InductionClass,
     /// Human-readable status chip label.
     pub label: String,
     /// Ambient barometric pressure reference in kPa.
     pub baro_kpa: f64,
-    /// Reference provenance (`live_baro`, `koeo_map`, or `estimated`).
+    /// Reference provenance: `live_baro`, `koeo_map`, or `estimated`.
     pub baro_source: BaroSource,
-    /// Peak gauge pressure (`MAP - Baro`) in kPa when MAP is available.
+    /// Peak gauge pressure `MAP - Baro` in kPa when MAP is available.
     pub peak_gauge_kpa: Option<f64>,
 }
 
@@ -225,13 +226,13 @@ pub struct ChartSeriesPayload {
     pub timestamps_s: Vec<f64>,
     /// Original frame index corresponding to each entry in `timestamps_s`.
     pub frames: Vec<usize>,
-    /// RPM values aligned to `frames` (for the bottom cursor footer).
+    /// RPM values aligned to `frames` for the bottom cursor footer.
     pub rpm: Vec<Option<f64>>,
-    /// Closed-loop status aligned to `frames` (`true` when closed-loop).
+    /// Closed-loop status aligned to `frames`; `true` when closed-loop.
     pub closed_loop: Vec<bool>,
     /// Single-unit `uPlot` lanes.
     pub lanes: Vec<ChartLane>,
-    /// Full-drive overview series (first lane downsampled to ~240 pts) for the bottom minimap.
+    /// Full-drive overview X timestamps, ~240 points from the first lane, for the bottom minimap.
     pub minimap_x: Vec<f64>,
     /// Full-drive overview Y values for the bottom minimap.
     pub minimap_y: Vec<Option<f64>>,
@@ -239,15 +240,13 @@ pub struct ChartSeriesPayload {
     pub regions: Vec<DriveRegion>,
     /// Diagnostic scatter payload.
     pub scatter: ScatterPayload,
-    /// Barometric-aware induction classification (`forced_induction`, `naturally_aspirated`, `unverified`).
+    /// Barometric-aware induction classification: `forced_induction`, `naturally_aspirated`, or `unverified`.
     pub induction: InductionSummary,
     /// Quick-select diagnostic channel presets matched against this session.
     pub presets: Vec<DiagnosticPreset>,
 }
 
-/// Builds the viewport-aware LTTB [`ChartSeriesPayload`] for `uPlot`.
-/// Builds a downsampled viewport series payload for a recording using universal
-/// reference bands.
+/// Builds a downsampled viewport [`ChartSeriesPayload`] using universal reference bands.
 #[must_use]
 pub fn build_chart_series(
     session: &Session,
@@ -257,10 +256,10 @@ pub fn build_chart_series(
     build_chart_series_with_profile(session, analysis, query, None)
 }
 
-/// Builds a downsampled viewport series payload, optionally honoring a
-/// vehicle's configured [`veda_core::build_profile::VehicleBuildProfile`] for
-/// build-specific reference bands (target boost, WOT lambda, base FRP, custom
-/// thermostat).
+/// Builds a downsampled viewport series payload with optional build-profile bands.
+///
+/// Honors a configured [`veda_core::build_profile::VehicleBuildProfile`] for
+/// build-specific target boost, WOT lambda, base FRP, and thermostat bands.
 #[must_use]
 #[expect(
     clippy::too_many_lines,
@@ -386,7 +385,6 @@ pub fn build_chart_series_with_profile(
         });
     }
 
-    // Full-drive minimap overview (~240 points) using the primary lane.
     let minimap_frames = sample_viewport_frames(session, &primary_series, 0, total_frames - 1, 240);
     let minimap_x: Vec<f64> = minimap_frames
         .iter()
@@ -923,8 +921,7 @@ fn extract_full_series(session: &Session, id: &str) -> Vec<Option<f64>> {
         .collect()
 }
 
-/// Selects frame indices inside `[start..=end]` using LTTB on `primary_series`
-/// while preserving null gap boundaries so `uPlot` renders honest gaps.
+/// Selects frame indices inside `[start..=end]` via LTTB while preserving null gaps.
 fn sample_viewport_frames(
     session: &Session,
     primary_series: &[Option<f64>],
@@ -937,7 +934,6 @@ fn sample_viewport_frames(
         return (start..=end).collect();
     }
 
-    // Build LTTB input from finite points in the viewport.
     let mut finite_pts = Vec::with_capacity(span);
     for idx in start..=end {
         if let Some(y) = primary_series.get(idx).copied().flatten() {
@@ -951,7 +947,6 @@ fn sample_viewport_frames(
     }
 
     if finite_pts.len() <= 2 {
-        // Uniform index step when primary lane has no/few finite points.
         let mut out = Vec::with_capacity(max_points);
         for i in 0..max_points {
             let pos = start + (i * (span - 1)) / (max_points - 1).max(1);
@@ -1575,7 +1570,6 @@ fn detect_drive_regions(
         regions.push(make_region(session, &label, s, e, false));
     }
 
-    // Longest contiguous idle window (RPM 400..1100 and MAP < 45 kPa).
     let rpm = find_channel_series(
         session,
         &["rpm", "engine rpm", "engine_rpm", "engine speed"],

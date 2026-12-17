@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Headless `opentui::testing::TestApp` integration tests for `veda-tui`
-//! covering launcher, Neovim keybindings, sparklines, bins, and validated reports.
+//! Headless `opentui::testing::TestApp` integration tests for `veda-tui`.
+//!
+//! Covers the launcher, Neovim keybindings, sparklines, bins, and validated
+//! reports.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -36,7 +38,6 @@ fn opens_tc_and_csv_in_process_and_handles_neovim_navigation_and_bins()
     assert!(frame.row(0).contains("sample_lsx9.tc"));
     assert!(frame.row(0).contains("[TECH]"));
 
-    // Default selects Intake MAP (index 1); j/G/gg navigate cleanly.
     assert_eq!(state.borrow().selected_channel, 1);
     app.press("j");
     assert_eq!(state.borrow().selected_channel, 2);
@@ -45,31 +46,26 @@ fn opens_tc_and_csv_in_process_and_handles_neovim_navigation_and_bins()
     app.press("g");
     app.press("g");
     assert_eq!(state.borrow().selected_channel, 0);
-    // Wrap-around: pressing k at top wraps to bottom, pressing j at bottom wraps to top.
     app.press("k");
     assert_eq!(state.borrow().selected_channel, 3);
     app.press("j");
     assert_eq!(state.borrow().selected_channel, 0);
 
-    // No middle-dot separators anywhere on screen.
     let all_rows: String = (0..32).map(|r| frame.row(r)).collect::<Vec<_>>().join("\n");
     assert!(!all_rows.contains('·'));
 
-    // l / h frame scrubbing
     app.press("l");
     app.press("l");
     assert_eq!(state.borrow().cursor_frame, 2);
     app.press("h");
     assert_eq!(state.borrow().cursor_frame, 1);
 
-    // b cycles deterministic diagnostic bin view
     assert_eq!(state.borrow().bin_view, BinView::Airflow);
     app.press("b");
     assert_eq!(state.borrow().bin_view, BinView::Map);
     app.press("b");
     assert_eq!(state.borrow().bin_view, BinView::Rpm);
 
-    // Tab switches active pane; r toggles register
     app.press("tab");
     assert_eq!(state.borrow().active_pane, ActivePane::Bins);
     app.press("tab");
@@ -77,7 +73,6 @@ fn opens_tc_and_csv_in_process_and_handles_neovim_navigation_and_bins()
     app.press("r");
     assert_eq!(state.borrow().register, Register::Plain);
 
-    // CSV also loads cleanly in-process.
     let (_csv_name, csv_session) = load_session_in_process(&fixture("sample_obd2.csv"))?;
     assert_eq!(csv_session.frame_count(), 4);
     Ok(())
@@ -103,7 +98,6 @@ fn help_overlay_and_filter_work_consistently() -> Result<(), Box<dyn std::error:
     app.press("escape");
     assert!(!state.borrow().show_help);
 
-    // Pressing `i` opens the inline Sensor Guide overlay for the selected channel.
     app.press("i");
     assert!(state.borrow().show_sensor_info);
     let info_text = app.render().text();
@@ -123,7 +117,6 @@ fn help_overlay_and_filter_work_consistently() -> Result<(), Box<dyn std::error:
     app.press("return");
     assert_eq!(state.borrow().filtered_channel_indices().len(), 1);
 
-    // <Space>o opens the interactive launcher from the workbench, Esc returns.
     app.press("space");
     app.press("o");
     assert_eq!(state.borrow().screen, Screen::Launcher);
@@ -195,10 +188,8 @@ fn validated_report_toggles_register_jumps_to_evidence_and_refuses_invalid()
         }"#,
     )?;
 
-    // Refuses unvalidated report.
     assert!(load_validated_report(&session, &bad_path).is_err());
 
-    // Loads validated report and mounts TUI.
     let report = load_validated_report(&session, &valid_path)?;
     let app = TestApp::new(110, 32);
     let state = build_tui(
@@ -213,7 +204,6 @@ fn validated_report_toggles_register_jumps_to_evidence_and_refuses_invalid()
         .join("\n");
     assert!(tech_text.contains("Peak MAP 175 kPa"));
 
-    // Toggle to Plain English with `r`.
     app.press("r");
     let plain_frame = app.render();
     let plain_text: String = (0..32)
@@ -222,7 +212,6 @@ fn validated_report_toggles_register_jumps_to_evidence_and_refuses_invalid()
         .join("\n");
     assert!(plain_text.contains("Healthy boost"));
 
-    // Focus Findings pane and press Enter -> jumps cursor straight to F2!
     app.press("tab");
     app.press("tab");
     assert_eq!(state.borrow().active_pane, ActivePane::Findings);
@@ -242,18 +231,15 @@ fn launcher_supports_bash_tab_autocomplete_and_opens_fixture() {
 
     assert_eq!(state.borrow().screen, Screen::Launcher);
 
-    // Type `fix` + Tab -> completes `fixtures/`!
     app.press("/");
     app.type_text("fix");
     app.press("tab");
     assert_eq!(state.borrow().filter_query, "fixtures/");
 
-    // Type `sample_l` + Tab -> completes common prefix `fixtures/sample_lsx`!
     app.type_text("sample_l");
     app.press("tab");
     assert_eq!(state.borrow().filter_query, "fixtures/sample_lsx");
 
-    // Type `9` + Tab -> completes `fixtures/sample_lsx9.tc`, Enter opens Workbench!
     app.type_text("9");
     app.press("tab");
     assert_eq!(state.borrow().filter_query, "fixtures/sample_lsx9.tc");
@@ -266,18 +252,15 @@ fn launcher_supports_bash_tab_autocomplete_and_opens_fixture() {
 #[test]
 fn responsive_tiers_column_headers_and_selected_label_scroll()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Pure marquee helper: short labels stay unchanged, long labels pause then scroll.
     assert_eq!(scroll_window("Engine RPM", 16, 5), "Engine RPM");
     let long_lbl = "Absolute Throttle Position Sensor B";
     assert_eq!(scroll_window(long_lbl, 12, 0), "Absolute Thr");
     assert_eq!(scroll_window(long_lbl, 12, 4), "bsolute Thro");
 
-    // Nice rounded Y-axis bounds and readable elapsed time formatting.
     assert_eq!(nice_axis_bounds(20.0, 171.0), (0.0, 200.0));
     assert_eq!(format_elapsed_ms(167_000), "2:47");
     assert_eq!(format_elapsed_ms(334_000), "5:34");
 
-    // Tall terminal shows column headers (CHANNEL / VALUE in Tech, SENSOR / NOW in Plain).
     let (name, session) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
     let tall_app = TestApp::new(110, 32);
     let tall_state = build_tui(&tall_app, TuiState::new(name.clone(), session));
@@ -299,18 +282,15 @@ fn responsive_tiers_column_headers_and_selected_label_scroll()
     assert!(plain_frame.row(0).contains("Time "));
     assert!(plain_text.contains("0:00"));
     assert!(!plain_text.contains("F0 ("));
-    // Braille waveform or vertical crosshair rendered in chart.
     assert!(
         plain_text
             .chars()
             .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c))
     );
 
-    // Peak jump `p` moves cursor to Intake MAP's peak (frame 4 in sample_lsx9.tc).
     tall_app.press("p");
     assert_eq!(tall_state.borrow().cursor_frame, 4);
 
-    // Compact tiled terminal (80x12) switches to tabbed single-pane mode with 1-4 shortcuts.
     let (_name2, session2) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
     let compact_app = TestApp::new(80, 12);
     let compact_state = build_tui(&compact_app, TuiState::new(name, session2));
@@ -328,8 +308,6 @@ fn responsive_tiers_column_headers_and_selected_label_scroll()
     compact_app.press("1");
     assert_eq!(compact_state.borrow().active_pane, ActivePane::Channels);
 
-    // Security & robustness checks: control/bidi stripping, non-regular file rejection,
-    // and valid help groups.
     let dirty = "hello\x1b]0;title\x07\nworld\t\u{202E}evil";
     let clean = sanitize_for_terminal(dirty);
     assert!(!clean.contains('\x1b'));
@@ -349,13 +327,11 @@ fn responsive_tiers_column_headers_and_selected_label_scroll()
         ));
     }
 
-    // Tiny 20x8 terminal renders without panicking.
     let (_n3, s3) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
     let tiny_app = TestApp::new(20, 8);
     let _tiny_state = build_tui(&tiny_app, TuiState::new("tiny.tc".to_owned(), s3));
     let _ = tiny_app.render();
 
-    // Categorical values with carriage returns/newlines never inject extra rows in [2].
     let mut dirty_session = veda_core::Session::new(
         veda_core::SessionMetadata::new(
             veda_core::SourceFormat::Csv,
@@ -394,12 +370,10 @@ fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dy
     let app = TestApp::new(110, 32);
     let state = build_tui(&app, TuiState::new(name, session));
 
-    // Driving-phase REGIONS track is computed and rendered above the Braille chart.
     assert_ne!(state.borrow().driving_regions.len(), 0);
     let initial_text = app.render().text();
     assert!(initial_text.contains("REGIONS"));
 
-    // Press Space in [1] CHANNELS to pin 3 channels into synchronized stacked lanes.
     assert_eq!(state.borrow().active_pane, ActivePane::Channels);
     app.press("space");
     assert_eq!(state.borrow().pinned_channels.len(), 1);
@@ -410,7 +384,6 @@ fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dy
     app.press("space");
     assert_eq!(state.borrow().pinned_channels.len(), 3);
 
-    // A 4th pin is cleanly rejected while keeping the 3 pinned lanes intact.
     app.press("j");
     app.press("space");
     assert_eq!(state.borrow().pinned_channels.len(), 3);
@@ -427,12 +400,10 @@ fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dy
     assert!(stacked_text.contains("[P2]"));
     assert!(stacked_text.contains("[P3]"));
 
-    // Synchronized scrub and zoom keep all pinned lanes aligned.
     app.press("L");
     let scrubbed = state.borrow().cursor_frame;
     assert!(scrubbed > 0);
 
-    // Region jump `]r` and `[r` move the cursor between detected driving phases.
     let region_count = state.borrow().driving_regions.len();
     if region_count >= 2 {
         app.press("]");
@@ -457,7 +428,6 @@ fn pinning_multiple_channels_and_regions_track_navigation() -> Result<(), Box<dy
         );
     }
 
-    // Pressing Space on an already-pinned channel unpins it.
     app.press("k");
     app.press("space");
     assert_eq!(state.borrow().pinned_channels.len(), 2);
@@ -484,8 +454,6 @@ fn side_by_side_recording_comparison_shows_deltas_in_both_registers()
             .with_comparison_session("drive_b.tc".to_owned(), session_b),
     );
 
-    // Shop Tech register shows `vs` in top bar, stacked [A:] / [B:] waveforms,
-    // DELTA (B-A) in [3], and COMPARISON SUMMARY in [4].
     let tech_text = app.render().text();
     assert!(tech_text.contains("drive_a.tc vs drive_b.tc"));
     assert!(tech_text.contains("[A:drive_a.tc]"));
@@ -494,14 +462,12 @@ fn side_by_side_recording_comparison_shows_deltas_in_both_registers()
     assert!(tech_text.contains("DELTA (B-A)"));
     assert!(tech_text.contains("COMPARISON SUMMARY"));
 
-    // Toggle to Plain English (`r`) -> zero abbreviations, CHANGE column and Plain summary.
     app.press("r");
     let plain_text = app.render().text();
     assert!(plain_text.contains("DRIVE A"));
     assert!(plain_text.contains("CHANGE"));
     assert!(plain_text.contains("Drive A (drive_a.tc) vs Drive B (drive_b.tc)"));
 
-    // Pressing `c` opens the interactive launcher in COMPARE LAUNCHER mode.
     app.press("c");
     assert_eq!(state.borrow().screen, Screen::Launcher);
     assert!(state.borrow().launcher_compare_mode);
@@ -511,7 +477,6 @@ fn side_by_side_recording_comparison_shows_deltas_in_both_registers()
     assert_eq!(state.borrow().screen, Screen::Workbench);
     assert!(!state.borrow().launcher_compare_mode);
 
-    // `:uncompare` exits comparison mode cleanly.
     app.press(":");
     app.type_text("uncompare");
     app.press("return");
@@ -527,7 +492,6 @@ fn toml_theme_config_supports_presets_named_themes_overrides_and_malformed_hex_f
     use opentui::prelude::Color;
     use veda_tui::{Palette, ThemeConfig, parse_hex_color};
 
-    // Valid & malformed hex parsing (zero regex).
     assert_eq!(
         parse_hex_color("#1a1b26"),
         Some(Color::rgb(0x1a, 0x1b, 0x26))
@@ -540,7 +504,6 @@ fn toml_theme_config_supports_presets_named_themes_overrides_and_malformed_hex_f
     assert_eq!(parse_hex_color("#123"), None);
     assert_eq!(parse_hex_color(""), None);
 
-    // Missing/empty config falls back cleanly to apple-dark.
     let empty = ThemeConfig::parse_toml("");
     assert_eq!(Palette::resolve(&empty, None, None), Palette::apple_dark());
     assert_eq!(
@@ -548,8 +511,6 @@ fn toml_theme_config_supports_presets_named_themes_overrides_and_malformed_hex_f
         Palette::apple_light()
     );
 
-    // Named user theme + partial overrides (both hyphenated and underscored keys)
-    // + malformed hex safely ignored.
     let raw = r##"
 theme = "tokyo-night"
 surface-1 = "#24283b"
@@ -570,10 +531,8 @@ trace-2 = "#9ece6a"
     assert_eq!(resolved.surface_1, Color::rgb(0x24, 0x28, 0x3b));
     assert_eq!(resolved.c_trim, Color::rgb(0xe0, 0xaf, 0x68));
     assert_eq!(resolved.c_lam, Color::rgb(0x9e, 0xce, 0x6a));
-    // Malformed `trace-1 = "#nothex"` falls back cleanly to apple-dark's c_map.
     assert_eq!(resolved.c_map, Palette::apple_dark().c_map);
 
-    // Precedence: --theme > VEDA_THEME > config.theme (empty/whitespace ignored per tier).
     let via_empty_env = Palette::resolve(&cfg, None, Some("   "));
     assert_eq!(via_empty_env, resolved);
     let via_empty_cli = Palette::resolve(&cfg, Some(""), None);
@@ -583,8 +542,6 @@ trace-2 = "#9ece6a"
     let via_cli = Palette::resolve(&cfg, Some("apple-dark"), Some("apple-light"));
     assert_eq!(via_cli.bg, Palette::apple_dark().bg);
 
-    // Case-insensitive named theme lookup & explicit `base = "apple-light"` without
-    // false positives on names like "moonlight".
     let mixed = ThemeConfig::parse_toml(
         r##"
 [themes.Moonlight]
@@ -602,7 +559,6 @@ accent = "#ff5500"
     assert_eq!(paper.bg, Palette::apple_light().bg);
     assert_eq!(paper.accent, Color::rgb(0xff, 0x55, 0x00));
 
-    // File loader security bounds: missing file, directory, non-UTF-8, and oversized file.
     let tmp = std::env::temp_dir().join(format!("veda_tui_cfg_test_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     let _ = std::fs::create_dir_all(&tmp);
@@ -633,7 +589,6 @@ accent = "#ff5500"
     );
     let _ = std::fs::remove_dir_all(&tmp);
 
-    // Syntax-broken TOML falls back safely to apple-dark without panicking.
     let broken = ThemeConfig::parse_toml("theme = [unterminated");
     assert_eq!(Palette::resolve(&broken, None, None), Palette::apple_dark());
 }
@@ -653,7 +608,6 @@ fn tui_ex_commands_verify_and_preview_wasm_plugins() -> Result<(), Box<dyn std::
         .join("foobar-e85-blend")
         .join("foobar-e85-blend.wasm");
 
-    // 1. `:plugin-verify <path.wasm>` validates the packed WASM binary and opens the overlay.
     app.press(":");
     app.type_text(&format!("plugin-verify {}", e85_wasm.display()));
     app.press("return");
@@ -665,7 +619,6 @@ fn tui_ex_commands_verify_and_preview_wasm_plugins() -> Result<(), Box<dyn std::
     app.press("escape");
     assert!(state.borrow().plugin_overlay.is_none());
 
-    // 2. `:plugin <path.wasm>` runs render_panel in wasmi and previews plain text in the TUI.
     app.press(":");
     app.type_text(&format!("plugin {}", e85_wasm.display()));
     app.press("return");

@@ -14,13 +14,13 @@ use tokio::sync::broadcast;
 /// Live update event emitted whenever a validated report is persisted.
 #[derive(Debug, Clone)]
 pub struct ReportPublishedEvent {
-    /// Target diagnostic session public identifier (`ses_*`).
+    /// Target diagnostic session public identifier with the `ses_` prefix.
     pub session_id: String,
     /// Opaque read-only share token for `/reports/{token}`.
     pub share_token: String,
-    /// Explicit urgency label (`Info`, `Monitor`, `Service soon`, `Stop driving`).
+    /// Explicit urgency label: `Info`, `Monitor`, `Service soon`, or `Stop driving`.
     pub urgency_label: String,
-    /// CSS urgency modifier (`info`, `monitor`, `service_soon`, `stop_driving`).
+    /// CSS urgency modifier: `info`, `monitor`, `service_soon`, or `stop_driving`.
     pub urgency_code: String,
 }
 

@@ -1,5 +1,7 @@
-//! Deterministic synthetic `.TC` fault draft generator for `/inspector`
-//! demonstrations, learning, and automated regression tests.
+//! Deterministic synthetic `.TC` fault draft generator.
+//!
+//! Produces reproducible fault recordings for `/inspector` demonstrations,
+//! learning, and automated regression tests.
 
 use serde::{Deserialize, Serialize};
 
@@ -9,10 +11,10 @@ use crate::inspect::{DraftChannel, TcDraftSpec};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyntheticFaultKind {
-    /// `P0171` lean idle vacuum leak (+19% total trim during idle window).
+    /// `P0171` lean idle vacuum leak with +19% total trim during idle.
     #[default]
     P0171LeanIdle,
-    /// `P0172` rich mixture (-19% total trim window).
+    /// `P0172` rich mixture with a -19% total trim window.
     P0172RichMixture,
     /// `P0299` underboost under high throttle/RPM load.
     P0299Underboost,
@@ -20,7 +22,7 @@ pub enum SyntheticFaultKind {
     P0300Misfire,
     /// `P0420` downstream O2 mirroring upstream during warm cruise.
     P0420Catalyst,
-    /// `P0128` thermostat stuck open (coolant drop under cruise airflow).
+    /// `P0128` thermostat stuck open with coolant drop under cruise airflow.
     P0128Thermostat,
     /// `P0562` charging voltage sag below 12.4 V while running.
     P0562LowVoltage,
@@ -76,7 +78,7 @@ impl SyntheticFaultKind {
         }
     }
 
-    /// Parses a code or key string (e.g. `"P0171"` or `"p0299"`) into a [`SyntheticFaultKind`].
+    /// Parses a code or key string such as `"P0171"` or `"p0299"` into a [`SyntheticFaultKind`].
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_uppercase().as_str() {
@@ -112,9 +114,10 @@ fn channel_step(name: &str, unit: &str, normal: &str, fault: &str, n: usize) -> 
     }
 }
 
-/// Builds a valid, deterministic [`TcDraftSpec`] containing a normal driving
-/// baseline, an injected causal fault window guaranteed to trip `evaluate_dtc`,
-/// and a clean recovery tail.
+/// Builds a deterministic [`TcDraftSpec`] for the requested synthetic fault.
+///
+/// Includes a normal driving baseline, an injected causal fault window
+/// guaranteed to trip `evaluate_dtc`, and a clean recovery tail.
 #[must_use]
 #[expect(
     clippy::too_many_lines,

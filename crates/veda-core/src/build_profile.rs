@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
-//! Vehicle Build Profile domain model, built-in zero-Googling archetype presets,
-//! Known-Good Baseline readiness evaluation, and baseline drift comparison.
+//! Vehicle build profile models, archetype presets, and baseline comparisons.
 //!
-//! All physical targets use canonical SI units (`kPa`, `lambda`, `rpm`, `degC`)
-//! matching the 3NF `vehicle_build_profiles` and `vehicle_baselines` tables so
-//! stock and modified builds are evaluated against accurate targets rather than
-//! generic guesses.
+//! Covers zero-Googling archetype presets, Known-Good Baseline readiness
+//! evaluation, and baseline drift comparison. All physical targets use
+//! canonical SI units: `kPa`, `lambda`, `rpm`, and `degC`, matching the 3NF
+//! `vehicle_build_profiles` and `vehicle_baselines` tables so stock and
+//! modified builds are evaluated against accurate targets rather than generic
+//! guesses.
 
 use serde::{Deserialize, Serialize};
 
@@ -23,10 +24,10 @@ use crate::unit::Unit;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FuelType {
-    /// Standard pump gasoline (87-93 AKI).
+    /// Standard pump gasoline, typically 87 to 93 AKI.
     #[default]
     Gasoline,
-    /// High-ethanol blend (~85% ethanol).
+    /// High-ethanol blend at roughly 85% ethanol.
     E85,
     /// Flex-fuel sensor-equipped build.
     FlexFuel,
@@ -156,14 +157,14 @@ impl InductionType {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FuelingArchitecture {
-    /// Port fuel injection (typical 250-450 kPa rail pressure).
+    /// Port fuel injection, typically 250 to 450 kPa rail pressure.
     #[default]
     Pfi,
-    /// Gasoline direct injection (typical 3,000-25,000 kPa rail pressure).
+    /// Gasoline direct injection, typically 3,000 to 25,000 kPa rail pressure.
     Gdi,
     /// Combined port + direct injection.
     DualPfiGdi,
-    /// Common-rail direct-injection diesel (30,000-250,000 kPa).
+    /// Common-rail direct-injection diesel, typically 30,000 to 250,000 kPa.
     DieselCrdi,
     /// Throttle-body injection.
     Tbi,
@@ -259,16 +260,16 @@ impl ProfileSource {
     }
 }
 
-/// Canonical SI vehicle build profile targets (mirrors 3NF `vehicle_build_profiles`).
+/// Canonical SI vehicle build profile targets mirroring 3NF `vehicle_build_profiles`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VehicleBuildProfile {
-    /// Human-readable revision label (e.g. `"Stock"`, `"Stage 1 Pump 93"`).
+    /// Human-readable revision label such as `"Stock"` or `"Stage 1 Pump 93"`.
     pub label: String,
     /// Primary fuel type.
     pub fuel_type: FuelType,
-    /// Optional North American AKI octane rating (80..=120).
+    /// Optional North American AKI octane rating in `80..=120`.
     pub fuel_octane_aki: Option<i32>,
-    /// Optional ethanol percentage (0.0..=100.0).
+    /// Optional ethanol percentage in `0.0..=100.0`.
     pub ethanol_content_pct: Option<f64>,
     /// Induction architecture.
     pub induction_type: InductionType,
@@ -280,11 +281,11 @@ pub struct VehicleBuildProfile {
     pub preset_key: Option<String>,
     /// Optional Data Pack version string.
     pub preset_version: Option<String>,
-    /// Gauge boost target above barometric pressure in `kPa` (`None` for NA).
+    /// Gauge boost target above barometric pressure in `kPa`, or `None` for NA.
     pub target_boost_gauge_kpa: Option<f64>,
-    /// Target cruise equivalence ratio (`lambda`, `1.00` = stoichiometric).
+    /// Target cruise `lambda` equivalence ratio where `1.00` is stoichiometric.
     pub target_cruise_lambda: Option<f64>,
-    /// Target wide-open-throttle equivalence ratio (`lambda`).
+    /// Target wide-open-throttle `lambda` equivalence ratio.
     pub target_wot_lambda: Option<f64>,
     /// Target base / warm-idle fuel rail pressure in `kPa`.
     pub target_frp_idle_kpa: Option<f64>,
@@ -298,14 +299,15 @@ pub struct VehicleBuildProfile {
     pub thermostat_open_c: Option<f64>,
     /// Safe intake air temperature ceiling in degrees Celsius.
     pub max_iat_c: Option<f64>,
-    /// Optional build notes (mod list, injector size, tuner notes).
+    /// Optional build notes such as mod list, injector size, and tuner notes.
     pub notes: Option<String>,
 }
 
 impl VehicleBuildProfile {
-    /// Validates all domain and cross-column invariants matching the 3NF `CHECK`
-    /// constraints so invalid profiles are rejected with a clear user message
-    /// before hitting the database.
+    /// Validates domain and cross-column invariants for this build profile.
+    ///
+    /// Mirrors the 3NF `CHECK` constraints so invalid profiles are rejected with
+    /// a clear user message before hitting the database.
     ///
     /// # Errors
     ///
@@ -625,7 +627,7 @@ pub enum ReadinessStatus {
 }
 
 impl ReadinessStatus {
-    /// Canonical database string (`ready` | `marginal` | `overridden`).
+    /// Canonical database string: `ready`, `marginal`, or `overridden`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -636,21 +638,20 @@ impl ReadinessStatus {
     }
 }
 
-/// Deterministic evaluation of whether a session is healthy enough to pin as a
-/// vehicle's Known-Good Baseline drive.
+/// Deterministic Known-Good Baseline readiness evaluation for a session.
 #[derive(Debug, Clone, Serialize)]
 pub struct BaselineReadiness {
-    /// Recommended readiness tier (`Ready`, `Marginal`, or `Overridden` when blocked without a note).
+    /// Recommended readiness tier: `Ready`, `Marginal`, or `Overridden`.
     pub status: ReadinessStatus,
-    /// Deterministic quality / coverage score (`0..=100`).
+    /// Deterministic quality and coverage score in `0..=100`.
     pub score: i32,
     /// Whether an explicit override reason is required before pinning.
     pub requires_override: bool,
-    /// Total duration spent in warm idle (milliseconds).
+    /// Total duration spent in warm idle in milliseconds.
     pub warm_idle_duration_ms: i64,
-    /// Total duration spent in steady cruise (milliseconds).
+    /// Total duration spent in steady cruise in milliseconds.
     pub cruise_duration_ms: i64,
-    /// Total duration spent in acceleration / boost (milliseconds).
+    /// Total duration spent in acceleration or boost in milliseconds.
     pub wot_duration_ms: i64,
     /// Count of First-Look checks returning `HealthStatus::Attention`.
     pub attention_check_count: i32,
@@ -664,8 +665,9 @@ pub struct BaselineReadiness {
     pub reasons_technical: Vec<String>,
 }
 
-/// Evaluates whether `session` is clean and representative enough to serve as a
-/// vehicle's Known-Good Baseline recording.
+/// Evaluates whether `session` can serve as a Known-Good Baseline recording.
+///
+/// Checks health status, operating-phase coverage, and stored fault codes.
 #[must_use]
 pub fn evaluate_baseline_readiness(
     session: &Session,
@@ -792,7 +794,7 @@ pub struct BaselineDriftRow {
     pub baseline_value: String,
     /// Formatted value from the current recording.
     pub current_value: String,
-    /// Signed delta string (e.g. `"+4.2%"`, `"-18 kPa"`).
+    /// Signed delta string such as `"+4.2%"` or `"-18 kPa"`.
     pub delta_text: String,
     /// Drift severity tier.
     pub severity: DriftSeverity,
@@ -894,8 +896,10 @@ fn mean_cl_trim(analysis: &SessionAnalysis) -> Option<f64> {
     Some(weighted / (total_samples as f64))
 }
 
-/// Compares `current` against a vehicle's pinned `baseline` recording across
-/// key universal diagnostic metrics.
+/// Compares `current` against a vehicle's pinned `baseline` recording.
+///
+/// Evaluates drift across fuel trim, peak intake pressure, fuel rail pressure,
+/// coolant temperature, and charging voltage.
 #[must_use]
 #[expect(
     clippy::too_many_lines,
@@ -909,7 +913,6 @@ pub fn compare_to_baseline(
 ) -> BaselineComparison {
     let mut rows = Vec::new();
 
-    // 1. Closed-loop total fuel trim drift
     if let (Some(base_trim), Some(cur_trim)) = (
         mean_cl_trim(baseline_analysis),
         mean_cl_trim(current_analysis),
@@ -949,7 +952,6 @@ pub fn compare_to_baseline(
         });
     }
 
-    // 2. Peak Intake Manifold Pressure (MAP)
     if let (Some(base_map), Some(cur_map)) = (
         channel_peak_kpa(baseline, CanonicalChannel::Map),
         channel_peak_kpa(current, CanonicalChannel::Map),
@@ -979,7 +981,6 @@ pub fn compare_to_baseline(
         });
     }
 
-    // 3. Peak Fuel Rail Pressure (FRP)
     if let (Some(base_frp), Some(cur_frp)) = (
         channel_peak_kpa(baseline, CanonicalChannel::Frp),
         channel_peak_kpa(current, CanonicalChannel::Frp),
@@ -1010,7 +1011,6 @@ pub fn compare_to_baseline(
         });
     }
 
-    // 4. Peak Coolant Temperature (ECT)
     if let (Some(base_ect), Some(cur_ect)) = (
         channel_peak_celsius(baseline, CanonicalChannel::CoolantTemp),
         channel_peak_celsius(current, CanonicalChannel::CoolantTemp),
@@ -1039,7 +1039,6 @@ pub fn compare_to_baseline(
         });
     }
 
-    // 5. Median Charging Voltage
     if let (Some(base_v), Some(cur_v)) = (
         channel_median(baseline, CanonicalChannel::BatteryVoltage),
         channel_median(current, CanonicalChannel::BatteryVoltage),

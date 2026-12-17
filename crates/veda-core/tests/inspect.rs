@@ -61,7 +61,6 @@ fn corrupt_magic_and_block_type_emit_actionable_errors() {
             .any(|d| d.severity == DiagnosticSeverity::Error && d.quick_fix.is_some())
     );
 
-    // Restore magic, corrupt string table block type at 0x36 (0x34 + 2).
     bytes[0..4].copy_from_slice(b"LSX9");
     bytes[0x36] = 0xFF;
     let bad_blk = inspect_binary(&bytes);

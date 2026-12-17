@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! `veda plugin init` and `veda plugin verify` CLI subcommands for scaffolding
-//! and validating Tier-1 Data Packs and Tier-2 WASM plugin manifests.
+//! `veda plugin` subcommands for scaffolding, verifying, packing, and profiling plugins.
+//!
+//! Covers Tier-1 declarative Data Packs and Tier-2 sandboxed WebAssembly plugins.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,9 +21,9 @@ use veda_core::wasm_runtime::{
 /// Starter template tier for `veda plugin init`.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum InitTier {
-    /// Tier-1 declarative TOML Data Pack (zero executable code).
+    /// Tier-1 declarative TOML Data Pack with zero executable code.
     DataPack,
-    /// Tier-2 sandboxed WebAssembly plugin manifest (`veda-plugin.toml`).
+    /// Tier-2 sandboxed WebAssembly plugin manifest in `veda-plugin.toml`.
     Wasm,
 }
 
@@ -31,12 +32,12 @@ pub enum InitTier {
 pub enum PluginAction {
     /// Scaffold a valid starter Data Pack or WASM plugin manifest template.
     Init {
-        /// Unique lowercase plugin slug (e.g. `my-platform-pack`).
+        /// Unique lowercase plugin slug such as `my-platform-pack`.
         id: String,
-        /// Plugin tier template (`data-pack` or `wasm`).
+        /// Plugin tier template, either `data-pack` or `wasm`.
         #[arg(long, value_enum, default_value_t = InitTier::DataPack)]
         tier: InitTier,
-        /// Output file path (defaults to `<id>.toml` or `veda-plugin.toml`).
+        /// Output file path; defaults to `<id>.toml` or `veda-plugin.toml`.
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
@@ -59,10 +60,10 @@ pub enum PluginAction {
     Bench {
         /// Path to the compiled `.wasm` plugin binary.
         wasm: PathBuf,
-        /// Hook name to invoke (for example `render_panel`, `render_page`, or `vin_enrich`).
+        /// Hook name to invoke, such as `render_panel`, `render_page`, or `vin_enrich`.
         #[arg(long, default_value = "vin_enrich")]
         hook: String,
-        /// Inline JSON payload or `@path/to/input.json` (defaults to `{}`).
+        /// Inline JSON payload or `@path/to/input.json`; defaults to `{}`.
         #[arg(long, default_value = "{}")]
         input: String,
         /// Linear memory limit in MiB for the benchmark run.

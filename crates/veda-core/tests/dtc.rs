@@ -1,5 +1,7 @@
-//! Integration tests for `veda_core::dtc`: SAE J2012 / ISO 14229 UDS parsing,
-//! OEM subsystem fallback, Top-12 causal predicates, and synthetic `.TC` fault round-trips.
+//! Integration tests for `veda_core::dtc`.
+//!
+//! Covers SAE J2012 and ISO 14229 UDS parsing, OEM subsystem fallback, Top-12
+//! causal predicates, and synthetic `.TC` fault round-trips.
 
 use veda_core::dtc::{
     DtcCorrelationKind, DtcDomain, DtcScope, DtcSubsystem, SyntheticFaultKind, evaluate_dtc,
@@ -30,7 +32,6 @@ fn parses_obd2_uds_and_wire_encodings() {
         assert_eq!(d.failure_type_label, Some("Circuit Open"));
     }
 
-    // Wire 2-byte and 3-byte decoding
     assert_eq!(
         from_wire_u16(0x0171).map(|d| d.canonical),
         Some("P0171".to_owned())
@@ -40,7 +41,6 @@ fn parses_obd2_uds_and_wire_encodings() {
         Some("P0299-13".to_owned())
     );
 
-    // Scope boundary checks: P3000..P3399 OEM vs P3400..P3999 Generic
     assert_eq!(
         parse_dtc("P1128").map(|d| d.scope),
         Some(DtcScope::OemSpecific)
@@ -56,7 +56,6 @@ fn parses_obd2_uds_and_wire_encodings() {
         Some(DtcDomain::Network)
     );
 
-    // Invalid inputs rejected
     assert_eq!(parse_dtc(""), None);
     assert_eq!(parse_dtc("Z0171"), None);
     assert_eq!(parse_dtc("P4171"), None);
@@ -94,7 +93,6 @@ fn all_synthetic_fault_drafts_round_trip_and_trip_causal_predicates() {
             "expected matched diagnostic channels for {}",
             kind.dtc_code()
         );
-        // Verify +-2s padding expanded the [6..11] fault window cleanly.
         let win = &eval.windows[0];
         assert!(win.start_frame <= 6);
         assert!(win.end_frame >= 11);
@@ -142,9 +140,6 @@ fn catalog_search_and_multi_dtc_list_parsing_work() {
 
 #[test]
 fn multi_dtc_evaluation_unions_channels_and_detects_sequential_correlation() {
-    // 20 frames at 1s spacing:
-    // - Frames 2..8: lean trim spike (STFT +12%, LTFT +8% => +20% total trim) -> P0171
-    // - Frames 6..12: cylinder misfire counter increments -> P0300 starting after P0171
     let n = 20usize;
     let runtime: Vec<String> = (0..n).map(|i| i.to_string()).collect();
     let rpm: Vec<String> = vec!["1500".to_owned(); n];

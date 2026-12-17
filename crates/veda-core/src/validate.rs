@@ -9,9 +9,9 @@
 //! - Rejects cited channels that do not exist in the `Session` or non-numeric
 //!   channels used in numeric aggregates.
 //! - Rejects out-of-bounds frame ranges and empty sample windows.
-//! - Recomputes every cited aggregate (`mean`, `min`, `max`, `median`, `count`)
-//!   and point measurement from raw samples and rejects mismatches outside
-//!   [`ValidationOptions`] tolerance.
+//! - Recomputes every cited `mean`, `min`, `max`, `median`, and `count`
+//!   aggregate and point measurement from raw samples and rejects mismatches
+//!   outside [`ValidationOptions`] tolerance.
 //! - Emits structured, JSON-serializable [`ValidationViolation`] records with
 //!   `expected` and `claimed` values so agents can self-correct in a closed loop.
 
@@ -42,7 +42,7 @@ impl Default for ValidationOptions {
 }
 
 impl ValidationOptions {
-    /// Creates default tolerances (`0.05` absolute or `1%` relative).
+    /// Creates default tolerances of `0.05` absolute or `1%` relative.
     #[must_use]
     pub const fn new() -> Self {
         Self {

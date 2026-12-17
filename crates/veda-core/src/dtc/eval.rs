@@ -152,17 +152,17 @@ const SENSORS_FUEL_RAIL: &[SensorSlot] = &[
 /// One causal frame window matched by a deterministic DTC predicate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DtcWindow {
-    /// Inclusive zero-based start frame (with `2s` lead-in padding).
+    /// Inclusive zero-based start frame including `2s` lead-in padding.
     pub start_frame: usize,
-    /// Inclusive zero-based end frame (with `2s` recovery padding).
+    /// Inclusive zero-based end frame including `2s` recovery padding.
     pub end_frame: usize,
     /// Start timestamp in seconds.
     pub start_s: f64,
     /// End timestamp in seconds.
     pub end_s: f64,
-    /// Short metric summary (e.g. `"Peak +18.4% total trim"`).
+    /// Short metric summary such as `"Peak +18.4% total trim"`.
     pub peak_summary: String,
-    /// Plain-language sub-pattern tag (e.g. `"Idle vacuum leak pattern"`).
+    /// Plain-language sub-pattern tag such as `"Idle vacuum leak pattern"`.
     pub pattern_note: String,
 }
 
@@ -171,11 +171,11 @@ pub struct DtcWindow {
 pub struct DtcEvaluation {
     /// Parsed SAE J2012 / UDS metadata.
     pub parsed: ParsedDtc,
-    /// Owner-facing Plain English title (zero abbreviations).
+    /// Owner-facing Plain English title with zero abbreviations.
     pub title_plain: String,
     /// Shop-technician title.
     pub title_technical: String,
-    /// Owner-facing Plain English explanation (zero abbreviations).
+    /// Owner-facing Plain English explanation with zero abbreviations.
     pub explanation_plain: String,
     /// Shop-technician explanation.
     pub explanation_technical: String,
@@ -187,7 +187,7 @@ pub struct DtcEvaluation {
     pub matched_channel_ids: Vec<String>,
     /// Recipe sensor names not recorded in this session.
     pub missing_sensors: Vec<String>,
-    /// Causal frame windows (merged and padded by `2s` on each side).
+    /// Causal frame windows merged and padded by `2s` on each side.
     pub windows: Vec<DtcWindow>,
 }
 
@@ -1042,15 +1042,15 @@ fn extract_total_trim(session: &Session) -> Vec<Option<f64>> {
 /// One searchable generic OBD-II catalog entry for Workbench autocomplete.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DtcCatalogEntry {
-    /// Canonical 5-character OBD-II code (e.g. `"P0171"`).
+    /// Canonical 5-character OBD-II code such as `"P0171"`.
     pub code: &'static str,
-    /// Owner-facing Plain English title (zero abbreviations).
+    /// Owner-facing Plain English title with zero abbreviations.
     pub title_plain: &'static str,
     /// Shop-technician title.
     pub title_technical: &'static str,
-    /// Subsystem label (e.g. `"Fuel and Air Metering"`).
+    /// Subsystem label such as `"Fuel and Air Metering"`.
     pub subsystem_label: &'static str,
-    /// Searchable symptom keywords (space-separated lowercase).
+    /// Space-separated lowercase symptom keywords for search.
     #[serde(skip_serializing)]
     pub keywords: &'static str,
 }
@@ -1199,8 +1199,9 @@ const GENERIC_DTC_CATALOG: &[DtcCatalogEntry] = &[
     },
 ];
 
-/// Searches the built-in MIT-safe generic OBD-II catalog by code prefix or
-/// symptom keyword (case-insensitive, zero regex).
+/// Searches the built-in generic OBD-II catalog by code prefix or keyword.
+///
+/// Matching is case-insensitive and uses direct string scanning without regex.
 #[must_use]
 pub fn search_dtc_catalog(query: &str, limit: usize) -> Vec<DtcCatalogEntry> {
     if limit == 0 {
@@ -1239,9 +1240,10 @@ pub fn search_dtc_catalog(query: &str, limit: usize) -> Vec<DtcCatalogEntry> {
         .collect()
 }
 
-/// Splits a comma-, semicolon-, or whitespace-separated trouble code list into
-/// `(valid_canonical_codes, invalid_tokens)` while preserving order and
-/// deduplicating valid codes.
+/// Splits a delimited trouble code list into valid codes and invalid tokens.
+///
+/// Accepts comma, semicolon, or whitespace delimiters, preserves input order,
+/// and deduplicates valid canonical codes into `(valid_canonical_codes, invalid_tokens)`.
 #[must_use]
 pub fn parse_dtc_list(raw: &str) -> (Vec<String>, Vec<String>) {
     let mut valid = Vec::new();
@@ -1266,8 +1268,9 @@ pub fn parse_dtc_list(raw: &str) -> (Vec<String>, Vec<String>) {
 pub enum DtcCorrelationKind {
     /// Both trouble codes triggered during an overlapping time span.
     Overlapping,
-    /// The primary code triggered shortly before the secondary code (potential
-    /// root cause preceding a downstream symptom).
+    /// The primary code triggered shortly before the secondary code.
+    ///
+    /// Indicates a potential root cause preceding a downstream symptom.
     Preceding,
 }
 
@@ -1288,16 +1291,18 @@ pub struct DtcCorrelation {
     pub start_s: f64,
     /// End timestamp in seconds of the correlated span.
     pub end_s: f64,
-    /// How many seconds `primary_code` started before `secondary_code` (`>= 0.0`).
+    /// Non-negative lead time in seconds from `primary_code` to `secondary_code`.
     pub lead_seconds: f64,
-    /// Plain English correlation summary (zero abbreviations).
+    /// Plain English correlation summary with zero abbreviations.
     pub summary_plain: String,
     /// Shop-technician correlation summary.
     pub summary_technical: String,
 }
 
-/// Combined multi-DTC evaluation uniting matched channels, missing sensors,
-/// per-code evaluations, and cross-code window correlations.
+/// Combined multi-DTC evaluation across all requested trouble codes.
+///
+/// Unites matched channels, missing sensors, per-code evaluations, and
+/// cross-code fault-window correlations.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MultiDtcEvaluation {
     /// Individual per-code evaluations in input order.
@@ -1312,10 +1317,10 @@ pub struct MultiDtcEvaluation {
 
 const MAX_SEQUENTIAL_GAP_S: f64 = 15.0;
 
-/// Evaluates multiple OBD-II / UDS trouble codes together, uniting matched
-/// channels and detecting overlapping or sequential causal fault windows.
+/// Evaluates multiple OBD-II or UDS trouble codes together against `session`.
 ///
-/// Returns `None` if `codes` contains no valid trouble codes.
+/// Unites matched channels, detects overlapping or sequential causal fault
+/// windows, and returns `None` if `codes` contains no valid trouble codes.
 #[must_use]
 pub fn evaluate_dtcs(
     session: &Session,

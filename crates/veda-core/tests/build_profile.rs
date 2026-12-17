@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
 
-//! Unit tests for `veda_core::build_profile` covering archetype presets,
-//! 3NF domain validation, profile-aware First-Look health checks (1:1 rising-rate
-//! PFI fuel pressure, E85 WOT lambda, custom thermostat, diesel lean operation),
-//! Baseline Readiness Checks, and Known-Good Baseline drift comparison.
+//! Integration tests for `veda_core::build_profile`.
+//!
+//! Covers archetype presets, 3NF domain validation, profile-aware First-Look
+//! health checks for 1:1 rising-rate PFI fuel pressure, E85 WOT lambda, custom
+//! thermostat, and diesel lean operation, Baseline Readiness Checks, and
+//! Known-Good Baseline drift comparison.
 
 use veda_core::build_profile::{
     DriftSeverity, FuelType, FuelingArchitecture, InductionType, ProfileSource, ReadinessStatus,
@@ -80,11 +82,8 @@ fn profile_aware_health_checks_enforce_rising_rate_pfi_and_e85_wot_lambda()
     let Some(e85_preset) = find_archetype_preset("archetype/tuned-turbo-e85") else {
         return Err("missing tuned-turbo-e85 preset".into());
     };
-    let profile = e85_preset.profile; // base FRP = 300 kPa, WOT lambda = 0.78
+    let profile = e85_preset.profile;
 
-    // 20s session with a boost pull (MAP = 220 kPa => +119 kPa boost => expected FRP = 419 kPa):
-    // FRP stays flat at 300 kPa (missing 1:1 rising-rate -> -28% sag -> Attention!)
-    // Lambda runs 0.88 under boost (lean vs 0.78 target + 0.06 = 0.84 -> Attention!)
     let n = 20usize;
     let mut session = base_session(n);
     let mut fuel_sys = CategoricalColumn::new();
@@ -164,7 +163,6 @@ fn profile_aware_health_checks_enforce_rising_rate_pfi_and_e85_wot_lambda()
 )]
 fn baseline_readiness_and_drift_comparison_detect_clean_vs_faulted_drives()
 -> Result<(), Box<dyn std::error::Error>> {
-    // Healthy baseline drive: 20s CL cruise, +1.0% trim, 90 C ECT, 14.1 V
     let n = 20usize;
     let mut base = base_session(n);
     let mut fs_b = CategoricalColumn::new();
@@ -218,7 +216,6 @@ fn baseline_readiness_and_drift_comparison_detect_clean_vs_faulted_drives()
     assert_eq!(base_ready.status, ReadinessStatus::Ready);
     assert!(!base_ready.requires_override);
 
-    // Drifted drive: +12% trim, 102 C ECT, 12.1 V, and an active P0171 DTC
     let mut cur = base_session(n);
     let mut fs_c = CategoricalColumn::new();
     for _ in 0..n {

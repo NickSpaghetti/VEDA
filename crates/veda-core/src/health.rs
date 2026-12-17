@@ -17,7 +17,7 @@ use crate::frame::FrameIndex;
 use crate::session::Session;
 use crate::unit::Unit;
 
-/// Five honest deterministic health states (never silently defaulting to `Normal`).
+/// Five honest deterministic health states that never silently default to `Normal`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthStatus {
@@ -34,7 +34,7 @@ pub enum HealthStatus {
 }
 
 impl HealthStatus {
-    /// Short CSS / wire status code (`ok`, `warn`, `danger`, `muted`).
+    /// Short CSS or wire status code: `ok`, `warn`, `danger`, or `muted`.
     #[must_use]
     pub const fn ui_code(self) -> &'static str {
         match self {
@@ -62,17 +62,17 @@ impl HealthStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HealthCheckId {
-    /// Closed-loop combined fuel trim balance (`STFT + LTFT`).
+    /// Closed-loop combined `STFT + LTFT` fuel trim balance.
     FuelBalance,
-    /// Key-on engine-off sensor parity (`MAP` vs `Baro`, `IAT` vs `Ambient`).
+    /// Key-on engine-off sensor parity for `MAP` vs `Baro` and `IAT` vs `Ambient`.
     KoeoParity,
-    /// Engine coolant warm-up and thermostat regulation (`ECT`).
+    /// Engine coolant warm-up and thermostat regulation from `ECT`.
     Cooling,
     /// Running electrical system and smart-alternator charging voltage.
     ChargingVoltage,
-    /// Upstream oxygen / wideband equivalence ratio (`Lambda`) control & load safety.
+    /// Upstream oxygen or wideband `Lambda` equivalence ratio control and load safety.
     LambdaControl,
-    /// Fuel rail pressure (`FRP`) load stability (auto-detecting PFI vs GDI).
+    /// Fuel rail pressure `FRP` load stability with automatic PFI vs GDI detection.
     FuelRailPressure,
 }
 
@@ -83,15 +83,15 @@ pub struct HealthCheckResult {
     pub id: HealthCheckId,
     /// Deterministic health status.
     pub status: HealthStatus,
-    /// UI semantic token (`ok`, `warn`, `danger`, `muted`).
+    /// UI semantic token: `ok`, `warn`, `danger`, or `muted`.
     pub ui_code: &'static str,
-    /// Human-readable status badge (`Normal`, `Watch`, `Attention`, etc.).
+    /// Human-readable status badge such as `Normal`, `Watch`, or `Attention`.
     pub status_label: &'static str,
-    /// Plain English headline (zero abbreviations).
+    /// Plain English headline with zero abbreviations.
     pub title_plain: String,
     /// Shop-technician headline.
     pub title_technical: String,
-    /// Plain English 1-2 sentence explanation (zero abbreviations).
+    /// Plain English 1 to 2 sentence explanation with zero abbreviations.
     pub detail_plain: String,
     /// Shop-technician explanation with numbers.
     pub detail_technical: String,
@@ -107,8 +107,7 @@ pub struct HealthCheckResult {
     pub end_frame: Option<usize>,
 }
 
-/// Evaluates all six deterministic First-Look health checks against `session`
-/// and `analysis` using universal physics thresholds.
+/// Evaluates all six First-Look health checks using universal physics thresholds.
 #[must_use]
 pub fn evaluate_first_look_health(
     session: &Session,
@@ -117,10 +116,10 @@ pub fn evaluate_first_look_health(
     evaluate_first_look_health_with_profile(session, analysis, None)
 }
 
-/// Evaluates all six deterministic First-Look health checks, optionally honoring
-/// a vehicle's configured [`VehicleBuildProfile`] targets (custom thermostat,
-/// WOT lambda target, diesel lean operation, and 1:1 rising-rate PFI fuel
-/// pressure checks).
+/// Evaluates all six First-Look health checks, optionally applying a [`VehicleBuildProfile`].
+///
+/// When `profile` is provided, thresholds honor custom thermostat targets, WOT
+/// lambda targets, diesel lean operation, and 1:1 rising-rate PFI fuel pressure.
 #[must_use]
 pub fn evaluate_first_look_health_with_profile(
     session: &Session,
@@ -464,8 +463,7 @@ fn check_fuel_balance(session: &Session, analysis: &SessionAnalysis) -> HealthCh
         );
     }
 
-    // Classify idle-biased lean vs load-rising lean vs rich-at-idle vs flat offset.
-    // Explicitly match the Idle bin (never assume `.first()` is idle on highway-only logs).
+    // Match the Idle bin explicitly rather than assuming `.first()` is idle on highway-only logs.
     let idle_mean = analysis
         .trim_by_airflow
         .iter()
@@ -640,8 +638,8 @@ fn check_koeo_parity(session: &Session, analysis: &SessionAnalysis) -> HealthChe
         }
     }
 
-    // Hot-restart heatsoak guard: IAT > Ambient is normal on warm restart; only
-    // flag Attention if IAT reads much colder than Ambient or > 35 C skewed.
+    // Warm-restart heatsoak makes IAT > Ambient normal; flag Attention only when
+    // IAT reads much colder than Ambient or skewed past 35 C.
     if let Some(t) = iat_parity {
         win.get_or_insert_with(|| {
             pad_window(session, t.start_frame.as_usize(), t.end_frame.as_usize())
@@ -666,8 +664,8 @@ fn check_koeo_parity(session: &Session, analysis: &SessionAnalysis) -> HealthChe
         _ => HealthStatus::Normal,
     };
 
-    // Report whichever sensor pair actually drove the worst status so healthy MAP
-    // never prints a bogus MAP failure when IAT heatsoak or skew triggered Watch/Attention.
+    // Report the sensor pair that drove the worst status so healthy MAP is not
+    // blamed when IAT heatsoak or skew triggered Watch or Attention.
     if map_status == status
         && let Some((p_kpa, r_kpa, delta_kpa, count)) = map_vals
     {
@@ -900,7 +898,7 @@ fn check_cooling(
         );
     }
 
-    // 1. Overheating always takes priority regardless of log length.
+    // Overheating takes priority regardless of log length.
     if let Some((s, e)) =
         longest_run(session, &overheat_attn, 3_000).or_else(|| any_115.map(|f| (f, f)))
     {
@@ -951,7 +949,6 @@ fn check_cooling(
         );
     }
 
-    // 2. Cruise temperature drop (stuck-open thermostat).
     if let Some((s, e)) = longest_run(session, &cruise_drop, 5_000) {
         let drop_min = (s..=e)
             .filter_map(|i| {
@@ -984,7 +981,6 @@ fn check_cooling(
         );
     }
 
-    // 3. Failure to warm up vs. short cold-start guard (honors custom thermostat_open_c).
     let run_dur_s = first_run_ms.map_or(0, |f| last_run_ms.saturating_sub(f)) / 1_000;
     let _ = start_ect;
     let warm_floor_c = profile
@@ -1097,7 +1093,7 @@ fn check_charging_voltage(session: &Session) -> HealthCheckResult {
     let n = session.frame_count();
     let jump_ids = collect_channel_ids(&[Some(volt), rpm_ch, vss_ch], false);
 
-    // Find first running frame (RPM > 400) so we skip cranking + 3s post-start recovery.
+    // Skip cranking and 3s post-start recovery by starting after RPM > 400.
     let first_start_ms = rpm_ch.and_then(|r| {
         (0..n).find_map(|i| {
             let f = FrameIndex::new(i);
@@ -1404,11 +1400,9 @@ fn check_lambda_control(
         let tps = tps_ch.and_then(|c| c.numeric_at(frame)).map(f64::from);
         let is_cl = is_closed_loop_frame(session, frame);
 
-        // High-load lean protection: modern Euro 6 / Tier 3 turbo GDI engines
-        // intentionally run 1.00 lambda at light boost (1-5 psi), so gate to
-        // genuine high boost (>= Baro + 35 kPa) or open-loop heavy load. When a
-        // VehicleBuildProfile specifies `target_wot_lambda`, use `target + 0.06`
-        // (and skip gasoline stoich lean alerts on Diesel profiles).
+        // Euro 6 and Tier 3 turbo GDI engines run 1.00 lambda at light boost, so
+        // gate lean alerts to high boost or open-loop heavy load and skip gasoline
+        // stoich alerts on Diesel profiles.
         let is_diesel = profile.is_some_and(|p| p.fuel_type == FuelType::Diesel);
         let wot_lean_limit = profile
             .and_then(|p| p.target_wot_lambda)
@@ -1424,7 +1418,6 @@ fn check_lambda_control(
             load_lean[i] = true;
         }
 
-        // Closed-loop stoich tracking (strictly excluding DFCO and WOT).
         if !is_cl {
             prev_rpm = rpm;
             continue;
@@ -1695,8 +1688,8 @@ fn check_fuel_rail_pressure(
     let mut frame_drop_pct = vec![0.0f64; n];
 
     if is_gdi {
-        // GDI strictly checks mid-pull collapse while RPM is climbing AND MAP stays
-        // within 10% of the pull's peak MAP (prevents false alarms on partial-throttle lift).
+        // Require climbing RPM and MAP within 10% of peak pull MAP so
+        // partial-throttle lift does not false-alarm.
         let mut pull_peak = 0.0f64;
         let mut pull_peak_map = 0.0f64;
         let mut prev_rpm = 0.0f64;
@@ -1741,8 +1734,7 @@ fn check_fuel_rail_pressure(
             prev_rpm = rpm;
         }
     } else {
-        // PFI checks load sag relative to running median (require MAP >= 75% Baro when
-        // MAP is recorded so light-load cruise / decel never false-alarms).
+        // Require MAP >= 75% Baro when recorded so light-load cruise and decel do not false-alarm.
         for i in 0..n {
             let frame = FrameIndex::new(i);
             let rpm = rpm_ch
@@ -1764,9 +1756,7 @@ fn check_fuel_rail_pressure(
             if !p.is_finite() || p <= 0.0 {
                 continue;
             }
-            // When a forced-induction PFI build defines `target_frp_idle_kpa`,
-            // check 1:1 boost-referenced rising-rate expected pressure:
-            // expected_frp = base_frp + max(0, MAP - Baro).
+            // Forced-induction PFI with `target_frp_idle_kpa` expects 1:1 boost-referenced rising-rate pressure.
             let expected_frp = if pfi_rising_rate
                 && let (Some(base), Some(mc)) = (pfi_base_frp, map_ch)
                 && let Some(raw_map) = mc.numeric_at(frame)

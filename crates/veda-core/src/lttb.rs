@@ -1,7 +1,7 @@
-//! Largest-Triangle-Three-Buckets (LTTB) viewport downsampling for charts.
+//! Largest-Triangle-Three-Buckets viewport downsampling for telemetry charts.
 //!
-//! [`downsample_lttb`] reduces dense time-series channels (for example 50,000+
-//! samples) down to viewport density (about 1,500 points) in a single O(N) pass
+//! [`downsample_lttb`] reduces dense time-series channels such as 50,000+
+//! samples down to viewport density around 1,500 points in a single linear pass
 //! while preserving visual peaks, troughs, and endpoints for 60 FPS mobile and
 //! terminal rendering.
 //!
@@ -34,7 +34,7 @@ use crate::session::Session;
 pub struct DownsampledPoint {
     /// Original zero-based frame index in the source [`Session`].
     pub frame: FrameIndex,
-    /// Horizontal coordinate (typically elapsed milliseconds).
+    /// Horizontal coordinate, typically elapsed milliseconds.
     pub x: f64,
     /// Vertical channel value.
     pub y: f64,
@@ -120,7 +120,7 @@ pub fn downsample_lttb(points: &[DownsampledPoint], max_points: usize) -> Vec<Do
 
 /// Extracts finite samples from a numeric channel and downsamples them with LTTB.
 ///
-/// Missing (`None`) samples are skipped so null gaps do not introduce synthetic
+/// Missing `None` samples are skipped so null gaps do not introduce synthetic
 /// values. Returns an empty `Vec` if `channel_id` is missing or categorical.
 #[must_use]
 pub fn downsample_channel(

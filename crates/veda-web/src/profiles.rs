@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Vehicle Build Profile (3NF SCD Type 2) and Known-Good Baseline pinning,
-//! readiness verification, and baseline drift comparison handlers.
+//! Vehicle Build Profile and Known-Good Baseline web handlers.
+//!
+//! Manages 3NF SCD Type 2 build profiles, baseline pinning, readiness
+//! verification, and baseline drift comparison.
 
 use laravel::axum::extract::{Path as RoutePath, Query};
 use laravel::db::{self, FromRow, Values, col};
@@ -96,13 +98,13 @@ pub struct ActiveBaselineSummary {
     pub baseline_public_id: String,
     /// Pinned session internal primary key.
     pub session_id: i64,
-    /// Pinned session `public_id` (used for `/sessions/{id}` links).
+    /// Pinned session `public_id` used for `/sessions/{id}` links.
     pub session_public_id: String,
     /// Pinned session title.
     pub session_title: String,
-    /// Readiness status (`ready`, `marginal`, `overridden`).
+    /// Readiness status: `ready`, `marginal`, or `overridden`.
     pub readiness_status: String,
-    /// Readiness score (`0..=100`).
+    /// Readiness score in `0..=100`.
     pub readiness_score: i64,
     /// Optional override explanation.
     pub override_reason: Option<String>,
@@ -192,7 +194,7 @@ struct PinBaselineFormInput {
 /// Query string for register selection on the baseline comparison view.
 #[derive(Debug, Default, Deserialize)]
 pub struct RegisterQuery {
-    /// Reading register (`plain` or `technical`).
+    /// Reading register: `plain` or `technical`.
     pub register: Option<String>,
 }
 
@@ -238,7 +240,7 @@ fn trim_opt(raw: Option<String>) -> Option<String> {
     raw.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
-/// Loads the currently active (`effective_to IS NULL`) build profile for `vehicle_id`.
+/// Loads the active `effective_to IS NULL` build profile for `vehicle_id`.
 ///
 /// # Errors
 ///
@@ -318,8 +320,7 @@ pub async fn load_active_baseline(
     }))
 }
 
-/// Atomically closes any active build profile for `vehicle_id` and inserts a
-/// new SCD Type 2 revision.
+/// Closes any active build profile and inserts a new SCD Type 2 revision.
 ///
 /// # Errors
 ///
@@ -422,8 +423,9 @@ pub async fn save_new_build_profile(
     .await
 }
 
-/// Atomically supersedes any prior active baseline for `vehicle_id` and pins
-/// `session_id` as the new Known-Good Baseline with its readiness snapshot.
+/// Supersedes any active baseline and pins `session_id` as the new baseline.
+///
+/// Stores the readiness snapshot atomically in `vehicle_baselines`.
 ///
 /// # Errors
 ///
@@ -619,7 +621,7 @@ pub async fn vehicle_show(RoutePath(id): RoutePath<String>) -> laravel::Result<R
     Ok(rendered.into_response())
 }
 
-/// Saves a new SCD Type 2 Build Profile revision for a vehicle (`POST /vehicles/{id}/profile`).
+/// Saves a new SCD Type 2 Build Profile revision for `POST /vehicles/{id}/profile`.
 ///
 /// # Errors
 ///
@@ -710,8 +712,9 @@ pub async fn vehicle_profile_store(
     Ok(Redirect::to(format!("/vehicles/{}", vehicle.public_id)).into_response())
 }
 
-/// Pins a session as its vehicle's Known-Good Baseline (`POST /sessions/{id}/baseline`)
-/// after running the deterministic Baseline Readiness Check.
+/// Pins a session as its vehicle's Known-Good Baseline via `POST /sessions/{id}/baseline`.
+///
+/// Runs the deterministic Baseline Readiness Check before persisting.
 ///
 /// # Errors
 ///
@@ -759,7 +762,7 @@ pub async fn session_pin_baseline(
     Ok(Redirect::to(format!("/sessions/{}", row.public_id)).into_response())
 }
 
-/// Renders the Known-Good Baseline drift comparison view (`GET /sessions/{id}/compare-baseline`).
+/// Renders the Known-Good Baseline drift comparison for `GET /sessions/{id}/compare-baseline`.
 ///
 /// # Errors
 ///

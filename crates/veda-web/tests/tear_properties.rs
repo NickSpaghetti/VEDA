@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Property-based and concurrent bug-hunting tests for `veda-web` powered by
-//! `anomalyco/tear` (`tear-pbt`).
+//! Property-based and concurrent bug-hunting tests for `veda-web`.
+//!
+//! Powered by `anomalyco/tear` via `tear-pbt`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -46,9 +47,10 @@ fn planetscale_nanoids_are_always_12_char_lowercase_alphanumeric_and_unique(batc
     }
 }
 
-/// Concurrent upload race probe: fires two identical `.TC` uploads (same bytes +
-/// same embedded VIN) concurrently via `tokio::join!` to verify `telemetry_blobs`
-/// deduplication and `vehicles` VIN auto-matching never race into duplicates or 500s.
+/// Fires concurrent identical `.TC` uploads to verify deduplication and VIN matching.
+///
+/// Checks that `telemetry_blobs` deduplication and `vehicles` VIN auto-matching
+/// never race into duplicates or 500s.
 #[laravel::test(app = tear_test_app)]
 async fn concurrent_identical_vin_uploads_do_not_race_or_duplicate(
     app: Application,

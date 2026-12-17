@@ -142,7 +142,6 @@ fn diagnostic_report_round_trips_all_enums_and_anchor_kinds()
 
 #[test]
 fn rejects_unknown_fields_bad_versions_duplicates_and_invalid_ranges() {
-    // Unknown top-level field rejected by deny_unknown_fields.
     let unknown_field = r#"{
         "schema_version": "1.0.0",
         "session_id": "s1",
@@ -156,7 +155,6 @@ fn rejects_unknown_fields_bad_versions_duplicates_and_invalid_ranges() {
         Err(ReportContractError::Json(_))
     ));
 
-    // Unsupported schema_version rejected.
     let bad_ver = r#"{
         "schema_version": "2.0.0",
         "session_id": "s1",
@@ -169,7 +167,6 @@ fn rejects_unknown_fields_bad_versions_duplicates_and_invalid_ranges() {
         Err(ReportContractError::UnsupportedSchemaVersion { .. })
     ));
 
-    // Inverted frame range rejected.
     let bad_range = r#"{
         "schema_version": "1.0.0",
         "session_id": "s1",
@@ -199,7 +196,6 @@ fn rejects_unknown_fields_bad_versions_duplicates_and_invalid_ranges() {
         })
     ));
 
-    // Duplicate finding IDs rejected.
     let dup_id = r#"{
         "schema_version": "1.0.0",
         "session_id": "s1",

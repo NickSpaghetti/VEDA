@@ -2,8 +2,8 @@
 
 //! `OpenTUI` terminal interface for VEDA with centralized Neovim keybindings.
 //!
-//! `veda-tui` imports [`veda_core`] directly in-process (zero subprocess
-//! overhead) and renders a compact, gapless Studio Dark terminal workbench
+//! `veda-tui` imports [`veda_core`] directly in-process without subprocess
+//! overhead and renders a compact, gapless Studio Dark terminal workbench
 //! matching `DESIGN.md`.
 
 pub mod app;

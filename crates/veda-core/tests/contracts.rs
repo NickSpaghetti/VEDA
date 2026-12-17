@@ -35,7 +35,6 @@ fn session_and_analysis_exports_satisfy_contract_required_fields()
     let tc_bytes = fs::read(repo_root().join("fixtures").join("sample_lsx9.tc"))?;
     let session = parse_tc(&tc_bytes)?;
 
-    // Session JSON export honors session.schema.json required keys.
     let session_json: Value = serde_json::from_str(&export_json_string(&session)?)?;
     let session_schema: Value = serde_json::from_str(&fs::read_to_string(
         repo_root().join("schemas").join("session.schema.json"),
@@ -54,7 +53,6 @@ fn session_and_analysis_exports_satisfy_contract_required_fields()
         );
     }
 
-    // SessionAnalysis JSON honors analysis.schema.json required keys.
     let analysis_json = serde_json::to_value(analyze_session(&session))?;
     let analysis_schema: Value = serde_json::from_str(&fs::read_to_string(
         repo_root().join("schemas").join("analysis.schema.json"),

@@ -18,7 +18,7 @@ pub mod vehicles {
     pub const TABLE: &str = "vehicles";
     /// Primary key column.
     pub const ID: &str = super::ID;
-    /// Prefixed `NanoID` public identifier column (`veh_*`).
+    /// Prefixed `NanoID` public identifier column with the `veh_` prefix.
     pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Display name column.
     pub const NAME: &str = "name";
@@ -32,9 +32,9 @@ pub mod vehicles {
     pub const PROTOCOL: &str = "protocol";
     /// Free-form notes column.
     pub const NOTES: &str = "notes";
-    /// Keyed HMAC-SHA256 VIN fingerprint column (never exported).
+    /// Keyed HMAC-SHA256 VIN fingerprint column, never exported.
     pub const VIN_FINGERPRINT: &str = "vin_fingerprint";
-    /// Masked 11-character VIN prefix column (serial stripped).
+    /// Masked 11-character VIN prefix column with the serial stripped.
     pub const VIN_PREFIX: &str = "vin_prefix";
     /// 3-character World Manufacturer Identifier column.
     pub const VIN_WMI: &str = "vin_wmi";
@@ -44,7 +44,7 @@ pub mod vehicles {
     pub const ASPIRATION: &str = "aspiration";
     /// Optional primary fuel type column.
     pub const FUEL_TYPE: &str = "fuel_type";
-    /// Provenance of the VIN decode (`offline_wmi` or plugin ID).
+    /// Provenance of the VIN decode, either `offline_wmi` or a plugin ID.
     pub const VIN_DECODE_SOURCE: &str = "vin_decode_source";
     /// Creation timestamp column.
     pub const CREATED_AT: &str = super::CREATED_AT;
@@ -76,7 +76,7 @@ pub mod diagnostic_sessions {
     pub const TABLE: &str = "diagnostic_sessions";
     /// Primary key column.
     pub const ID: &str = super::ID;
-    /// Prefixed `NanoID` public identifier column (`ses_*`).
+    /// Prefixed `NanoID` public identifier column with the `ses_` prefix.
     pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Optional foreign key to `vehicles.id`.
     pub const VEHICLE_ID: &str = "vehicle_id";
@@ -86,7 +86,7 @@ pub mod diagnostic_sessions {
     pub const TITLE: &str = "title";
     /// Original sanitized upload filename column.
     pub const ORIGINAL_FILENAME: &str = "original_filename";
-    /// Source recording format (`tc` or `csv`) column.
+    /// Source recording format column: `tc` or `csv`.
     pub const SOURCE_FORMAT: &str = "source_format";
     /// Diagnostic protocol column.
     pub const PROTOCOL: &str = "protocol";
@@ -114,7 +114,7 @@ pub mod diagnostic_reports {
     pub const TABLE: &str = "diagnostic_reports";
     /// Primary key column.
     pub const ID: &str = super::ID;
-    /// Prefixed `NanoID` public identifier column (`rpt_*`).
+    /// Prefixed `NanoID` public identifier column with the `rpt_` prefix.
     pub const PUBLIC_ID: &str = super::PUBLIC_ID;
     /// Foreign key to `diagnostic_sessions.id`.
     pub const SESSION_ID: &str = "session_id";
@@ -128,7 +128,7 @@ pub mod diagnostic_reports {
     pub const URGENCY: &str = "urgency";
     /// Count of findings in the report column.
     pub const FINDING_COUNT: &str = "finding_count";
-    /// Default reading register (`plain` or `technical`) column.
+    /// Default reading register column: `plain` or `technical`.
     pub const DEFAULT_REGISTER: &str = "default_register";
     /// Creation timestamp column.
     pub const CREATED_AT: &str = super::CREATED_AT;
@@ -148,7 +148,7 @@ pub mod app_settings {
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }
 
-/// `vehicle_build_profiles` table schema constants (3NF SCD Type 2).
+/// `vehicle_build_profiles` 3NF SCD Type 2 table schema constants.
 pub mod vehicle_build_profiles {
     /// Table name.
     pub const TABLE: &str = "vehicle_build_profiles";
@@ -170,7 +170,7 @@ pub mod vehicle_build_profiles {
     pub const INDUCTION_TYPE: &str = "induction_type";
     /// Fueling architecture enum column.
     pub const FUELING_ARCHITECTURE: &str = "fueling_architecture";
-    /// Profile provenance enum column (`manual`, `archetype_preset`, `vin_hint`, `data_pack`).
+    /// Profile provenance enum column: `manual`, `archetype_preset`, `vin_hint`, or `data_pack`.
     pub const PROFILE_SOURCE: &str = "profile_source";
     /// Optional archetype or Data Pack preset key.
     pub const PRESET_KEY: &str = "preset_key";
@@ -198,7 +198,7 @@ pub mod vehicle_build_profiles {
     pub const NOTES: &str = "notes";
     /// SCD Type 2 start timestamp.
     pub const EFFECTIVE_FROM: &str = "effective_from";
-    /// SCD Type 2 end timestamp (`NULL` while active).
+    /// SCD Type 2 end timestamp, `NULL` while active.
     pub const EFFECTIVE_TO: &str = "effective_to";
     /// Creation timestamp column.
     pub const CREATED_AT: &str = super::CREATED_AT;
@@ -206,7 +206,7 @@ pub mod vehicle_build_profiles {
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }
 
-/// `vehicle_baselines` table schema constants (Known-Good Baseline history).
+/// `vehicle_baselines` Known-Good Baseline history table schema constants.
 pub mod vehicle_baselines {
     /// Table name.
     pub const TABLE: &str = "vehicle_baselines";
@@ -220,9 +220,9 @@ pub mod vehicle_baselines {
     pub const SESSION_ID: &str = "session_id";
     /// Optional foreign key to `vehicle_build_profiles.id`.
     pub const BUILD_PROFILE_ID: &str = "build_profile_id";
-    /// Readiness status (`ready`, `marginal`, `overridden`).
+    /// Readiness status: `ready`, `marginal`, or `overridden`.
     pub const READINESS_STATUS: &str = "readiness_status";
-    /// Deterministic quality score (`0..=100`).
+    /// Deterministic quality score in `0..=100`.
     pub const READINESS_SCORE: &str = "readiness_score";
     /// Warm idle coverage duration in milliseconds.
     pub const WARM_IDLE_DURATION_MS: &str = "warm_idle_duration_ms";
@@ -240,7 +240,7 @@ pub mod vehicle_baselines {
     pub const OVERRIDE_REASON: &str = "override_reason";
     /// Pin timestamp.
     pub const PINNED_AT: &str = "pinned_at";
-    /// Superseded timestamp (`NULL` while active).
+    /// Superseded timestamp, `NULL` while active.
     pub const SUPERSEDED_AT: &str = "superseded_at";
     /// Creation timestamp column.
     pub const CREATED_AT: &str = super::CREATED_AT;
@@ -248,7 +248,7 @@ pub mod vehicle_baselines {
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }
 
-/// `installed_plugins` table schema constants (3NF).
+/// `installed_plugins` 3NF table schema constants.
 pub mod installed_plugins {
     /// Table name.
     pub const TABLE: &str = "installed_plugins";
@@ -256,15 +256,15 @@ pub mod installed_plugins {
     pub const ID: &str = super::ID;
     /// 12-char `PlanetScale` `NanoID` public identifier.
     pub const PUBLIC_ID: &str = super::PUBLIC_ID;
-    /// Unique lowercase plugin slug (e.g. `"nhtsa-vpic"`).
+    /// Unique lowercase plugin slug such as `"nhtsa-vpic"`.
     pub const PLUGIN_ID: &str = "plugin_id";
     /// Human-readable display name.
     pub const NAME: &str = "name";
     /// Semantic version string.
     pub const VERSION: &str = "version";
-    /// Tier enum (`builtin`, `data_pack`, `wasm`).
+    /// Tier enum: `builtin`, `data_pack`, or `wasm`.
     pub const TIER: &str = "tier";
-    /// Source type (`builtin`, `local`, `url`).
+    /// Source type: `builtin`, `local`, or `url`.
     pub const SOURCE_TYPE: &str = "source_type";
     /// Optional origin URL for BYOP URL installs.
     pub const SOURCE_URL: &str = "source_url";
@@ -276,7 +276,7 @@ pub mod installed_plugins {
     pub const WASM_BLOB_ID: &str = "wasm_blob_id";
     /// Requested memory ceiling in MiB.
     pub const MAX_MEMORY_MB: &str = "max_memory_mb";
-    /// Enabled flag (`0` or `1`).
+    /// Enabled flag: `0` or `1`.
     pub const ENABLED: &str = "enabled";
     /// Timestamp when the user accepted the capability consent card.
     pub const CONSENT_ACCEPTED_AT: &str = "consent_accepted_at";
@@ -286,7 +286,7 @@ pub mod installed_plugins {
     pub const UPDATED_AT: &str = super::UPDATED_AT;
 }
 
-/// `plugin_config_values` table schema constants (3NF with DB-enforced secret isolation).
+/// `plugin_config_values` 3NF table schema constants with DB-enforced secret isolation.
 pub mod plugin_config_values {
     /// Table name.
     pub const TABLE: &str = "plugin_config_values";
@@ -296,15 +296,15 @@ pub mod plugin_config_values {
     pub const INSTALLED_PLUGIN_ID: &str = "installed_plugin_id";
     /// Lowercase `snake_case` config key.
     pub const CONFIG_KEY: &str = "config_key";
-    /// Secret isolation flag (`0` = plain, `1` = AEAD encrypted).
+    /// Secret isolation flag: `0` for plain, `1` for AEAD encrypted.
     pub const IS_SECRET: &str = "is_secret";
-    /// Plaintext config value (`NULL` when `is_secret = 1`).
+    /// Plaintext config value, `NULL` when `is_secret = 1`.
     pub const PLAIN_VALUE: &str = "plain_value";
-    /// Hex-encoded `ChaCha20-Poly1305` ciphertext (`NULL` when `is_secret = 0`).
+    /// Hex-encoded `ChaCha20-Poly1305` ciphertext, `NULL` when `is_secret = 0`.
     pub const CIPHERTEXT_HEX: &str = "ciphertext_hex";
-    /// Hex-encoded 96-bit nonce (`NULL` when `is_secret = 0`).
+    /// Hex-encoded 96-bit nonce, `NULL` when `is_secret = 0`.
     pub const NONCE_HEX: &str = "nonce_hex";
-    /// Masked display hint (e.g. `"••••4f9a"`).
+    /// Masked display hint such as `"••••4f9a"`.
     pub const KEY_HINT: &str = "key_hint";
     /// Creation timestamp column.
     pub const CREATED_AT: &str = super::CREATED_AT;

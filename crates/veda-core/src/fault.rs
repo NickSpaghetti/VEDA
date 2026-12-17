@@ -1,10 +1,10 @@
 //! Protocol-agnostic diagnostic fault codes for OBD-II, OBD-I, and OEM tools.
 //!
 //! [`FaultCode`] validates fault identifiers at construction using byte
-//! scanning (zero regular expressions) according to its [`FaultSystem`]:
+//! scanning without regular expressions according to its [`FaultSystem`]:
 //!
-//! - [`FaultSystem::Obd2`]: 5 ASCII characters (`P`, `C`, `B`, or `U` followed
-//!   by 4 hexadecimal digits).
+//! - [`FaultSystem::Obd2`]: 5 ASCII characters starting with `P`, `C`, `B`, or
+//!   `U` followed by 4 hexadecimal digits.
 //! - [`FaultSystem::Obd1Blink`]: 1 to 4 ASCII digits for pre-OBD-II flash codes.
 //! - [`FaultSystem::Manufacturer`]: non-empty printable ASCII OEM code.
 //!
@@ -29,10 +29,10 @@ use crate::error::ModelError;
 pub enum FaultSystem {
     /// Standard 5-character OBD-II diagnostic trouble code.
     ///
-    /// Follows SAE J2012 and ISO 15031-6 (for example `P0300`).
+    /// Follows SAE J2012 and ISO 15031-6, such as `P0300`.
     #[default]
     Obd2,
-    /// Pre-OBD-II blink or flash code (for example `12` or `111`).
+    /// Pre-OBD-II blink or flash code such as `12` or `111`.
     Obd1Blink,
     /// Manufacturer-specific code outside standard OBD formats.
     Manufacturer,
@@ -51,11 +51,11 @@ impl fmt::Display for FaultSystem {
 /// Lifecycle status of a recorded diagnostic fault code.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FaultStatus {
-    /// Active confirmed fault (Mode 03).
+    /// Active confirmed Mode 03 fault.
     Confirmed,
     /// Pending fault detected during a current or recent drive cycle.
     Pending,
-    /// Permanent fault retained until its monitor passes (Mode 0A).
+    /// Permanent Mode 0A fault retained until its monitor passes.
     Permanent,
     /// Stored or historic fault code.
     Historic,

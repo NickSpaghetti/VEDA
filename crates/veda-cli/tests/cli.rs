@@ -49,7 +49,6 @@ fn cli_convert_supports_csv_json_and_mf4() -> Result<(), Box<dyn std::error::Err
     let input = fixture("sample_lsx9.tc");
     let input_str = input.to_str().unwrap_or("");
 
-    // CSV
     let csv_out = tmp_dir.join("out.csv");
     let res = Command::new(veda_bin())
         .args([
@@ -65,7 +64,6 @@ fn cli_convert_supports_csv_json_and_mf4() -> Result<(), Box<dyn std::error::Err
     let csv_text = fs::read_to_string(&csv_out)?;
     assert!(csv_text.starts_with("Time (s),Engine RPM (rpm),Intake MAP (kPa)"));
 
-    // JSON
     let json_out = tmp_dir.join("out.json");
     let res = Command::new(veda_bin())
         .args([
@@ -81,7 +79,6 @@ fn cli_convert_supports_csv_json_and_mf4() -> Result<(), Box<dyn std::error::Err
     let json_doc: serde_json::Value = serde_json::from_str(&fs::read_to_string(&json_out)?)?;
     assert_eq!(json_doc["frame_count"], 5);
 
-    // ASAM MDF4
     let mf4_out = tmp_dir.join("out.mf4");
     let res = Command::new(veda_bin())
         .args([
@@ -220,7 +217,6 @@ fn cli_returns_nonzero_and_structured_error_on_missing_file()
 #[test]
 fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
 -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Verify the committed example Tier-1 Data Pack.
     let example_path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -241,7 +237,6 @@ fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
     assert_eq!(ex_doc["vehicle_spec_count"], 1);
     assert_eq!(ex_doc["oem_dtc_count"], 1);
 
-    // 2. Scaffold a fresh Data Pack + WASM manifest via `veda plugin init` and verify both.
     let tmp_dir = std::env::temp_dir().join("veda_cli_plugin_test");
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir)?;
@@ -290,7 +285,6 @@ fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
     assert_eq!(wasm_doc["valid"], true);
     assert_eq!(wasm_doc["tier"], "wasm");
 
-    // 3. Benchmark the committed FooBar Motors example WASM plugin.
     let example_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -325,7 +319,6 @@ fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
 
 #[test]
 fn cli_plugin_verify_packed_wasm_and_bench_preview() -> Result<(), Box<dyn std::error::Error>> {
-    // 1. Verify a packed single-file Rust veda-plugin-sdk .wasm binary.
     let e85_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
@@ -347,7 +340,6 @@ fn cli_plugin_verify_packed_wasm_and_bench_preview() -> Result<(), Box<dyn std::
     assert_eq!(vp_wasm["ui_panel_count"], 1);
     assert_eq!(vp_wasm["ui_page_count"], 1);
 
-    // 2. Preview a zero-unsafe TinyGo UI plugin directly in the terminal.
     let go_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
