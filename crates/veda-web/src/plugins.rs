@@ -31,11 +31,38 @@ use crate::handlers::{current_timestamp_string, lookup_blob_sha256, upsert_blob_
 use crate::public_id;
 use crate::routes::{views, web};
 use crate::schema::{installed_plugins, plugin_config_values};
-use crate::secrets::{decrypt_secret, encrypt_secret};
+use crate::secrets::{decrypt_secret, encrypt_secret, sign_panel_state, verify_panel_state};
 use crate::settings::{VinDecodeSource, VinEnrichment, masked_17_vin};
 
 /// Environment variable allowing self-hosters to raise the per-plugin WASM memory ceiling.
 pub const ENV_WASM_MAX_MEM_MB: &str = "VEDA_WASM_MAX_MEM_MB";
+
+/// Maximum allowed size in bytes for a separately uploaded `veda-plugin.toml` manifest.
+const MAX_MANIFEST_BYTES: usize = 64 * 1024;
+
+/// Bounded concurrency semaphore preventing concurrent WASM calls from exhausting RAM or blocking Tokio workers.
+static WASM_EXEC_SEMAPHORE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+
+#[derive(Debug, FromRow)]
+struct ExistingPluginRow {
+    id: i64,
+    tier: String,
+}
+
+async fn run_wasm_offloaded(
+    wasm_bytes: Vec<u8>,
+    hook: String,
+    payload: serde_json::Value,
+    limits: WasmLimits,
+) -> Result<veda_core::wasm_runtime::WasmExecutionReport, String> {
+    let _permit = WASM_EXEC_SEMAPHORE
+        .acquire()
+        .await
+        .map_err(|_| "WASM execution queue closed.".to_owned())?;
+    tokio::task::spawn_blocking(move || invoke_wasm_plugin(&wasm_bytes, &hook, &payload, limits))
+        .await
+        .map_err(|e| format!("WASM worker task failed: {e}"))
+}
 
 #[derive(Debug, Clone, FromRow)]
 struct InstalledPluginRow {
@@ -509,6 +536,14 @@ async fn load_enabled_wasm_ui_plugin(
     };
     let wasm_sha = lookup_blob_sha256(wasm_blob_id).await?;
     let wasm_bytes = store.get(&wasm_sha)?;
+    if let Some(expected_sha) = r.sha256.as_deref()
+        && !data_pack_sha256(&wasm_bytes).eq_ignore_ascii_case(expected_sha)
+    {
+        return Ok(Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Stored WASM blob failed SHA-256 integrity check.".to_owned(),
+        )));
+    }
     Ok(Ok(LoadedWasmUiPlugin {
         manifest,
         wasm_bytes,
@@ -544,8 +579,14 @@ async fn invoke_wasm_ui_hook(
         plugin.fuel_consumed = tracing::field::Empty,
         plugin.status = tracing::field::Empty,
     );
-    let _enter = span.enter();
-    let report = invoke_wasm_plugin(&loaded.wasm_bytes, hook, payload, limits);
+    let report = run_wasm_offloaded(
+        loaded.wasm_bytes.clone(),
+        hook.to_owned(),
+        payload.clone(),
+        limits,
+    )
+    .await
+    .map_err(|e| (StatusCode::BAD_GATEWAY, e))?;
     span.record("plugin.peak_memory_bytes", report.peak_memory_bytes);
     span.record("plugin.fuel_consumed", report.fuel_consumed);
     span.record("plugin.status", format!("{:?}", report.status));
@@ -565,7 +606,18 @@ async fn invoke_wasm_ui_hook(
     Panel::from_json_value(output).map_err(|e| (StatusCode::BAD_GATEWAY, e))
 }
 
+fn encode_signed_state(plugin_id: &str, target_id: &str, panel: &Panel) -> String {
+    panel
+        .state
+        .as_ref()
+        .and_then(|s| serde_json::to_string(s).ok())
+        .map(|raw| sign_panel_state(plugin_id, target_id, &raw))
+        .unwrap_or_default()
+}
+
 fn split_form_action(
+    plugin_id: &str,
+    target_id: &str,
     mut form: BTreeMap<String, String>,
 ) -> (
     Option<String>,
@@ -575,7 +627,7 @@ fn split_form_action(
     let action_id = form.remove("__action_id");
     let state = form
         .remove("__state")
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+        .and_then(|tok| verify_panel_state(plugin_id, target_id, &tok));
     (action_id, state, form)
 }
 
@@ -602,11 +654,7 @@ pub async fn plugin_panel_show(
     });
     match invoke_wasm_ui_hook(&loaded, "render_panel", &payload).await {
         Ok(panel) => {
-            let state_json = panel
-                .state
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok())
-                .unwrap_or_default();
+            let state_json = encode_signed_state(&plugin_id, &panel_id, &panel);
             let action_url = format!("/plugins/{plugin_id}/panels/{panel_id}/action");
             Ok(view(
                 views::TOOLS_PLUGIN_PANEL,
@@ -639,7 +687,7 @@ pub async fn plugin_panel_action(
     if !loaded.manifest.ui_panels.iter().any(|p| p.id == panel_id) {
         return Ok((StatusCode::NOT_FOUND, "Panel not declared by plugin.").into_response());
     }
-    let (action_id, state, values) = split_form_action(form);
+    let (action_id, state, values) = split_form_action(&plugin_id, &panel_id, form);
     let payload = serde_json::json!({
         "panel_id": panel_id,
         "action_id": action_id,
@@ -648,11 +696,7 @@ pub async fn plugin_panel_action(
     });
     match invoke_wasm_ui_hook(&loaded, "render_panel", &payload).await {
         Ok(panel) => {
-            let state_json = panel
-                .state
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok())
-                .unwrap_or_default();
+            let state_json = encode_signed_state(&plugin_id, &panel_id, &panel);
             let action_url = format!("/plugins/{plugin_id}/panels/{panel_id}/action");
             Ok(view(
                 views::TOOLS_PLUGIN_PANEL,
@@ -692,11 +736,7 @@ pub async fn plugin_page_show(
     });
     match invoke_wasm_ui_hook(&loaded, "render_page", &payload).await {
         Ok(panel) => {
-            let state_json = panel
-                .state
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok())
-                .unwrap_or_default();
+            let state_json = encode_signed_state(&plugin_id, &page_slug, &panel);
             let action_url = format!("/p/{plugin_id}/{page_slug}/action");
             Ok(view(
                 views::PLUGIN_PAGE_SHOW,
@@ -732,7 +772,7 @@ pub async fn plugin_page_action(
     if !loaded.manifest.ui_pages.iter().any(|p| p.slug == page_slug) {
         return Ok((StatusCode::NOT_FOUND, "Page not declared by plugin.").into_response());
     }
-    let (action_id, state, values) = split_form_action(form);
+    let (action_id, state, values) = split_form_action(&plugin_id, &page_slug, form);
     let payload = serde_json::json!({
         "page_slug": page_slug,
         "action_id": action_id,
@@ -741,11 +781,7 @@ pub async fn plugin_page_action(
     });
     match invoke_wasm_ui_hook(&loaded, "render_page", &payload).await {
         Ok(panel) => {
-            let state_json = panel
-                .state
-                .as_ref()
-                .and_then(|s| serde_json::to_string(s).ok())
-                .unwrap_or_default();
+            let state_json = encode_signed_state(&plugin_id, &page_slug, &panel);
             let action_url = format!("/p/{plugin_id}/{page_slug}/action");
             Ok(view(
                 views::TOOLS_PLUGIN_PANEL,
@@ -958,6 +994,10 @@ pub async fn load_enabled_data_packs() -> laravel::Result<Vec<DataPack>> {
     let store = BlobStore::from_env();
     let mut packs = Vec::new();
     for r in rows {
+        let enabled = env_plugin_enabled_override(&r.plugin_id).unwrap_or(r.enabled != 0);
+        if !enabled {
+            continue;
+        }
         if let Some(blob_id) = r.pack_blob_id
             && let Ok(sha) = lookup_blob_sha256(blob_id).await
             && let Ok(bytes) = store.get(&sha)
@@ -1110,19 +1150,24 @@ pub async fn plugin_install_pack(
 
     let now = current_timestamp_string();
     let existing = db::table(installed_plugins::TABLE)
-        .select([installed_plugins::ID])
+        .select([installed_plugins::ID, installed_plugins::TIER])
         .filter(col(installed_plugins::PLUGIN_ID).eq(pack.manifest.id.as_str()))
-        .first::<IdOnlyRow>()
+        .first::<ExistingPluginRow>()
         .await?;
 
     if let Some(ex) = existing {
+        if ex.tier != pack.manifest.tier.as_str() {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A plugin with this ID is already installed under a different tier; uninstall it first.",
+            )
+                .into_response());
+        }
         let vals = Values::new()
             .set(installed_plugins::NAME, pack.manifest.name)
             .set(installed_plugins::VERSION, pack.manifest.version)
             .set(installed_plugins::SHA256, actual_sha256)
             .set(installed_plugins::PACK_BLOB_ID, blob_id)
-            .set(installed_plugins::ENABLED, 1_i64)
-            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
             .set(installed_plugins::UPDATED_AT, now);
         db::table(installed_plugins::TABLE)
             .filter(col(installed_plugins::ID).eq(ex.id))
@@ -1200,7 +1245,15 @@ pub async fn plugin_install_wasm(
     }
 
     let manifest_bytes: Vec<u8> = if let Some(mf) = form.manifest_file {
-        mf.bytes().await?
+        let bytes = mf.bytes().await?;
+        if bytes.len() > MAX_MANIFEST_BYTES {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "Manifest file exceeds maximum size of 64 KiB.",
+            )
+                .into_response());
+        }
+        bytes
     } else {
         match extract_manifest_from_wasm(&wasm_bytes) {
             Ok(Some(embedded)) => embedded.into_bytes(),
@@ -1274,12 +1327,19 @@ pub async fn plugin_install_wasm(
     let req_mem = i64::from(manifest.requested_memory_mb());
     let enabled_initial = i64::from(!manifest.requires_api_key());
     let existing = db::table(installed_plugins::TABLE)
-        .select([installed_plugins::ID])
+        .select([installed_plugins::ID, installed_plugins::TIER])
         .filter(col(installed_plugins::PLUGIN_ID).eq(manifest.id.as_str()))
-        .first::<IdOnlyRow>()
+        .first::<ExistingPluginRow>()
         .await?;
 
     if let Some(ex) = existing {
+        if ex.tier != manifest.tier.as_str() {
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "A plugin with this ID is already installed under a different tier; uninstall it first.",
+            )
+                .into_response());
+        }
         let vals = Values::new()
             .set(installed_plugins::NAME, manifest.name)
             .set(installed_plugins::VERSION, manifest.version)
@@ -1287,8 +1347,6 @@ pub async fn plugin_install_wasm(
             .set(installed_plugins::PACK_BLOB_ID, manifest_blob_id)
             .set(installed_plugins::WASM_BLOB_ID, wasm_blob_id)
             .set(installed_plugins::MAX_MEMORY_MB, req_mem)
-            .set(installed_plugins::ENABLED, enabled_initial)
-            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
             .set(installed_plugins::UPDATED_AT, now);
         db::table(installed_plugins::TABLE)
             .filter(col(installed_plugins::ID).eq(ex.id))
@@ -1324,6 +1382,10 @@ pub async fn plugin_install_wasm(
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+#[expect(
+    clippy::too_many_lines,
+    reason = "loads, integrity-verifies, executes offloaded WASM vin_enrich hooks, and records OTel telemetry"
+)]
 pub async fn invoke_enabled_wasm_vin_enrichers(
     decoded: &DecodedVin,
     allow_mem_override: bool,
@@ -1352,6 +1414,10 @@ pub async fn invoke_enabled_wasm_vin_enrichers(
     });
 
     for r in rows {
+        let enabled = env_plugin_enabled_override(&r.plugin_id).unwrap_or(r.enabled != 0);
+        if !enabled {
+            continue;
+        }
         let (Some(manifest_blob_id), Some(wasm_blob_id)) = (r.pack_blob_id, r.wasm_blob_id) else {
             continue;
         };
@@ -1376,6 +1442,11 @@ pub async fn invoke_enabled_wasm_vin_enrichers(
         let Ok(wasm_bytes) = store.get(&w_sha) else {
             continue;
         };
+        if let Some(expected_sha) = r.sha256.as_deref()
+            && !data_pack_sha256(&wasm_bytes).eq_ignore_ascii_case(expected_sha)
+        {
+            continue;
+        }
 
         let req_mb = manifest.requested_memory_mb();
         let eff_mb = if allow_mem_override {
@@ -1395,8 +1466,11 @@ pub async fn invoke_enabled_wasm_vin_enrichers(
             plugin.wasm.duration_ms = tracing::field::Empty,
             plugin.wasm.status = tracing::field::Empty,
         );
-        let _entered = span.enter();
-        let report = invoke_wasm_plugin(&wasm_bytes, "vin_enrich", &payload, limits);
+        let Ok(report) =
+            run_wasm_offloaded(wasm_bytes, "vin_enrich".to_owned(), payload.clone(), limits).await
+        else {
+            continue;
+        };
         span.record("plugin.wasm.peak_memory_bytes", report.peak_memory_bytes);
         span.record("plugin.wasm.fuel_consumed", report.fuel_consumed);
         span.record("plugin.wasm.duration_ms", report.duration_ms);
