@@ -1,8 +1,8 @@
 //! Deterministic formatting for multi-row X/Y charts, diagnostic bins, and findings.
 //!
-//! Pure functions that convert [`veda_core`] telemetry, analysis, and validated
+//! Pure functions convert [`veda_core`] telemetry, analysis, and validated
 //! report structures into width-aware terminal text blocks in both Plain English
-//! (zero abbreviations) and Shop Tech registers.
+//! without abbreviations and Shop Tech registers.
 
 use std::fmt::Write as _;
 
@@ -13,11 +13,12 @@ use veda_core::{
 
 use crate::app::Register;
 
-/// Default number of vertical data rows in the primary channel chart on tall terminals.
-/// Odd row counts guarantee an exact mathematical midpoint row (`(rows - 1) / 2`).
+/// Default number of vertical data rows in the primary channel chart.
+///
+/// Odd row counts guarantee an exact mathematical midpoint row at `(rows - 1) / 2`.
 pub const CHART_ROWS: usize = 7;
 
-/// Maximum Braille chart plot width in terminal columns (bounds the stack buffer).
+/// Maximum Braille chart plot width in terminal columns to bound the stack buffer.
 pub const MAX_PLOT_WIDTH: usize = 80;
 
 /// Pre-sampled `(min, max)` Braille sub-column buckets for a cached chart window.
@@ -36,7 +37,7 @@ pub struct SampledWindow {
 pub enum BinView {
     /// Combined fuel trim binned by `RPM * MAP` airflow proxy.
     Airflow,
-    /// Combined fuel trim binned by intake `MAP` (`kPa`).
+    /// Combined fuel trim binned by intake `MAP` in `kPa`.
     Map,
     /// Combined fuel trim binned by engine `RPM`.
     Rpm,
@@ -76,16 +77,16 @@ pub struct ChannelChart {
     pub body: String,
     /// Single-line explanation or numeric summary under the chart, fitted to `max_width`.
     pub annotation: String,
-    /// Color slot (`0..4`) into [`crate::Palette::trace_color`].
+    /// Color slot in `0..4` indexing [`crate::Palette::trace_color`].
     pub color_slot: usize,
 }
 
-/// Renders a width- and height-aware Braille (`2x4` sub-pixel) X/Y chart for
-/// `selected_ch_idx` with nice Y-axis bounds, evenly spaced rounded time ticks,
-/// a vertical cursor crosshair, zoom windowing, and register-aware annotation.
+/// Renders a width- and height-aware `2x4` Braille X/Y chart for `selected_ch_idx`.
 ///
-/// Pass `cached_window` from [`sample_window_buckets`] to avoid rescanning
-/// large sessions on cursor scrubs within the same `(channel, window, width)`.
+/// Includes rounded Y-axis bounds, evenly spaced time ticks, a vertical cursor
+/// crosshair, zoom windowing, and register-aware annotation. Pass
+/// `cached_window` from [`sample_window_buckets`] to avoid rescanning large
+/// sessions on cursor scrubs within the same `(channel, window, width)`.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -116,8 +117,10 @@ pub fn build_channel_chart(
     )
 }
 
-/// Renders a single Braille chart lane, optionally omitting the bottom X-axis
-/// ruler/ticks so stacked pinned lanes share one aligned time axis at the bottom.
+/// Renders a single Braille chart lane with an optional bottom X-axis.
+///
+/// Omit the X-axis ruler and ticks on upper lanes so stacked pinned lanes share
+/// one aligned time axis at the bottom.
 #[must_use]
 #[expect(
     clippy::too_many_arguments,
@@ -242,14 +245,15 @@ pub fn build_channel_chart_lane(
         &time_str,
     );
     if !show_x_axis {
-        // Keep only the `rows` Braille plot lines (drop the bottom 2 X-axis lines).
+        // Drop the bottom 2 X-axis lines so only the Braille plot rows remain.
         chart.body = chart.body.lines().take(rows).collect::<Vec<_>>().join("\n");
     }
     chart
 }
 
-/// Renders a compact 1-line driving-phase `REGIONS` strip aligned 1-to-1 with
-/// the Braille chart's horizontal plot columns for the active `view_window`.
+/// Renders a single-line driving-phase `REGIONS` strip aligned with the chart.
+///
+/// Columns match the Braille chart's horizontal plot width for `view_window`.
 #[must_use]
 pub fn render_regions_track(
     session: &Session,
@@ -525,8 +529,9 @@ fn format_chart_title(
     }
 }
 
-/// Renders the deterministic diagnostic bin table in `[PLAIN]` or `[TECH]` register,
-/// fitted to `max_width` so table rows never wrap onto extra lines.
+/// Renders the deterministic diagnostic bin table in `[PLAIN]` or `[TECH]` register.
+///
+/// All rows are fitted to `max_width` so table lines never wrap.
 #[must_use]
 pub fn render_diagnostic_bins(
     analysis: &SessionAnalysis,
@@ -546,8 +551,9 @@ pub fn render_diagnostic_bins(
     }
 }
 
-/// Renders side-by-side fuel-trim bin deltas between a primary recording (`A`)
-/// and a comparison recording (`B`) in `[PLAIN]` or `[TECH]` register.
+/// Renders side-by-side fuel-trim bin deltas between primary and comparison sessions.
+///
+/// Formats Drive A versus Drive B deltas in `[PLAIN]` or `[TECH]` register.
 #[must_use]
 pub fn render_comparison_bins(
     primary: &SessionAnalysis,
@@ -651,8 +657,10 @@ pub fn render_comparison_bins(
     lines.join("\n")
 }
 
-/// Renders side-by-side deterministic summary deltas (fuel-trim endpoints,
-/// key-on sensor parity, peak pressures, and EVAP split) in `[PLAIN]` or `[TECH]`.
+/// Renders side-by-side deterministic summary deltas in `[PLAIN]` or `[TECH]` register.
+///
+/// Compares fuel-trim endpoints, key-on sensor parity, peak pressures, and EVAP
+/// split across the two recordings.
 #[must_use]
 pub fn render_comparison_summary(
     primary: &SessionAnalysis,
@@ -875,9 +883,10 @@ fn render_comparison_summary_tech(
     lines.join("\n")
 }
 
-/// Renders validated report findings, or deterministic auto-annotations when no
-/// `report.json` is loaded, fitted to `max_width` and windowed to `max_rows`
-/// in `[PLAIN]` or `[TECH]` register.
+/// Renders validated report findings or deterministic auto-annotations.
+///
+/// Output is fitted to `max_width` and windowed to `max_rows` in `[PLAIN]` or
+/// `[TECH]` register.
 #[must_use]
 pub fn render_findings(
     report: Option<&DiagnosticReport>,
@@ -909,9 +918,10 @@ pub fn finding_frame_range(finding: &veda_core::Finding) -> Option<(usize, usize
     })
 }
 
-/// Finds the earliest frame where the scanner's initial PID sweep has populated
-/// active channels, so opening a recording shows real values instead of `-`
-/// warmup placeholders while preserving honest nulls when scrubbing back to `0:00`.
+/// Finds the earliest frame where active channels have populated after warmup.
+///
+/// Opening a recording jumps past initial scanner PID sweep placeholders while
+/// preserving honest nulls when scrubbing back to `0:00`.
 #[must_use]
 pub fn initial_cursor_frame(session: &Session) -> usize {
     let total = session.frame_count();
@@ -937,8 +947,9 @@ pub fn initial_cursor_frame(session: &Session) -> usize {
     ready_frame
 }
 
-/// Picks a useful default numeric channel index on session load instead of
-/// starting on a flat status counter like `# Of DTCs Stored`.
+/// Picks a default numeric channel index on session load.
+///
+/// Avoids starting on flat status counters such as `# Of DTCs Stored`.
 #[must_use]
 pub fn default_channel_index(session: &Session) -> usize {
     let preferred = [
@@ -962,9 +973,10 @@ pub fn default_channel_index(session: &Session) -> usize {
         .unwrap_or(0)
 }
 
-/// Strips terminal control characters (including `\n`, `\r`, `\t`, `ESC`) and
-/// Unicode bidirectional override controls from untrusted text before display
-/// or stderr output.
+/// Strips terminal control characters and Unicode bidi overrides from untrusted text.
+///
+/// Replaces `\n`, `\r`, and `\t` with spaces and drops `ESC` and bidirectional
+/// override code points before display or stderr output.
 #[must_use]
 pub fn sanitize_for_terminal(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1395,8 +1407,9 @@ fn render_auto_summary_tech(analysis: &SessionAnalysis, max_width: usize) -> Str
     lines.join("\n")
 }
 
-/// Samples `(min, max)` finite values for `sub_cols` Braille sub-columns
-/// across `[win_start..=win_end]` by directly borrowing the numeric slice.
+/// Samples `(min, max)` finite values for `sub_cols` Braille sub-columns.
+///
+/// Borrows the numeric slice directly across `[win_start..=win_end]`.
 #[must_use]
 pub fn sample_window_buckets(
     session: &Session,
@@ -1535,7 +1548,6 @@ fn build_time_x_axis(
         place_tick(t_start_ms, 0, true);
     } else {
         let step_ms = choose_time_tick_step_ms(span_ms, plot_width);
-        // Always label the left edge if it's close to a clean tick or start of window.
         place_tick(t_start_ms, 0, true);
 
         let first_round = t_start_ms.div_ceil(step_ms).saturating_mul(step_ms);
@@ -1585,7 +1597,7 @@ fn choose_time_tick_step_ms(span_ms: u32, plot_width: usize) -> u32 {
     3_600_000
 }
 
-/// Formats an elapsed timestamp in milliseconds as `m:ss` (or `h:mm:ss` for >= 1 hour).
+/// Formats an elapsed millisecond timestamp as `m:ss` or `h:mm:ss`.
 #[must_use]
 pub fn format_elapsed_ms(ms: u32) -> String {
     let total_secs = ms / 1_000;
@@ -1599,8 +1611,9 @@ pub fn format_elapsed_ms(ms: u32) -> String {
     }
 }
 
-/// Computes clean, evenly divisible `(axis_min, axis_max)` bounds for a Y-axis
-/// so the top, middle (50%), and bottom labels are readable rounded numbers.
+/// Computes evenly divisible `(axis_min, axis_max)` bounds for a Y-axis.
+///
+/// Ensures the top, 50% midpoint, and bottom labels are readable rounded numbers.
 #[must_use]
 pub fn nice_axis_bounds(min_v: f64, max_v: f64) -> (f64, f64) {
     let span = (max_v - min_v).abs();

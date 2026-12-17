@@ -17,19 +17,24 @@ use veda_tui::{
 #[derive(Debug, Parser)]
 #[command(name = "veda-tui", version, about = "VEDA OpenTUI terminal analyzer")]
 struct Cli {
-    /// Optional path to a .TC or OBD-II .CSV recording (opens launcher when omitted).
+    /// Optional path to a .TC or OBD-II .CSV recording.
+    ///
+    /// Opens the interactive launcher when omitted.
     input: Option<PathBuf>,
-    /// Optional path to a diagnostic report JSON (validated on load via veda-core).
+    /// Optional path to a diagnostic report JSON validated on load via `veda-core`.
     #[arg(long)]
     report: Option<PathBuf>,
     /// Optional path to a second .TC or .CSV recording for side-by-side delta comparison.
     #[arg(long)]
     compare: Option<PathBuf>,
-    /// Theme preset or user-defined `[themes.<name>]` from `~/.config/veda/config.toml`
-    /// (overrides `VEDA_THEME` and config file).
+    /// Theme preset or user-defined `[themes.<name>]` from `~/.config/veda/config.toml`.
+    ///
+    /// Overrides `VEDA_THEME` and the config file theme setting.
     #[arg(long)]
     theme: Option<String>,
-    /// Optional path to a custom TOML theme config file (defaults to `~/.config/veda/config.toml`).
+    /// Optional path to a custom TOML theme config file.
+    ///
+    /// Defaults to `~/.config/veda/config.toml`.
     #[arg(long)]
     config: Option<PathBuf>,
 }

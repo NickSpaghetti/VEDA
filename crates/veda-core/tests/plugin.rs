@@ -1,7 +1,8 @@
 #![forbid(unsafe_code)]
 
-//! Unit tests for `veda_core::plugin` manifest parsing, validation, and
-//! built-in dogfooded manifests.
+//! Integration tests for `veda_core::plugin` manifest parsing and validation.
+//!
+//! Covers manifest schema validation and built-in dogfooded plugin manifests.
 
 use veda_core::plugin::{PluginTarget, PluginTier, builtin_plugin_manifests, parse_manifest_toml};
 

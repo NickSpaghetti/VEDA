@@ -1,15 +1,16 @@
 #![forbid(unsafe_code)]
 
-//! Integration tests for the `.TC` (`LSX8` and `LSX9`) binary parser.
+//! Integration tests for the `.TC` `LSX8` and `LSX9` binary parser.
 //!
 //! Uses 100% synthetic `.TC` buffers so no personal vehicle recordings are
 //! ever committed to the repository.
 
 use veda_core::{FrameIndex, SourceFormat, TcParseError, Unit, VehicleProtocol, parse_tc};
 
-/// Builds a synthetic `LSX8` or `LSX9` `.TC` binary buffer with arbitrary
-/// padding between the PID-definition block and the frame-data block to verify
-/// dynamic `next`-pointer traversal.
+/// Builds a synthetic `LSX8` or `LSX9` `.TC` binary buffer with configurable padding.
+///
+/// Inserts `gap_between_pid_and_frames` bytes between the PID-definition block
+/// and the frame-data block to verify dynamic `next`-pointer traversal.
 fn build_synthetic_tc(
     magic: [u8; 4],
     channels: &[(&str, &str)],
@@ -27,13 +28,11 @@ fn build_synthetic_tc(
 
     let row_bytes = channels.len() * 4;
     let mut pid_payload = Vec::with_capacity(row_bytes * 2);
-    // Row 0: channel names (u16, u16)
     for &(name, _) in channels {
         let idx = u16::try_from(intern(name)).unwrap_or(0);
         pid_payload.extend_from_slice(&idx.to_le_bytes());
         pid_payload.extend_from_slice(&idx.to_le_bytes());
     }
-    // Row 1: channel units (u16, u16)
     for &(_, unit) in channels {
         let idx = if unit.is_empty() {
             0u16
@@ -70,7 +69,6 @@ fn build_synthetic_tc(
 
     let mut buf = vec![0u8; total_len];
 
-    // File header
     buf[0..4].copy_from_slice(&magic);
     buf[0x08..0x0c].copy_from_slice(&u32::try_from(group_offset).unwrap_or(0).to_le_bytes());
     buf[0x0c..0x10].copy_from_slice(
@@ -79,7 +77,6 @@ fn build_synthetic_tc(
             .to_le_bytes(),
     );
 
-    // Group block (type 1)
     let group_payload_len = string_table_offset - pid_offset;
     buf[group_offset..group_offset + 2]
         .copy_from_slice(&u16::try_from(group_hdr_size).unwrap_or(0).to_le_bytes());
@@ -92,7 +89,6 @@ fn build_synthetic_tc(
     buf[group_offset + 8..group_offset + 12]
         .copy_from_slice(&u32::try_from(group_payload_len).unwrap_or(0).to_le_bytes());
 
-    // PID-definition sub-block (type 5)
     buf[pid_offset..pid_offset + 2].copy_from_slice(&16u16.to_le_bytes());
     buf[pid_offset + 2..pid_offset + 4].copy_from_slice(&5u16.to_le_bytes());
     buf[pid_offset + 4..pid_offset + 8]
@@ -103,7 +99,6 @@ fn build_synthetic_tc(
         .copy_from_slice(&u32::try_from(row_bytes).unwrap_or(0).to_le_bytes());
     buf[pid_offset + 16..pid_offset + 16 + pid_payload.len()].copy_from_slice(&pid_payload);
 
-    // Frame-data sub-block (type 4)
     buf[frame_offset..frame_offset + 2].copy_from_slice(&16u16.to_le_bytes());
     buf[frame_offset + 2..frame_offset + 4].copy_from_slice(&4u16.to_le_bytes());
     buf[frame_offset + 4..frame_offset + 8].copy_from_slice(&0u32.to_le_bytes());
@@ -116,7 +111,6 @@ fn build_synthetic_tc(
         .copy_from_slice(&u32::try_from(row_bytes).unwrap_or(0).to_le_bytes());
     buf[frame_offset + 16..frame_offset + 16 + frame_payload.len()].copy_from_slice(&frame_payload);
 
-    // String table block (type 2)
     buf[string_table_offset..string_table_offset + 2].copy_from_slice(&16u16.to_le_bytes());
     buf[string_table_offset + 2..string_table_offset + 4].copy_from_slice(&2u16.to_le_bytes());
     buf[string_table_offset + 4..string_table_offset + 8].copy_from_slice(&0u32.to_le_bytes());
@@ -145,7 +139,7 @@ fn parses_lsx9_numeric_categorical_nulls_and_dynamic_next_offset() -> Result<(),
             vec![Some("28.5"), Some("82"), Some("CL")],
             vec![Some("180.0"), Some("84"), Some("CL")],
         ],
-        64, // non-zero padding proves dynamic next-pointer traversal
+        64,
     );
 
     let session = parse_tc(&bytes)?;

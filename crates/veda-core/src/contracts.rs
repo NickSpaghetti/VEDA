@@ -159,8 +159,9 @@ pub fn report_schema_json() -> Value {
     })
 }
 
-/// Generates the canonical JSON Schema 2020-12 document for normalized columnar
-/// [`crate::Session`] JSON exports (`veda_core::export_json_string`).
+/// Generates the canonical JSON Schema 2020-12 document for [`crate::Session`] JSON exports.
+///
+/// Matches the wire format emitted by `veda_core::export_json_string`.
 #[must_use]
 pub fn session_schema_json() -> Value {
     json!({
@@ -343,8 +344,9 @@ pub fn analysis_schema_json() -> Value {
     })
 }
 
-/// Generates the `OpenAPI` 3.1.0 specification strictly for VEDA's versioned
-/// `/api/v1/*` Data API endpoints (excluding internal Hypermedia HTML routes).
+/// Generates the `OpenAPI` 3.1.0 specification for VEDA's `/api/v1/*` Data API.
+///
+/// Excludes internal Hypermedia HTML routes.
 #[must_use]
 #[expect(
     clippy::too_many_lines,
@@ -544,8 +546,10 @@ pub fn openapi_spec_json() -> Value {
     })
 }
 
-/// Formats a JSON contract [`Value`] with deterministic alphabetically sorted
-/// object keys, independent of Cargo `serde_json/preserve_order` feature unification.
+/// Formats a JSON contract [`Value`] with alphabetically sorted object keys.
+///
+/// Output order is deterministic regardless of Cargo `serde_json/preserve_order`
+/// feature unification.
 #[must_use]
 pub fn format_contract_json(value: &Value) -> String {
     let mut out = String::new();

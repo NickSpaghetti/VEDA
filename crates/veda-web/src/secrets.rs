@@ -1,11 +1,10 @@
 #![forbid(unsafe_code)]
 
-//! Pure-Rust AEAD (`ChaCha20-Poly1305`) encrypted-at-rest secret vault for
-//! plugin API keys and bearer tokens.
+//! Pure-Rust `ChaCha20-Poly1305` AEAD secret vault for plugin credentials.
 //!
 //! Derives a dedicated 256-bit subkey from `APP_KEY` via `HKDF-SHA256` with
-//! domain separation (`"veda-plugin-secret-v1"`), generates a fresh 96-bit
-//! OS-random nonce per write, and binds Additional Authenticated Data (AAD) to
+//! domain separation `"veda-plugin-secret-v1"`, generates a fresh 96-bit
+//! OS-random nonce per write, and binds Additional Authenticated Data to
 //! `"{plugin_id}:{config_key}"` so ciphertext can never be transplanted across
 //! plugins or config rows.
 
@@ -35,7 +34,7 @@ pub enum SecretError {
     EmptySecret,
     /// Hex-encoded ciphertext or nonce was malformed.
     InvalidEncoding,
-    /// AEAD authentication failed (wrong `APP_KEY`, tampered ciphertext, or mismatched AAD).
+    /// AEAD authentication failed due to a wrong `APP_KEY`, tampered ciphertext, or mismatched AAD.
     AuthenticationFailed,
     /// Production runtime requires a non-default `APP_KEY` before encrypting secrets.
     InsecureProductionAppKey,
@@ -67,9 +66,9 @@ impl std::error::Error for SecretError {}
 pub struct EncryptedSecret {
     /// Hex-encoded AEAD ciphertext + 16-byte Poly1305 tag.
     pub ciphertext_hex: String,
-    /// Hex-encoded 12-byte (96-bit) random nonce.
+    /// Hex-encoded 12-byte, 96-bit random nonce.
     pub nonce_hex: String,
-    /// Non-sensitive masked display hint (last 4 characters when length >= 8).
+    /// Non-sensitive masked display hint showing the last 4 characters when length is at least 8.
     pub key_hint: String,
 }
 
@@ -139,8 +138,9 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Signs opaque plugin panel state JSON with an HMAC-SHA256 bound to
-/// `plugin_id` and `target_id` so tampered client form values are rejected.
+/// Signs opaque plugin panel state JSON with HMAC-SHA256.
+///
+/// Binds the tag to `plugin_id` and `target_id` so tampered client form values are rejected.
 #[must_use]
 pub fn sign_panel_state(plugin_id: &str, target_id: &str, state_json: &str) -> String {
     if state_json.is_empty() || state_json.len() > veda_core::plugin_ui::MAX_PANEL_STATE_BYTES {
@@ -238,8 +238,9 @@ const fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-/// Encrypts `plaintext` with `ChaCha20-Poly1305` using AAD bound to
-/// `"{plugin_id}:{config_key}"`.
+/// Encrypts `plaintext` with `ChaCha20-Poly1305` and plugin-bound AAD.
+///
+/// Binds AAD to `"{plugin_id}:{config_key}"`.
 ///
 /// # Errors
 ///
@@ -278,8 +279,9 @@ pub fn encrypt_secret(
     })
 }
 
-/// Decrypts a stored `ChaCha20-Poly1305` secret, verifying AAD against
-/// `"{plugin_id}:{config_key}"`.
+/// Decrypts a stored `ChaCha20-Poly1305` secret and verifies its AAD.
+///
+/// Checks AAD against `"{plugin_id}:{config_key}"`.
 ///
 /// # Errors
 ///
@@ -333,7 +335,6 @@ mod tests {
         )?;
         assert_eq!(dec, "demo-plugin-token-1234abcd");
 
-        // Swapping the ciphertext to a different plugin ID must fail AEAD auth.
         let tampered = decrypt_secret(
             "other-plugin",
             "api_key",

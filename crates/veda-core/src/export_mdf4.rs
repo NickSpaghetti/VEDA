@@ -1,13 +1,13 @@
-//! Isolated ASAM MDF4 (`.mf4`) exporter adapter wrapping `mdf4-rs`.
+//! Isolated ASAM MDF4 exporter adapter wrapping `mdf4-rs`.
 //!
 //! All `mdf4-rs` types and errors are confined to this module so the rest of
 //! `veda-core` stays decoupled from third-party MDF4 internals:
 //!
-//! - Writes a master `time` channel (`f64`, seconds, `DataType::FloatLE`).
-//! - Writes numeric channels as 32-bit IEEE floats (`NaN` for `None` gaps)
+//! - Writes a master `time` channel in `f64` seconds using `DataType::FloatLE`.
+//! - Writes numeric channels as 32-bit IEEE floats using `NaN` for `None` gaps
 //!   with canonical unit metadata.
 //! - Writes categorical channels as 16-bit unsigned dictionary indices paired
-//!   with native ASAM MDF4 value-to-text conversion blocks (`0` = missing).
+//!   with native ASAM MDF4 value-to-text conversion blocks where `0` is missing.
 
 use core::fmt;
 use std::io::{self, Write};
@@ -19,7 +19,7 @@ use crate::frame::FrameIndex;
 use crate::session::Session;
 use crate::unit::Unit;
 
-/// Errors returned while exporting a [`Session`] to ASAM MDF4 (`.mf4`).
+/// Errors returned while exporting a [`Session`] to ASAM MDF4.
 #[derive(Debug)]
 pub enum Mdf4ExportError {
     /// Underlying `mdf4-rs` serialization failure.
@@ -58,7 +58,7 @@ impl std::error::Error for Mdf4ExportError {
     }
 }
 
-/// Exports `session` to an in-memory ASAM MDF4 (`.mf4`) byte buffer.
+/// Exports `session` to an in-memory ASAM MDF4 byte buffer.
 ///
 /// # Errors
 ///
@@ -70,7 +70,6 @@ pub fn export_mdf4(session: &Session) -> Result<Vec<u8>, Mdf4ExportError> {
     let group_id = writer.add_channel_group(None, |_| {})?;
     writer.set_channel_group_name(&group_id, "VEDA Telemetry")?;
 
-    // Master time channel (f64 seconds).
     let time_cn = writer.add_channel(&group_id, None, |ch| {
         ch.data_type = DataType::FloatLE;
         ch.name = Some("time".into());
@@ -155,7 +154,7 @@ pub fn export_mdf4(session: &Session) -> Result<Vec<u8>, Mdf4ExportError> {
     Ok(writer.into_inner().into_inner())
 }
 
-/// Exports `session` as ASAM MDF4 (`.mf4`) bytes into `writer`.
+/// Exports `session` as ASAM MDF4 bytes into `writer`.
 ///
 /// # Errors
 ///

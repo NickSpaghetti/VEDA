@@ -1,19 +1,19 @@
-//! In-place `.TC` (`LSX8` and `LSX9`) sanitizer and verification audit.
+//! In-place `.TC` `LSX8` and `LSX9` sanitizer and verification audit.
 //!
 //! Raw `.TC` scanner recordings can contain personally identifying metadata
 //! such as a fixed-width hardware adapter serial at header offset `0x24`,
-//! 17-character Vehicle Identification Numbers (VINs), and recording
-//! timestamps in the string table.
+//! 17-character Vehicle Identification Numbers, and recording timestamps in
+//! the string table.
 //!
 //! This module scrubs identifying fields **in place** without changing file
 //! length or shifting any binary block offsets:
 //!
-//! - Header bytes `0x24..0x34` (hardware dongle serial) are overwritten with
-//!   ASCII `'0'` bytes over every non-NUL byte.
+//! - Header bytes `0x24..0x34` holding the hardware dongle serial are
+//!   overwritten with ASCII `'0'` bytes over every non-NUL byte.
 //! - Real 17-character VINs in the string table are overwritten with
-//!   `00000000000000000` (exact same 17-byte length).
-//! - When [`SanitizeOptions::scrub_timestamps`] is enabled, 14-digit compact
-//!   timestamps (`YYYYMMDDHHMMSS`) and 24-character ctime timestamps are
+//!   `00000000000000000` to preserve the exact 17-byte length.
+//! - When [`SanitizeOptions::scrub_timestamps`] is enabled, 14-digit
+//!   `YYYYMMDDHHMMSS` compact timestamps and 24-character ctime timestamps are
 //!   overwritten in place with fixed-width Unix epoch placeholders.
 //!
 //! Use [`check_tc_sanitized`] for `--check` verification mode before
@@ -39,7 +39,7 @@ pub struct SanitizeOptions {
 }
 
 impl SanitizeOptions {
-    /// Creates default sanitization options (serials and VINs only).
+    /// Creates default sanitization options scrubbing serials and VINs only.
     #[must_use]
     pub const fn new() -> Self {
         Self {
@@ -286,9 +286,10 @@ fn has_unsanitized_serial(serial_field: &[u8]) -> bool {
     !trimmed.is_empty() && !trimmed.iter().all(|&b| b == b'0')
 }
 
-/// Detects an ISO 3779 17-character VIN (alphanumeric, no `I`/`O`/`Q`,
-/// containing at least one letter and one digit) while ignoring already
-/// scrubbed placeholders.
+/// Detects an unsanitized ISO 3779 17-character VIN.
+///
+/// Requires alphanumeric characters excluding `I`, `O`, and `Q`, with at least
+/// one letter and one digit, while ignoring already scrubbed placeholders.
 fn is_unsanitized_vin(text: &[u8]) -> bool {
     if text.len() != 17 || text == SCRUBBED_VIN || text == DUMMY_SCANNER_VIN {
         return false;
@@ -311,17 +312,17 @@ fn is_unsanitized_vin(text: &[u8]) -> bool {
     has_letter && has_digit
 }
 
-/// Detects a 14-digit compact timestamp (`YYYYMMDDHHMMSS`) other than the epoch placeholder.
+/// Detects an unsanitized 14-digit `YYYYMMDDHHMMSS` compact timestamp.
 fn is_unsanitized_compact_timestamp(text: &[u8]) -> bool {
     if text.len() != 14 || text == EPOCH_COMPACT_TS || !text.iter().all(u8::is_ascii_digit) {
         return false;
     }
-    // Check plausible year prefix `19..` or `20..`.
     matches!(&text[0..2], b"19" | b"20")
 }
 
-/// Detects a 24-character ASCII ctime string (`Www Mmm dd hh:mm:ss yyyy`) other
-/// than the Unix epoch placeholder.
+/// Detects an unsanitized 24-character ASCII ctime timestamp.
+///
+/// Matches `Www Mmm dd hh:mm:ss yyyy` values other than the Unix epoch placeholder.
 fn is_unsanitized_ctime_timestamp(text: &[u8]) -> bool {
     if text.len() != 24 || text == EPOCH_CTIME_TS {
         return false;

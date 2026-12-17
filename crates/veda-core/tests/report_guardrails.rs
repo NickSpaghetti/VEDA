@@ -91,7 +91,6 @@ fn accepts_evidence_backed_report_matching_raw_session() -> Result<(), Box<dyn s
         res.violations
     );
 
-    // Machine-readable JSON output round-trips cleanly.
     let serialized = serde_json::to_string(&res)?;
     assert!(serialized.contains("\"valid\":true"));
     Ok(())
@@ -107,7 +106,7 @@ fn rejects_hallucinated_numeric_value_with_expected_ground_truth()
         start_frame: 1,
         end_frame: 4,
         metric: AggregateMetric::Max,
-        value: 250.0, // hallucinated! actual is 175.0
+        value: 250.0,
         unit: "kPa".into(),
     };
 
@@ -130,7 +129,6 @@ fn rejects_unknown_channel_out_of_bounds_frame_and_missing_evidence()
         urgency: Urgency::ServiceSoon,
         overview: DualRegisterText::new("Summary", "Summary"),
         findings: vec![
-            // Observed claim with ZERO evidence -> MissingEvidence
             Finding {
                 id: "f_no_ev".into(),
                 category: FindingCategory::Observed,
@@ -138,7 +136,6 @@ fn rejects_unknown_channel_out_of_bounds_frame_and_missing_evidence()
                 detail: DualRegisterText::new("No proof", "No proof"),
                 evidence: Vec::new(),
             },
-            // Non-existent channel -> UnknownChannel
             Finding {
                 id: "f_ghost".into(),
                 category: FindingCategory::RuledOut,
@@ -153,7 +150,6 @@ fn rejects_unknown_channel_out_of_bounds_frame_and_missing_evidence()
                     unit: "degC".into(),
                 }],
             },
-            // Out-of-bounds frame -> FrameOutOfBounds
             Finding {
                 id: "f_oob".into(),
                 category: FindingCategory::Observed,
@@ -191,7 +187,7 @@ fn rejects_wrong_filtered_sample_count_and_unknown_point_measurement()
         filter_min: Some(700.0),
         filter_max: Some(2_500.0),
         metric: AggregateMetric::Mean,
-        sample_count: 42, // actual is 2
+        sample_count: 42,
         value: 46.75,
         unit: "kPa".into(),
     };

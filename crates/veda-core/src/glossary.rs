@@ -1,14 +1,16 @@
 //! Shared pure-Rust OBD-II sensor and diagnostic pattern glossary.
 //!
-//! Provides MIT-safe, dual-register (Plain English with zero abbreviations and
-//! Shop Tech) explanations shared across `veda-web`, `veda-tui`, and `veda-cli`.
-//! Explicitly separates **universal physics/standards** from **build-dependent**
-//! ranges so stock and modified/tuned vehicles are both explained honestly.
+//! Provides MIT-safe, dual-register Plain English and Shop Tech explanations
+//! shared across `veda-web`, `veda-tui`, and `veda-cli`. Explicitly separates
+//! **universal physics/standards** from **build-dependent** ranges so stock and
+//! modified/tuned vehicles are both explained honestly.
 
 use serde::{Deserialize, Serialize};
 
-/// Whether a sensor's reference range is universal across gas engines or
-/// depends on vehicle architecture and tuning (injectors, turbo, fuel type).
+/// Scope classifying whether a sensor reference range is universal or build-dependent.
+///
+/// Build-dependent ranges vary by engine architecture, injectors, turbocharger,
+/// fuel type, and tuning.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RangeScope {
@@ -32,9 +34,9 @@ impl RangeScope {
 /// One diagnostic sensor reference entry shared across Web, TUI, and CLI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SensorGlossaryEntry {
-    /// Stable lowercase identifier (e.g. `"total_trim"`, `"map"`).
+    /// Stable lowercase identifier such as `"total_trim"` or `"map"`.
     pub id: &'static str,
-    /// Plain English name (zero abbreviations).
+    /// Plain English name with zero abbreviations.
     pub name_plain: &'static str,
     /// Shop-technician name.
     pub name_technical: &'static str,
@@ -48,7 +50,7 @@ pub struct SensorGlossaryEntry {
     pub what_it_measures_plain: &'static str,
     /// Concise Shop Tech explanation.
     pub what_it_measures_technical: &'static str,
-    /// Plain English normal-range guidance (honest about build variance).
+    /// Plain English normal-range guidance accounting for build variance.
     pub normal_range_plain: &'static str,
     /// Shop Tech normal-range guidance.
     pub normal_range_technical: &'static str,
@@ -66,7 +68,7 @@ pub struct SensorGlossaryEntry {
 pub struct DiagnosticPatternEntry {
     /// Stable lowercase identifier.
     pub id: &'static str,
-    /// Plain English pattern title (zero abbreviations).
+    /// Plain English pattern title with zero abbreviations.
     pub title_plain: &'static str,
     /// Shop Tech pattern title.
     pub title_technical: &'static str,
@@ -444,8 +446,9 @@ pub const fn all_patterns() -> &'static [DiagnosticPatternEntry] {
     PATTERNS
 }
 
-/// Looks up the best matching [`SensorGlossaryEntry`] for a channel ID or
-/// human-readable channel label (case-insensitive, zero regex).
+/// Looks up the best matching [`SensorGlossaryEntry`] for a channel ID or label.
+///
+/// Matching is case-insensitive and uses direct string scanning without regex.
 #[must_use]
 pub fn lookup_sensor(channel_id_or_label: &str) -> Option<&'static SensorGlossaryEntry> {
     let needle = channel_id_or_label.trim().to_ascii_lowercase();
@@ -453,7 +456,6 @@ pub fn lookup_sensor(channel_id_or_label: &str) -> Option<&'static SensorGlossar
         return None;
     }
 
-    // Prefer exact ID or exact alias match first.
     if let Some(exact) = SENSORS
         .iter()
         .find(|s| s.id == needle || s.aliases.iter().any(|a| *a == needle))
@@ -461,8 +463,7 @@ pub fn lookup_sensor(channel_id_or_label: &str) -> Option<&'static SensorGlossar
         return Some(exact);
     }
 
-    // Then longest matching alias substring so "intake manifold absolute pressure"
-    // or "short term fuel trim" beats shorter generic tokens.
+    // Prefer longest matching alias substring so specific labels beat shorter generic tokens.
     let mut best: Option<(usize, &'static SensorGlossaryEntry)> = None;
     for entry in SENSORS {
         for alias in entry.aliases {
@@ -477,7 +478,7 @@ pub fn lookup_sensor(channel_id_or_label: &str) -> Option<&'static SensorGlossar
     best.map(|(_, entry)| entry)
 }
 
-/// Searches both sensors and diagnostic patterns by keyword (case-insensitive, zero regex).
+/// Searches sensors and diagnostic patterns by case-insensitive keyword without regex.
 #[must_use]
 pub fn search_glossary(
     query: &str,

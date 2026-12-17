@@ -21,39 +21,39 @@ use core::fmt;
 /// Canonical physical unit for a telemetry channel or point measurement.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Hash)]
 pub enum Unit {
-    /// Percentage (`%`).
+    /// Percentage, `%`.
     Percent,
-    /// Kilopascals (`kPa`).
+    /// Kilopascals, `kPa`.
     Kpa,
-    /// Pascals (`Pa`).
+    /// Pascals, `Pa`.
     Pa,
-    /// Revolutions per minute (`rpm`).
+    /// Revolutions per minute, `rpm`.
     Rpm,
-    /// Equivalence ratio (`lambda`).
+    /// Equivalence ratio, `lambda`.
     Lambda,
-    /// Degrees Celsius (`degC`).
+    /// Degrees Celsius, `degC`.
     Celsius,
-    /// Kilometers per hour (`km/h`).
+    /// Kilometers per hour, `km/h`.
     Kph,
-    /// Volts (`V`).
+    /// Volts, `V`.
     Volts,
-    /// Milliamperes (`mA`).
+    /// Milliamperes, `mA`.
     Milliamps,
-    /// Grams per second (`g/s`).
+    /// Grams per second, `g/s`.
     GramsPerSecond,
-    /// Degrees (`deg`).
+    /// Degrees, `deg`.
     Degrees,
-    /// Seconds (`s`).
+    /// Seconds, `s`.
     Seconds,
-    /// Milliseconds (`ms`).
+    /// Milliseconds, `ms`.
     Milliseconds,
-    /// Millimeters (`mm`).
+    /// Millimeters, `mm`.
     Millimeters,
-    /// Kilometers (`km`).
+    /// Kilometers, `km`.
     Kilometers,
-    /// Unitless ratio (`ratio`).
+    /// Unitless ratio, `ratio`.
     Ratio,
-    /// No physical unit (categorical states, counters, flags).
+    /// No physical unit, used for categorical states, counters, and flags.
     #[default]
     Dimensionless,
     /// Preserved vendor or non-standard unit string.

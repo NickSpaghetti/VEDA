@@ -28,7 +28,7 @@ All builds, tests, lints, and security checks run inside Docker using pinned too
 
 ```bash
 make help           # list all targets
-make install-hooks  # enable tracked .githooks (gitleaks, fmt, lint, ci)
+make install-hooks  # enable tracked .githooks including gitleaks, fmt, lint, and ci
 make build-dev      # build the dev container stage
 make shell          # open a shell in the dev container
 make ci             # run no-regex, fmt-check, clippy, test, and cargo-audit

@@ -3,10 +3,10 @@
 //! [`export_csv`] writes a [`Session`] row by row to any [`std::io::Write`]
 //! sink without allocating a duplicate copy of the dataset in RAM:
 //!
-//! - Column 0 is `Time (s)` formatted to millisecond precision (`0.000`).
+//! - Column 0 is `Time (s)` formatted to millisecond precision as `0.000`.
 //! - Remaining columns use `Label (unit)` headers when a physical unit is
 //!   present, or `Label` for dimensionless channels.
-//! - Missing (`None`) samples serialize as empty cells so null gaps remain
+//! - Missing `None` samples serialize as empty cells so null gaps remain
 //!   honest across round trips.
 //!
 //! # Examples

@@ -100,7 +100,6 @@ fn mdf4_exporter_round_trips_through_mdf4_reader() -> Result<(), Box<dyn std::er
     let session = load_lsx9_session()?;
     let mf4_bytes = export_mdf4(&session)?;
 
-    // Standard ASAM MDF4 magic header ("MDF     ").
     assert!(mf4_bytes.len() > 64);
     assert_eq!(&mf4_bytes[0..8], b"MDF     ");
 
@@ -112,7 +111,6 @@ fn mdf4_exporter_round_trips_through_mdf4_reader() -> Result<(), Box<dyn std::er
     assert_eq!(groups.len(), 1);
 
     let channels = groups[0].channels();
-    // 1 master time channel + 4 session channels.
     assert_eq!(channels.len(), 5);
 
     let mut names = Vec::new();

@@ -1,6 +1,6 @@
 //! Hypermedia HTTP handlers for VEDA vehicles, uploads, sessions, and exports.
 //!
-//! Every browser route returns rendered HTML views or redirects (redirect-after-POST),
+//! Every browser route returns rendered HTML views or redirects via redirect-after-POST,
 //! keeping the UI strictly hypermedia-driven with no general-purpose JSON CRUD API.
 
 use std::io::Cursor;
@@ -46,7 +46,7 @@ pub enum SidebarTab {
 }
 
 impl SidebarTab {
-    /// Canonical wire string (`"report"`, `"channels"`, or `"scatter"`).
+    /// Canonical wire string: `"report"`, `"channels"`, or `"scatter"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -67,10 +67,10 @@ impl SidebarTab {
     }
 }
 
-/// Persisted vehicle diagnostic protocol code (`vehicles.protocol`).
+/// Persisted vehicle diagnostic protocol code stored in `vehicles.protocol`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VehicleProtocolCode {
-    /// Standard OBD-II (default).
+    /// Standard OBD-II, the default protocol.
     #[default]
     Obd2,
     /// Pre-OBD-II blink / serial protocol.
@@ -112,39 +112,39 @@ const HTMX_JS: &str = include_str!("../resources/static/htmx.min.js");
 /// Query parameters for `GET /sessions/{id}/dtc` and `GET /reports/{token}/dtc`.
 #[derive(Debug, Default, Deserialize)]
 pub struct DtcQuery {
-    /// Single 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`) code.
+    /// Single 5-character OBD-II code such as `P0171` or 7-character UDS code such as `P0299-13`.
     pub code: Option<String>,
-    /// Comma- or space-separated list of multiple trouble codes (`P0171,P0300`).
+    /// Comma- or space-separated list of trouble codes such as `P0171,P0300`.
     pub codes: Option<String>,
 }
 
 /// Query parameters for `GET /dtc/suggest`.
 #[derive(Debug, Default, Deserialize)]
 pub struct DtcSuggestQuery {
-    /// Code prefix or symptom keyword (e.g. `P017`, `lean`, `boost`, `misfire`).
+    /// Code prefix or symptom keyword such as `P017`, `lean`, `boost`, or `misfire`.
     pub q: Option<String>,
 }
 
 /// Query parameters for `GET /guide/sensor`.
 #[derive(Debug, Default, Deserialize)]
 pub struct GuideSensorQuery {
-    /// Channel ID or human-readable label (e.g. `ltft`, `Long Term Fuel Trim`).
+    /// Channel ID or human-readable label such as `ltft` or `Long Term Fuel Trim`.
     pub channel: Option<String>,
 }
 
 /// Query parameters for `GET /sessions/{id}/bins`.
 #[derive(Debug, Default, Deserialize)]
 pub struct BinsQuery {
-    /// Grouping axis: `airflow` (default), `map`, or `rpm`.
+    /// Grouping axis: `airflow` by default, `map`, or `rpm`.
     pub by: Option<String>,
 }
 
 /// Query parameters for `GET /sessions/{id}/sidebar` and `GET /reports/{token}/sidebar`.
 #[derive(Debug, Default, Deserialize)]
 pub struct SidebarQuery {
-    /// Sidebar tab: `report` (default), `channels`, or `scatter`.
+    /// Sidebar tab: `report` by default, `channels`, or `scatter`.
     pub tab: Option<String>,
-    /// Register mode: `plain` (Plain English) or `technical` (Shop Tech).
+    /// Register mode: `plain` for Plain English or `technical` for Shop Tech.
     pub register: Option<String>,
 }
 
@@ -307,7 +307,7 @@ fn static_asset_response(content_type: &'static str, body: &'static str) -> Resp
     response
 }
 
-/// Versioned Data API health check (`GET /api/v1/health`).
+/// Versioned Data API health check for `GET /api/v1/health`.
 pub async fn api_v1_health() -> Response {
     let body = serde_json::json!({
         "status": "ok",
@@ -316,7 +316,7 @@ pub async fn api_v1_health() -> Response {
     json_response(StatusCode::OK, &body)
 }
 
-/// Versioned Data API ingestion endpoint (`POST /api/v1/sessions`).
+/// Versioned Data API ingestion endpoint for `POST /api/v1/sessions`.
 ///
 /// # Errors
 ///
@@ -333,7 +333,7 @@ pub async fn api_v1_sessions_store(
     }
 }
 
-/// Versioned Data API deterministic analysis endpoint (`GET /api/v1/sessions/{id}/analysis`).
+/// Versioned Data API analysis endpoint for `GET /api/v1/sessions/{id}/analysis`.
 ///
 /// # Errors
 ///
@@ -507,8 +507,9 @@ pub async fn sessions_new() -> laravel::Result<View> {
     ))
 }
 
-/// Imports an uploaded `.TC` or `.CSV` recording into content-addressed blob storage
-/// and redirects to its session detail page.
+/// Imports an uploaded `.TC` or `.CSV` recording and redirects to its session page.
+///
+/// Stores raw, normalized, and analysis payloads in content-addressed blob storage.
 ///
 /// # Errors
 ///
@@ -578,8 +579,10 @@ async fn resolve_vehicle_pk(raw: Option<&str>) -> laravel::Result<Option<i64>> {
     Ok(None)
 }
 
-/// Ingests an in-memory `.TC` recording (such as a synthesized fault draft from `/inspector`)
-/// into content-addressed blob storage and `diagnostic_sessions`, returning its prefixed `NanoID`.
+/// Ingests an in-memory `.TC` recording and returns its prefixed `NanoID`.
+///
+/// Used for synthesized fault drafts from `/inspector` stored in content-addressed
+/// blob storage and `diagnostic_sessions`.
 ///
 /// # Errors
 ///
@@ -823,13 +826,12 @@ struct ReportMetaView {
     guardrails_passed: bool,
 }
 
-/// Validates an agent-authored [`DiagnosticReport`] against the session's raw
-/// telemetry via `veda_core::validate_report_json`, persists it as an immutable
-/// SHA-256 blob, generates a read-only share token, and broadcasts a live
-/// WebSocket refresh (`POST /api/v1/sessions/{id}/reports`).
+/// Validates and publishes a [`DiagnosticReport`] via `POST /api/v1/sessions/{id}/reports`.
 ///
-/// Unvalidated reports are strictly rejected with `422 Unprocessable Entity`
-/// and are never persisted.
+/// Validates against the session's raw telemetry via `veda_core::validate_report_json`,
+/// persists an immutable SHA-256 blob, generates a read-only share token, and broadcasts
+/// a live WebSocket refresh. Unvalidated reports are strictly rejected with
+/// `422 Unprocessable Entity` and are never persisted.
 ///
 /// # Errors
 ///
@@ -908,9 +910,9 @@ pub async fn api_v1_reports_store(
     ))
 }
 
-/// Renders a read-only shareable shop report workbench (`/reports/{token}`).
+/// Renders a read-only shareable shop report workbench at `/reports/{token}`.
 ///
-/// Defaults to the **Shop Tech** (`technical`) register while keeping the
+/// Defaults to the **Shop Tech** `technical` register while keeping the
 /// one-click **Plain English** / **Shop Tech** HTMX toggle available. Zero
 /// login or installation is required for technicians.
 ///
@@ -939,8 +941,7 @@ pub async fn reports_show(
     render_workbench_view(row, session, analysis, Some(report_row), register, true).await
 }
 
-/// Returns a Hypermedia HTML fragment for the shareable report sidebar swapped
-/// via HTMX (`GET /reports/{token}/sidebar?tab=...&register=plain|technical`).
+/// Returns an HTMX sidebar fragment for `GET /reports/{token}/sidebar`.
 ///
 /// # Errors
 ///
@@ -975,8 +976,7 @@ pub async fn reports_sidebar(
     .await
 }
 
-/// Live WebSocket endpoint pushing real-time refresh events whenever an agent
-/// validates and publishes a report for `session_id` (`GET /ws/sessions/{id}/reports`).
+/// Streams live report refresh events over `GET /ws/sessions/{id}/reports`.
 pub async fn ws_session_reports(
     RoutePath(id): RoutePath<String>,
     ws: WebSocketUpgrade,
@@ -1008,8 +1008,9 @@ async fn handle_report_ws(mut socket: WebSocket, session_id: String) {
     }
 }
 
-/// Renders a single diagnostic session workbench with synchronized `uPlot`
-/// multi-channel charts, deterministic findings, and HTMX diagnostic bin views.
+/// Renders a diagnostic session workbench with synchronized `uPlot` charts.
+///
+/// Includes deterministic findings and HTMX diagnostic bin views.
 ///
 /// # Errors
 ///
@@ -1126,7 +1127,7 @@ async fn render_workbench_view(
     ))
 }
 
-/// Renders the searchable in-app diagnostic sensor & pattern glossary (`GET /guide`).
+/// Renders the searchable in-app diagnostic sensor and pattern glossary for `GET /guide`.
 pub async fn guide_index() -> Response {
     let sensors = veda_core::glossary::all_sensors();
     let patterns = veda_core::glossary::all_patterns();
@@ -1140,8 +1141,7 @@ pub async fn guide_index() -> Response {
     .into_response()
 }
 
-/// Returns structured glossary details for a single channel ID or label
-/// (`GET /guide/sensor?channel=Long+Term+Fuel+Trim`).
+/// Returns structured glossary details for `GET /guide/sensor`.
 pub async fn guide_sensor(Query(query): Query<GuideSensorQuery>) -> Response {
     let raw = query.channel.as_deref().unwrap_or_default().trim();
     match veda_core::glossary::lookup_sensor(raw) {
@@ -1156,8 +1156,7 @@ pub async fn guide_sensor(Query(query): Query<GuideSensorQuery>) -> Response {
     }
 }
 
-/// Returns matching generic OBD-II and enabled Tier-1 OEM Data Pack catalog
-/// entries for Workbench autocomplete (`GET /dtc/suggest?q=lean`).
+/// Returns matching OBD-II and OEM Data Pack suggestions for `GET /dtc/suggest`.
 pub async fn dtc_suggest(Query(query): Query<DtcSuggestQuery>) -> Response {
     let q = query.q.as_deref().unwrap_or_default();
     let mut items: Vec<serde_json::Value> = veda_core::dtc::search_dtc_catalog(q, 8)
@@ -1353,9 +1352,9 @@ pub async fn tools_quick_jump(Query(query): Query<DtcSuggestQuery>) -> laravel::
     ))
 }
 
-/// Evaluates one or more 5-character OBD-II or 7-character UDS trouble codes
-/// against a session and returns matched diagnostic channels, causal frame
-/// windows, and cross-code correlations (`GET /sessions/{id}/dtc?codes=P0171,P0300`).
+/// Evaluates OBD-II or UDS trouble codes for `GET /sessions/{id}/dtc`.
+///
+/// Returns matched diagnostic channels, causal frame windows, and cross-code correlations.
 ///
 /// # Errors
 ///
@@ -1368,8 +1367,7 @@ pub async fn sessions_dtc(
     Ok(evaluate_dtc_response(&session, &analysis, &query))
 }
 
-/// Evaluates one or more trouble codes against the session backing a shared
-/// report (`GET /reports/{token}/dtc?codes=P0171,P0300`).
+/// Evaluates trouble codes against a shared report's session for `GET /reports/{token}/dtc`.
 ///
 /// # Errors
 ///
@@ -1434,8 +1432,7 @@ fn evaluate_dtc_response(
     }
 }
 
-/// Returns viewport-aware LTTB downsampled numeric series JSON strictly for
-/// `uPlot` canvas rendering (`GET /sessions/{id}/series`).
+/// Returns viewport-aware LTTB series JSON for `GET /sessions/{id}/series`.
 ///
 /// # Errors
 ///
@@ -1450,8 +1447,7 @@ pub async fn sessions_series(
     Ok(json_response(StatusCode::OK, &payload))
 }
 
-/// Returns a Hypermedia HTML fragment for diagnostic fuel-trim bins swapped via
-/// HTMX (`GET /sessions/{id}/bins?by=airflow|map|rpm`).
+/// Returns an HTMX fuel-trim bins fragment for `GET /sessions/{id}/bins`.
 ///
 /// # Errors
 ///
@@ -1481,8 +1477,7 @@ pub async fn sessions_bins(
     ))
 }
 
-/// Returns a Hypermedia HTML fragment for the workbench left sidebar tab
-/// swapped via HTMX (`GET /sessions/{id}/sidebar?tab=report|channels|scatter&register=plain|technical`).
+/// Returns an HTMX left-sidebar tab fragment for `GET /sessions/{id}/sidebar`.
 ///
 /// # Errors
 ///
@@ -1957,7 +1952,7 @@ fn build_deterministic_summary(analysis: &SessionAnalysis, register: ReadingRegi
     }
 }
 
-/// Exports a stored diagnostic session in an open standard format (`csv`, `json`, or `mf4`).
+/// Exports a stored diagnostic session as `csv`, `json`, or `mf4`.
 ///
 /// # Errors
 ///

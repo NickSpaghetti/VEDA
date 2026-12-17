@@ -1,11 +1,11 @@
 //! Binary structure inspector, live validator, and structured `.TC` builder.
 //!
 //! This module powers VEDA's interactive binary inspector and playground for
-//! `ThinkCar` / Launch `.TC` (`LSX8` and `LSX9`) recordings and ASAM MDF4
-//! (`.mf4`) files. It emits semantic [`ByteSpan`] trees with exact byte
-//! offsets, actionable [`BinaryDiagnostic`] findings with optional byte-patch
+//! `ThinkCar` and Launch `.TC` `LSX8` and `LSX9` recordings as well as ASAM
+//! MDF4 files. It emits semantic [`ByteSpan`] trees with exact byte offsets,
+//! actionable [`BinaryDiagnostic`] findings with optional byte-patch
 //! [`QuickFix`]es, in-place sanitizer diffs, and a deterministic `.TC` draft
-//! encoder ([`build_tc_draft`]).
+//! encoder via [`build_tc_draft`].
 //!
 //! All parsing and encoding uses explicit byte slices with zero `unsafe` code
 //! and zero regular expressions.
@@ -41,7 +41,7 @@ pub enum BinaryFormat {
     TcLsx8,
     /// `ThinkCar` / Launch `.TC` `LSX9`.
     TcLsx9,
-    /// ASAM MDF4 (`.mf4`).
+    /// ASAM MDF4 measurement container.
     Mdf4,
     /// Unrecognized binary format.
     Unknown,
@@ -84,7 +84,7 @@ pub enum SpanKind {
     Error,
 }
 
-/// A semantic byte range (`start..end`) in the inspected binary file.
+/// A semantic `start..end` byte range in the inspected binary file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByteSpan {
     /// Stable identifier for linking sidebar regions, tree rows, and hex views.
@@ -131,7 +131,7 @@ pub struct QuickFix {
 pub struct BinaryDiagnostic {
     /// Finding severity.
     pub severity: DiagnosticSeverity,
-    /// Short stable diagnostic code (e.g. `TC_INVALID_MAGIC`).
+    /// Short stable diagnostic code such as `TC_INVALID_MAGIC`.
     pub code: String,
     /// Byte offset where the issue begins.
     pub offset: usize,
@@ -150,7 +150,7 @@ pub enum RegionStatus {
     /// Region parsed cleanly with no warnings or errors.
     #[default]
     Ok,
-    /// Region contains warnings (such as PII or non-fatal anomalies).
+    /// Region contains warnings such as PII or non-fatal anomalies.
     Warn,
     /// Region contains structural or parse errors.
     Error,
@@ -167,7 +167,7 @@ pub struct RegionSummary {
     pub start: usize,
     /// Exclusive end byte offset.
     pub end: usize,
-    /// Status indicator (`ok`, `warn`, or `error`).
+    /// Status indicator: `ok`, `warn`, or `error`.
     pub status: RegionStatus,
 }
 
@@ -201,7 +201,7 @@ pub struct InspectionReport {
     pub byte_len: usize,
     /// `true` when zero `Error` diagnostics were emitted.
     pub valid: bool,
-    /// Top-level semantic byte spans (with nested children).
+    /// Top-level semantic byte spans and their nested children.
     pub spans: Vec<ByteSpan>,
     /// Quick-jump region summaries for the sidebar.
     pub regions: Vec<RegionSummary>,
@@ -214,18 +214,18 @@ pub struct InspectionReport {
 /// One channel column in a [`TcDraftSpec`] for the Structured Builder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftChannel {
-    /// Channel display name (stored in the `.TC` string table).
+    /// Channel display name stored in the `.TC` string table.
     pub name: String,
-    /// Physical unit label (e.g. `"%"`, `"kPa"`, `"rpm"`).
+    /// Physical unit label such as `"%"`, `"kPa"`, or `"rpm"`.
     pub unit: String,
-    /// Per-frame string values (numeric strings or categorical text).
+    /// Per-frame numeric strings or categorical text values.
     pub values: Vec<String>,
 }
 
 /// Structured, editable specification for building or forking a `.TC` binary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TcDraftSpec {
-    /// 4-byte `.TC` magic (`"LSX9"` or `"LSX8"`).
+    /// 4-byte `.TC` magic, either `"LSX9"` or `"LSX8"`.
     pub magic: String,
     /// Up to 16-byte hardware adapter serial stored at `0x24..0x34`.
     pub dongle_serial: String,
@@ -278,8 +278,10 @@ impl TcDraftSpec {
     }
 }
 
-/// Inspects any binary buffer (`.TC` or `.MF4`) and emits byte spans,
-/// live validation diagnostics with quick-fixes, and sanitizer diffs.
+/// Inspects a `.TC` or `.MF4` binary buffer and builds an [`InspectionReport`].
+///
+/// Emits semantic byte spans, live validation diagnostics with optional
+/// quick-fixes, and in-place sanitizer diffs.
 #[must_use]
 pub fn inspect_binary(bytes: &[u8]) -> InspectionReport {
     let format = detect_format(bytes);
@@ -297,7 +299,6 @@ pub fn inspect_binary(bytes: &[u8]) -> InspectionReport {
     reason = "sequential .TC binary layout computes offsets and writes header, string table, group, PID table, and frames in one pass"
 )]
 pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
-    // 1. Build 1-based string table (deduplicated).
     let mut strings: Vec<String> = Vec::new();
     let mut intern = |s: &str| -> u32 {
         if let Some(pos) = strings.iter().position(|x| x == s) {
@@ -348,7 +349,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
         frame_rows.push(row);
     }
 
-    // 2. Serialize string table payload.
     let mut str_payload = Vec::new();
     for s in &strings {
         let raw = s.as_bytes();
@@ -359,7 +359,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
         str_payload.push(0);
     }
 
-    // 3. Serialize PID-definition payload (row 0 = names, row 1 = units).
     let row_bytes = channel_count * 4;
     let mut pid_payload = Vec::with_capacity(row_bytes * 2);
     for idx in &name_indices {
@@ -369,7 +368,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
         pid_payload.extend_from_slice(&idx.to_le_bytes());
     }
 
-    // 4. Serialize frame payload.
     let mut frame_payload = Vec::with_capacity(row_bytes * frame_rows.len());
     for row in &frame_rows {
         for idx in row {
@@ -377,12 +375,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
         }
     }
 
-    // 5. Compute block offsets:
-    //    0x0000: File header (0x34 bytes)
-    //    0x0034: String table block (16-byte header + str_payload)
-    //    group_offset: Group block (16-byte header)
-    //      +0x10: PID-definition sub-block (16-byte header + pid_payload)
-    //      frame_offset: Frame-data sub-block (16-byte header + frame_payload)
     let str_offset = TC_HEADER_LEN;
     let str_block_len = TC_BLOCK_HEADER_LEN + str_payload.len();
     let group_offset = str_offset + str_block_len;
@@ -394,7 +386,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
 
     let mut out = vec![0u8; frame_offset + frame_block_len];
 
-    // File header
     let magic_bytes = spec.magic.as_bytes();
     for (i, slot) in out.iter_mut().enumerate().take(4) {
         *slot = magic_bytes.get(i).copied().unwrap_or(b' ');
@@ -409,7 +400,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
         }
     }
 
-    // String table block header (type 2): [header_size:u16, type:u16, next:u32, payload_len:u32, count:u32]
     write_u16_le(&mut out, str_offset, TC_BLOCK_HEADER_LEN);
     write_u16_le(&mut out, str_offset + 2, usize::from(TC_BLOCK_STRING_TABLE));
     write_u32_le(&mut out, str_offset + 4, 0);
@@ -417,7 +407,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
     write_u32_le(&mut out, str_offset + 12, strings.len());
     out[str_offset + TC_BLOCK_HEADER_LEN..str_offset + str_block_len].copy_from_slice(&str_payload);
 
-    // Group block header (type 1): payload wraps PID + Frame sub-blocks
     write_u16_le(&mut out, group_offset, TC_BLOCK_HEADER_LEN);
     write_u16_le(&mut out, group_offset + 2, usize::from(TC_BLOCK_GROUP));
     write_u32_le(&mut out, group_offset + 4, 0);
@@ -428,7 +417,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
     );
     write_u32_le(&mut out, group_offset + 12, 1);
 
-    // PID-definition sub-block header (type 5): next=frame_offset, aux=row_bytes
     write_u16_le(&mut out, pid_offset, TC_BLOCK_HEADER_LEN);
     write_u16_le(&mut out, pid_offset + 2, usize::from(TC_BLOCK_PID_DEFS));
     write_u32_le(&mut out, pid_offset + 4, frame_offset);
@@ -436,7 +424,6 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
     write_u32_le(&mut out, pid_offset + 12, row_bytes);
     out[pid_offset + TC_BLOCK_HEADER_LEN..pid_offset + pid_block_len].copy_from_slice(&pid_payload);
 
-    // Frame-data sub-block header (type 4): next=0, aux=row_bytes
     write_u16_le(&mut out, frame_offset, TC_BLOCK_HEADER_LEN);
     write_u16_le(&mut out, frame_offset + 2, usize::from(TC_BLOCK_FRAMES));
     write_u32_le(&mut out, frame_offset + 4, 0);
@@ -448,9 +435,10 @@ pub fn build_tc_draft(spec: &TcDraftSpec) -> Vec<u8> {
     out
 }
 
-/// Extracts an editable [`TcDraftSpec`] from an existing `.TC` binary buffer
-/// (capped to the first 16 channels and 12 frames so the Structured Builder
-/// stays responsive in the browser).
+/// Extracts an editable [`TcDraftSpec`] from an existing `.TC` binary buffer.
+///
+/// Output is capped to the first 16 channels and 12 frames so the Structured
+/// Builder stays responsive in the browser.
 ///
 /// # Errors
 ///
@@ -500,7 +488,7 @@ pub fn extract_tc_draft(bytes: &[u8]) -> Result<TcDraftSpec, TcParseError> {
     })
 }
 
-/// Converts a [`TcDraftSpec`] into an ASAM MDF4 (`.mf4`) byte buffer.
+/// Converts a [`TcDraftSpec`] into an ASAM MDF4 byte buffer.
 ///
 /// # Errors
 ///
@@ -510,7 +498,7 @@ pub fn build_mdf4_draft(spec: &TcDraftSpec) -> Result<Vec<u8>, Mdf4ExportError> 
     if let Ok(session) = parse_tc(&tc_bytes) {
         return export_mdf4(&session);
     }
-    // Fallback minimal valid session if user set an invalid magic in the draft.
+    // Fall back to a minimal valid session when the draft sets an invalid magic.
     let meta = SessionMetadata::new(SourceFormat::Tc, VehicleProtocol::Obd2);
     let mut session = Session::new(meta, vec![0]);
     if let Ok(id) = ChannelId::new("channel_1") {
@@ -548,7 +536,6 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
     let mut regions = Vec::new();
     let mut diagnostics = Vec::new();
 
-    // 1. File Header
     let header_end = bytes.len().min(TC_HEADER_LEN);
     let mut header_children = Vec::new();
     let mut header_status = RegionStatus::Ok;
@@ -703,7 +690,6 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
         status: header_status,
     });
 
-    // 2. String Table Block (type 0x0002)
     if let Some(off) = str_offset
         && off + TC_BLOCK_HEADER_LEN <= bytes.len()
     {
@@ -817,7 +803,6 @@ fn inspect_tc(bytes: &[u8], format: BinaryFormat) -> InspectionReport {
         });
     }
 
-    // 3. Group, PID Definitions (0x0005), and Frame Data (0x0004)
     if let Some(off) = group_offset
         && off + TC_BLOCK_HEADER_LEN <= bytes.len()
     {
@@ -1027,7 +1012,6 @@ fn inspect_mdf4(bytes: &[u8]) -> InspectionReport {
     let mut regions = Vec::new();
     let mut diagnostics = Vec::new();
 
-    // 1. 64-byte Identification Block (IDBLOCK)
     let id_end = bytes.len().min(MDF4_ID_LEN);
     let mut id_children = Vec::new();
     let mut id_status = RegionStatus::Ok;
@@ -1108,7 +1092,6 @@ fn inspect_mdf4(bytes: &[u8]) -> InspectionReport {
         status: id_status,
     });
 
-    // 2. Walk 8-byte-aligned MDF4 blocks starting at offset 0x40.
     let mut pos = MDF4_ID_LEN;
     let mut block_idx = 0usize;
     while pos + MDF4_BLOCK_HEADER_LEN <= bytes.len() && block_idx < MAX_TREE_MDF_BLOCKS {
@@ -1256,7 +1239,7 @@ fn compute_tc_sanitizer_diff(bytes: &[u8]) -> Vec<SanitizerDiffEntry> {
                 i += 1;
                 continue;
             }
-            // Bridge short unchanged runs (like '0' digits inside a VIN or serial).
+            // Bridge short unchanged runs such as '0' digits inside a VIN or serial.
             let mut look = i;
             while look < bytes.len()
                 && look < scrubbed.len()
@@ -1271,7 +1254,6 @@ fn compute_tc_sanitizer_diff(bytes: &[u8]) -> Vec<SanitizerDiffEntry> {
                 break;
             }
         }
-        // Extend slightly if part of the 16-byte dongle serial slot.
         let (span_start, span_end, label) =
             if (TC_SERIAL_OFFSET..TC_SERIAL_OFFSET + TC_SERIAL_LEN).contains(&start) {
                 (

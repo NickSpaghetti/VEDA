@@ -2,7 +2,7 @@
 
 //! Pure-Rust Tier-2 WebAssembly sandbox runtime powered by `wasmi`.
 //!
-//! Uses standard WASI Preview 1 `stdin` -> `stdout` JSON (`_start`) so plugin
+//! Uses standard WASI Preview 1 `stdin` -> `stdout` JSON via `_start` so plugin
 //! authors in Rust, Go, C#, Swift, TypeScript, Zig, or Python can write 100%
 //! memory-safe plugins with zero `unsafe` code.
 //!
@@ -25,13 +25,13 @@ use wasmi::{
 
 use crate::plugin::DEFAULT_WASM_MAX_MEM_MB;
 
-/// Default CPU fuel budget per plugin invocation (~5 million WASM instructions).
+/// Default CPU fuel budget per plugin invocation, roughly 5 million WASM instructions.
 pub const DEFAULT_WASM_FUEL_BUDGET: u64 = 5_000_000;
-/// Maximum accepted `.wasm` binary upload size in bytes (8 MiB).
+/// Maximum accepted `.wasm` binary upload size in bytes, equal to 8 MiB.
 pub const MAX_WASM_BINARY_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum stdout JSON output accepted from a plugin call (256 KiB).
+/// Maximum stdout JSON output accepted from a plugin call, equal to 256 KiB.
 pub const MAX_WASM_STDOUT_BYTES: usize = 256 * 1024;
-/// Maximum stderr diagnostic output captured from a plugin call (8 KiB).
+/// Maximum stderr diagnostic output captured from a plugin call, equal to 8 KiB.
 const MAX_WASM_STDERR_BYTES: usize = 8 * 1024;
 
 const WASI_ESUCCESS: i32 = 0;
@@ -105,7 +105,7 @@ impl WasmStatus {
 /// Metrics and parsed JSON output from one ephemeral WASM plugin invocation.
 #[derive(Debug, Clone, Serialize)]
 pub struct WasmExecutionReport {
-    /// Outcome status (`ok`, `oom_trapped`, `fuel_exhausted`, etc.).
+    /// Outcome status such as `ok`, `oom_trapped`, or `fuel_exhausted`.
     pub status: WasmStatus,
     /// Parsed JSON payload written to `stdout` when `status == WasmStatus::Ok`.
     pub output: Option<serde_json::Value>,
@@ -262,8 +262,10 @@ fn read_uleb128(bytes: &[u8], pos: &mut usize) -> Option<usize> {
     }
 }
 
-/// Extracts an embedded UTF-8 `veda-plugin.toml` manifest from a WASM Custom
-/// Section named `"veda_manifest"`, if present.
+/// Extracts an embedded UTF-8 `veda-plugin.toml` manifest from a WASM binary.
+///
+/// Looks for a WASM Custom Section named `"veda_manifest"` and returns `Ok(None)`
+/// if no such section is present.
 ///
 /// # Errors
 ///
@@ -343,9 +345,10 @@ fn strip_manifest_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Embeds a validated `veda-plugin.toml` manifest inside a standard WASM Custom
-/// Section named `"veda_manifest"`, producing a self-contained single-file `.wasm`.
-/// Any previously embedded `"veda_manifest"` section is replaced cleanly.
+/// Embeds a validated `veda-plugin.toml` manifest inside a `.wasm` binary.
+///
+/// Writes a standard WASM Custom Section named `"veda_manifest"` and replaces
+/// any previously embedded `"veda_manifest"` section.
 ///
 /// # Errors
 ///
@@ -375,8 +378,9 @@ pub fn embed_manifest_in_wasm(wasm_bytes: &[u8], manifest_toml: &str) -> Result<
     Ok(out)
 }
 
-/// Validates that `wasm_bytes` is a structurally valid WebAssembly module
-/// within [`MAX_WASM_BINARY_BYTES`].
+/// Validates that `wasm_bytes` is a structurally valid WebAssembly module.
+///
+/// Enforces the [`MAX_WASM_BINARY_BYTES`] size limit and `wasmi` validation rules.
 ///
 /// # Errors
 ///
@@ -756,8 +760,10 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
     Ok(())
 }
 
-/// Executes a WASI `stdin` -> `stdout` JSON plugin inside an ephemeral `wasmi`
-/// sandbox and returns its output plus exact memory, fuel, and timing metrics.
+/// Executes a WASI `stdin` -> `stdout` JSON plugin inside an ephemeral sandbox.
+///
+/// Returns the parsed plugin output alongside exact peak memory, CPU fuel, and
+/// wall-clock timing metrics.
 #[must_use]
 #[expect(
     clippy::too_many_lines,

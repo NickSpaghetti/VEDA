@@ -3,8 +3,8 @@
 //! Laravel Rust hypermedia web application for VEDA vehicle diagnostics.
 //!
 //! Imports [`veda_core`] directly for in-process `.TC` and `.CSV` parsing,
-//! deterministic telemetry analysis, and open-standard exports (CSV, JSON,
-//! ASAM MDF4). Browser routes follow Carson Gross's hypermedia API design:
+//! deterministic telemetry analysis, and open-standard exports including CSV,
+//! JSON, and ASAM MDF4. Browser routes follow Carson Gross's hypermedia API design:
 //! HTML pages, Jinja templates, and redirect-after-POST forms with no
 //! general-purpose JSON CRUD API for the UI.
 

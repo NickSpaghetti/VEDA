@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Contract and end-to-end transport tests for `veda mcp` (stdio and Streamable HTTP).
+//! Contract and end-to-end transport tests for `veda mcp` over stdio and Streamable HTTP.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

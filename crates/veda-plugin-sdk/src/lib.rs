@@ -3,8 +3,7 @@
 //! Lightweight, zero-unsafe fluent UI builder and WASI hook SDK for VEDA plugins.
 //!
 //! Dogfooded by `veda-core` and `veda-web`, and designed to be imported directly
-//! by third-party Rust `wasm32-wasip1` plugins with zero heavy dependencies
-//! (only `serde` and `serde_json`).
+//! by third-party Rust `wasm32-wasip1` plugins using only `serde` and `serde_json`.
 //!
 //! # Example
 //!
@@ -100,8 +99,10 @@ impl PanelRequest {
     }
 }
 
-/// Reads the WASI `stdin` JSON envelope, runs `handler` with a typed [`PanelRequest`],
-/// and writes the serialized [`Panel`] JSON to `stdout`.
+/// Runs a WASI `render_panel` or `render_page` handler over `stdin` and `stdout`.
+///
+/// Decodes the incoming [`HookRequest`] JSON envelope into a typed [`PanelRequest`]
+/// and writes the serialized [`Panel`] JSON response to `stdout`.
 pub fn run_panel_plugin(handler: impl FnOnce(PanelRequest) -> Panel) {
     let mut raw = String::new();
     let _ = io::stdin().read_to_string(&mut raw);
@@ -489,7 +490,10 @@ impl Panel {
 
     /// Appends a typed numeric input with bounds, step, and optional unit label.
     #[must_use]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fluent HTML number input builder takes self plus the seven standard field attributes"
+    )]
     pub fn number_input(
         mut self,
         name: impl Into<String>,

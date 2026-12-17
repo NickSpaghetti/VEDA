@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-/// Maximum blob payload size accepted by [`BlobStore`] (128 MiB).
+/// Maximum blob payload size accepted by [`BlobStore`], set to 128 MiB.
 pub const MAX_BLOB_BYTES: usize = 128 * 1024 * 1024;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -72,9 +72,9 @@ pub struct StoredBlob {
     pub sha256: String,
     /// Payload size in bytes.
     pub byte_size: u64,
-    /// Relative storage path under the blob root (`<xx>/<sha256>.bin`).
+    /// Relative storage path under the blob root, formatted as `<xx>/<sha256>.bin`.
     pub relative_path: String,
-    /// Whether this write created a new blob (`false` if deduplicated).
+    /// Whether this write created a new blob; `false` when deduplicated.
     pub created: bool,
 }
 

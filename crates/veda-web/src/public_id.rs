@@ -1,10 +1,10 @@
-//! Pure-Rust `PlanetScale`-spec URL-safe `NanoID` generator (`[0-9a-z]{12}`).
+//! Pure-Rust `PlanetScale`-spec URL-safe `NanoID` generator.
 //!
 //! Follows `PlanetScale`'s API identifier guidelines:
-//! - 12-character lowercase alphanumeric alphabet (`0123456789abcdefghijklmnopqrstuvwxyz`)
+//! - 12-character lowercase alphanumeric alphabet `0123456789abcdefghijklmnopqrstuvwxyz`
 //!   with no hyphens or underscores so double-clicking selects the entire ID in one click.
 //! - Zero `unsafe` code and zero extra crate dependencies.
-//! - Rejection sampling (`byte < 252`, since `36 * 7 == 252`) for zero modulo bias.
+//! - Rejection sampling with `byte < 252`, since `36 * 7 == 252`, for zero modulo bias.
 
 use std::fs::File;
 use std::io::Read;
@@ -15,10 +15,11 @@ use sha2::{Digest, Sha256};
 
 /// `PlanetScale` 36-character lowercase alphanumeric `NanoID` alphabet.
 pub const ALPHABET: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-/// `PlanetScale` `NanoID` length (12 characters).
+/// `PlanetScale` `NanoID` length of 12 characters.
 pub const LENGTH: usize = 12;
 
-const REJECTION_LIMIT: u8 = 252; // 36 * 7 = 252 (exact multiple for unbiased mod 36)
+// 36 * 7 = 252, the largest multiple of 36 under 256 for unbiased modulo sampling.
+const REJECTION_LIMIT: u8 = 252;
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 

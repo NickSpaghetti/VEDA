@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Unit tests for `veda_core::data_pack` verifying Tier-1 declarative TOML
-//! Data Pack parsing, SHA-256 digests, vehicle spec materialization, and
-//! security/schema rejections.
+//! Integration tests for `veda_core::data_pack`.
+//!
+//! Verifies Tier-1 declarative TOML Data Pack parsing, SHA-256 digests,
+//! vehicle spec materialization, and security and schema rejections.
 
 use veda_core::build_profile::ProfileSource;
 use veda_core::data_pack::{data_pack_sha256, parse_data_pack_toml};

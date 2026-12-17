@@ -1,8 +1,9 @@
-//! Pure-Rust SAE J2012 / ISO 15031-6 and ISO 14229 UDS Diagnostic Trouble Code
-//! (DTC) parser, MIT-safe generic catalog, deterministic Top-12 causal frame-window
-//! evaluator, and synthetic `.TC` fault draft generator.
+//! Pure-Rust OBD-II and UDS Diagnostic Trouble Code parser and evaluator.
 //!
-//! Zero `unsafe` code, zero regular expressions, and zero network calls.
+//! Implements SAE J2012, ISO 15031-6, and ISO 14229 UDS parsing, an MIT-safe
+//! generic catalog, deterministic Top-12 causal frame-window evaluation, and a
+//! synthetic `.TC` fault draft generator with zero `unsafe` code, zero regular
+//! expressions, and zero network calls.
 
 mod eval;
 mod synth;
@@ -21,19 +22,19 @@ pub use synth::{SyntheticFaultKind, synthesize_fault_draft};
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DtcDomain {
-    /// Powertrain (`P`).
+    /// Powertrain, prefix `P`.
     #[default]
     Powertrain,
-    /// Chassis (`C`).
+    /// Chassis, prefix `C`.
     Chassis,
-    /// Body (`B`).
+    /// Body, prefix `B`.
     Body,
-    /// Network and vehicle integration (`U`).
+    /// Network and vehicle integration, prefix `U`.
     Network,
 }
 
 impl DtcDomain {
-    /// Returns the single-letter SAE J2012 domain prefix (`P`, `C`, `B`, or `U`).
+    /// Returns the single-letter SAE J2012 domain prefix: `P`, `C`, `B`, or `U`.
     #[must_use]
     pub const fn code_char(self) -> char {
         match self {
@@ -72,14 +73,14 @@ impl fmt::Display for DtcDomain {
     }
 }
 
-/// SAE J2012 standard scope classification (Universal Generic vs. OEM-Specific).
+/// SAE J2012 standard scope classification: Universal Generic or OEM-Specific.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DtcScope {
-    /// Universal SAE/ISO generic code (`P0xxx`, `P2xxx`, `P3400`..=`P3999`, `C0xxx`, `B0xxx`, `U0xxx`, `U3xxx`).
+    /// Universal SAE/ISO generic code: `P0xxx`, `P2xxx`, `P3400`..=`P3999`, `C0xxx`, `B0xxx`, `U0xxx`, `U3xxx`.
     #[default]
     Generic,
-    /// Manufacturer-specific code (`P1xxx`, `P3000`..=`P3399`, `C1xxx`..=`C2xxx`, `B1xxx`..=`B2xxx`, `U1xxx`..=`U2xxx`).
+    /// Manufacturer-specific code: `P1xxx`, `P3000`..=`P3399`, `C1xxx`..=`C2xxx`, `B1xxx`..=`B2xxx`, `U1xxx`..=`U2xxx`.
     OemSpecific,
 }
 
@@ -98,26 +99,26 @@ impl DtcScope {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DtcSubsystem {
-    /// Fuel and air metering (`P00xx`, `P01xx`, `P02xx`, `P20xx`..=`P22xx`).
+    /// Fuel and air metering: `P00xx`, `P01xx`, `P02xx`, `P20xx`..=`P22xx`.
     #[default]
     FuelAndAirMetering,
-    /// Ignition system or misfire (`P03xx`, `P23xx`).
+    /// Ignition system or misfire: `P03xx`, `P23xx`.
     IgnitionAndMisfire,
-    /// Auxiliary emission controls (`P04xx`, `P24xx`).
+    /// Auxiliary emission controls: `P04xx`, `P24xx`.
     AuxiliaryEmission,
-    /// Vehicle speed, idle control, and auxiliary inputs (`P05xx`, `P25xx`).
+    /// Vehicle speed, idle control, and auxiliary inputs: `P05xx`, `P25xx`.
     VehicleSpeedAndIdle,
-    /// Computer and auxiliary outputs (`P06xx`, `P26xx`).
+    /// Computer and auxiliary outputs: `P06xx`, `P26xx`.
     ComputerAndOutput,
-    /// Transmission and drivetrain (`P07xx`, `P08xx`, `P09xx`, `P27xx`..=`P29xx`).
+    /// Transmission and drivetrain: `P07xx`, `P08xx`, `P09xx`, `P27xx`..=`P29xx`.
     Transmission,
-    /// Hybrid propulsion and battery management (`P0Axx`..=`P0Cxx`).
+    /// Hybrid propulsion and battery management: `P0Axx`..=`P0Cxx`.
     HybridPropulsion,
-    /// Chassis braking, steering, and suspension (`Cxxxx`).
+    /// Chassis braking, steering, and suspension: `Cxxxx`.
     ChassisControl,
-    /// Body electrical and comfort modules (`Bxxxx`).
+    /// Body electrical and comfort modules: `Bxxxx`.
     BodyElectrical,
-    /// Controller Area Network and module communication (`Uxxxx`).
+    /// Controller Area Network and module communication: `Uxxxx`.
     NetworkCommunication,
     /// Manufacturer-defined subsystem.
     ManufacturerDefined,
@@ -146,11 +147,11 @@ impl DtcSubsystem {
 /// Structured result of parsing a 5-character OBD-II or 7-character UDS DTC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParsedDtc {
-    /// Normalized code string (`"P0171"` or `"P0299-13"`).
+    /// Normalized code string such as `"P0171"` or `"P0299-13"`.
     pub canonical: String,
-    /// 5-character base SAE J2012 code (`"P0171"`).
+    /// 5-character base SAE J2012 code such as `"P0171"`.
     pub base_code: String,
-    /// First-character domain (`P`, `C`, `B`, `U`).
+    /// First-character domain: `P`, `C`, `B`, or `U`.
     pub domain: DtcDomain,
     /// Human-readable domain label.
     pub domain_label: &'static str,
@@ -162,13 +163,15 @@ pub struct ParsedDtc {
     pub subsystem: DtcSubsystem,
     /// Human-readable subsystem label.
     pub subsystem_label: &'static str,
-    /// Optional ISO 14229 UDS Failure Type Byte (e.g. `0x13` for `P0299-13`).
+    /// Optional ISO 14229 UDS Failure Type Byte, such as `0x13` for `P0299-13`.
     pub failure_type_byte: Option<u8>,
     /// Optional human-readable Failure Type Byte description.
     pub failure_type_label: Option<&'static str>,
 }
 
-/// Parses a 5-character OBD-II (`P0171`) or 7-character UDS (`P0299-13`, `P029913`) DTC.
+/// Parses a 5-character OBD-II or 7-character UDS trouble code.
+///
+/// Accepts formats such as `P0171`, `P0299-13`, and `P029913`.
 #[must_use]
 pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
     let trimmed = raw.trim();
@@ -248,7 +251,9 @@ pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
     })
 }
 
-/// Decodes a raw 2-byte big-endian SAE J2012 / OBD-II Mode 03 wire DTC (`0x0171` -> `P0171`).
+/// Decodes a raw 2-byte big-endian SAE J2012 Mode 03 wire DTC.
+///
+/// For example, `0x0171` decodes to `P0171`.
 #[must_use]
 pub fn from_wire_u16(raw: u16) -> Option<ParsedDtc> {
     if raw == 0 {
@@ -268,7 +273,9 @@ pub fn from_wire_u16(raw: u16) -> Option<ParsedDtc> {
     parse_dtc(&text)
 }
 
-/// Decodes a raw 3-byte ISO 14229 UDS DTC (`(b0, b1, ftb)` -> `P0299-13`).
+/// Decodes a raw 3-byte ISO 14229 UDS DTC from `(b0, b1, ftb)`.
+///
+/// Combines the 2-byte base code with the Failure Type Byte, such as `P0299-13`.
 #[must_use]
 pub fn from_wire_uds(b0: u8, b1: u8, ftb: u8) -> Option<ParsedDtc> {
     let base_u16 = u16::from_be_bytes([b0, b1]);

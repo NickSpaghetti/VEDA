@@ -1,7 +1,7 @@
 //! Versioned open diagnostic report contract matching `schemas/report.schema.json`.
 //!
 //! [`DiagnosticReport`] is the typed Rust representation of VEDA's open data
-//! contract for evidence-backed, dual-register (`plain_english` and `technical`)
+//! contract for evidence-backed, dual-register `plain_english` and `technical`
 //! diagnostic reports. Every struct uses `#[serde(deny_unknown_fields)]` to
 //! mirror `"additionalProperties": false` in `schemas/report.schema.json`.
 //!
@@ -205,7 +205,7 @@ pub enum ReadingRegister {
 }
 
 impl ReadingRegister {
-    /// Returns the canonical wire string (`"plain"` or `"technical"`).
+    /// Returns the canonical wire string: `"plain"` or `"technical"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -284,7 +284,7 @@ impl fmt::Display for AggregateMetric {
     }
 }
 
-/// Paired owner-facing (`plain_english`) and technician-facing (`technical`) text.
+/// Paired owner-facing `plain_english` and technician-facing `technical` text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DualRegisterText {
@@ -337,7 +337,7 @@ pub enum EvidenceAnchor {
     FilteredAggregate {
         /// Target channel whose samples are aggregated.
         channel: Box<str>,
-        /// Channel used to filter frames (for example `Intake MAP` or `Engine RPM`).
+        /// Channel used to filter frames, such as `Intake MAP` or `Engine RPM`.
         filter_channel: Box<str>,
         /// Optional inclusive lower bound on `filter_channel`.
         filter_min: Option<f64>,
@@ -345,7 +345,7 @@ pub enum EvidenceAnchor {
         filter_max: Option<f64>,
         /// Statistic computed over matching valid samples.
         metric: AggregateMetric,
-        /// Number of matching valid samples (must be at least 1).
+        /// Number of matching valid samples, at least 1.
         sample_count: usize,
         /// Claimed numeric value.
         value: f64,
@@ -360,7 +360,7 @@ pub enum EvidenceAnchor {
 pub struct Finding {
     /// Unique identifier for this finding within the report.
     pub id: Box<str>,
-    /// Role of this finding (`observed`, `ruled_out`, `next_check`, or `limitation`).
+    /// Role of this finding: `observed`, `ruled_out`, `next_check`, or `limitation`.
     pub category: FindingCategory,
     /// Short dual-register heading.
     pub title: DualRegisterText,
@@ -374,7 +374,7 @@ pub struct Finding {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticReport {
-    /// Semantic version of the report contract (must match [`REPORT_SCHEMA_VERSION`]).
+    /// Semantic version of the report contract matching [`REPORT_SCHEMA_VERSION`].
     pub schema_version: Box<str>,
     /// Opaque identifier for the analyzed telemetry session.
     pub session_id: Box<str>,

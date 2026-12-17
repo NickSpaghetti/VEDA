@@ -2,10 +2,10 @@
 
 //! Tier-1 Declarative TOML Data Pack parser and validator.
 //!
-//! Data Packs contain zero executable code (~KB RAM), are verified by SHA-256
-//! digest at install time, and feed directly into:
-//! - Vehicle Build Profile presets (`vehicle_specs` -> `profile_source = 'data_pack'`)
-//! - Manufacturer-specific OEM DTC catalogs (`oem_dtcs` -> `P1xxx`/`B1xxx`/`C1xxx`/`U1xxx`)
+//! Data Packs contain zero executable code, use only a few kilobytes of RAM,
+//! are verified by SHA-256 digest at install time, and feed directly into:
+//! - Vehicle Build Profile presets via `vehicle_specs` with `profile_source = 'data_pack'`
+//! - Manufacturer-specific OEM DTC catalogs via `oem_dtcs` covering `P1xxx`, `B1xxx`, `C1xxx`, and `U1xxx`
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -15,25 +15,25 @@ use crate::build_profile::{
 };
 use crate::plugin::{PluginManifest, PluginTier};
 
-/// Maximum accepted Data Pack file size in bytes (1 MiB).
+/// Maximum accepted Data Pack file size in bytes, equal to 1 MiB.
 pub const MAX_DATA_PACK_BYTES: usize = 1_048_576;
 
 /// One vehicle specification entry inside a Tier-1 TOML Data Pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VehicleSpecPackEntry {
-    /// Stable lowercase slug unique within the pack (e.g. `"focus-rs-mk3-23-ecoboost"`).
+    /// Stable lowercase slug unique within the pack, such as `"focus-rs-mk3-23-ecoboost"`.
     pub key: String,
     /// Human-readable display name shown on the 1-click preset button.
     pub name: String,
     /// Short Plain English summary of matching vehicles/engines.
     pub summary: String,
-    /// Optional manufacturer make filter hint (e.g. `"Ford"`).
+    /// Optional manufacturer make filter hint, such as `"Ford"`.
     #[serde(default)]
     pub make: Option<String>,
-    /// Optional model filter hint (e.g. `"Focus RS"`).
+    /// Optional model filter hint, such as `"Focus RS"`.
     #[serde(default)]
     pub model: Option<String>,
-    /// Optional engine code (e.g. `"YVDA"`).
+    /// Optional engine code, such as `"YVDA"`.
     #[serde(default)]
     pub engine_code: Option<String>,
     /// Optional first production model year.
@@ -54,7 +54,7 @@ pub struct VehicleSpecPackEntry {
     pub induction_type: InductionType,
     /// Fueling architecture.
     pub fueling_architecture: FuelingArchitecture,
-    /// Optional gauge boost target in `kPa` (`None` for NA).
+    /// Optional gauge boost target in `kPa`, or `None` for NA.
     #[serde(default)]
     pub target_boost_gauge_kpa: Option<f64>,
     /// Optional cruise lambda target.
@@ -81,14 +81,15 @@ pub struct VehicleSpecPackEntry {
     /// Optional safe intake air temperature ceiling in degrees Celsius.
     #[serde(default)]
     pub max_iat_c: Option<f64>,
-    /// Optional citation / build notes (e.g. factory service manual reference).
+    /// Optional citation or build notes, such as a factory service manual reference.
     #[serde(default)]
     pub notes: Option<String>,
 }
 
 impl VehicleSpecPackEntry {
-    /// Materializes this Data Pack entry into a canonical SI [`VehicleBuildProfile`]
-    /// stamped with `ProfileSource::DataPack` provenance.
+    /// Materializes this Data Pack entry into a canonical SI [`VehicleBuildProfile`].
+    ///
+    /// Stamps the resulting profile with `ProfileSource::DataPack` provenance.
     #[must_use]
     pub fn to_build_profile(&self, pack_id: &str, pack_version: &str) -> VehicleBuildProfile {
         VehicleBuildProfile {
@@ -118,11 +119,11 @@ impl VehicleSpecPackEntry {
 /// One manufacturer-specific OEM trouble code entry inside a Tier-1 TOML Data Pack.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OemDtcPackEntry {
-    /// Standardized 5-character code (e.g. `"P1450"`, `"U1000"`).
+    /// Standardized 5-character code such as `"P1450"` or `"U1000"`.
     pub code: String,
-    /// Manufacturer make this code applies to (e.g. `"Ford"`).
+    /// Manufacturer make this code applies to, such as `"Ford"`.
     pub make: String,
-    /// Plain English headline (zero abbreviations).
+    /// Plain English headline with zero abbreviations.
     pub title_plain: String,
     /// Shop-technician headline.
     pub title_technical: String,
@@ -138,7 +139,7 @@ pub struct OemDtcPackEntry {
 /// Parsed and validated Tier-1 Declarative TOML Data Pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DataPack {
-    /// Unified plugin manifest (must declare `tier = "data_pack"`).
+    /// Unified plugin manifest declaring `tier = "data_pack"`.
     pub manifest: PluginManifest,
     /// Optional vehicle specification presets included in this pack.
     #[serde(default)]
@@ -149,8 +150,10 @@ pub struct DataPack {
 }
 
 impl DataPack {
-    /// Validates manifest, zero-network guarantee, vehicle spec targets, and
-    /// OEM DTC syntax.
+    /// Validates the manifest, vehicle specs, and OEM DTC entries.
+    ///
+    /// Enforces the zero-network guarantee and verifies all target ranges and
+    /// trouble code syntax.
     ///
     /// # Errors
     ///

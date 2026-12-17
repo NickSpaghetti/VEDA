@@ -57,7 +57,7 @@ impl fmt::Display for FrameIndex {
     }
 }
 
-/// Validated inclusive range of telemetry frames (`start <= end`).
+/// Validated inclusive range of telemetry frames where `start <= end`.
 ///
 /// # Examples
 ///

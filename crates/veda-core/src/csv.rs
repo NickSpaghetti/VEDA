@@ -4,9 +4,9 @@
 //! columnar [`Session`] without buffering a second copy of the file in RAM:
 //!
 //! - Detects channel labels and canonical [`Unit`] suffixes in `Name (unit)`
-//!   and `Name [unit]` header formats using direct string slicing (zero regex).
-//! - Recognizes optional elapsed-time columns (such as `Time (s)`, `Time (ms)`,
-//!   or `elapsed_ms`) and maps them into `Session::timestamps_ms()`.
+//!   and `Name [unit]` header formats using direct string slicing without regex.
+//! - Recognizes optional elapsed-time columns such as `Time (s)`, `Time (ms)`,
+//!   or `elapsed_ms` and maps them into `Session::timestamps_ms()`.
 //! - Streams each channel into `Vec<Option<f32>>` and promotes a column to an
 //!   interned [`CategoricalColumn`] automatically if a non-numeric value appears.
 //! - Treats empty cells, `-`, `N/A`, `null`, `NaN`, and ragged short rows as
@@ -182,7 +182,6 @@ pub fn parse_csv<R: BufRead>(mut reader: R) -> Result<Session, CsvParseError> {
     let mut line_buf = String::new();
     let mut line_num = 0usize;
 
-    // Read the first non-empty line as the CSV header.
     let headers = loop {
         line_buf.clear();
         let read = reader.read_line(&mut line_buf)?;
@@ -322,8 +321,10 @@ fn parse_csv_row(line: &str, line_num: usize) -> Result<Vec<String>, CsvParseErr
     Ok(fields)
 }
 
-/// Splits a header like `"Intake MAP (kPa)"` or `"Coolant Temp [degC]"` into
-/// its label and canonical [`Unit`] without regular expressions.
+/// Splits a delimited CSV header into its channel label and canonical [`Unit`].
+///
+/// Handles formats like `"Intake MAP (kPa)"` and `"Coolant Temp [degC]"`
+/// without regular expressions.
 fn parse_header_label_and_unit(raw: &str) -> (String, Unit) {
     let trimmed = raw.trim();
     if let Some((label, unit_str)) = split_trailing_delimited(trimmed, '(', ')')

@@ -141,14 +141,12 @@ fn session_enforces_columnar_invariants_and_interns_categories() -> Result<(), M
         assert_eq!(ch.category_at(FrameIndex::new(3)), Some("CL"));
     }
 
-    // Reject duplicate channel ID.
     let dup = Channel::numeric(map_id, "Duplicate", Unit::Kpa, vec![None; 4]);
     assert!(matches!(
         session.add_channel(dup),
         Err(ModelError::DuplicateChannel { .. })
     ));
 
-    // Reject mismatched frame count.
     let bad_len = Channel::numeric(
         ChannelId::new("rpm")?,
         "Engine RPM",
@@ -164,7 +162,6 @@ fn session_enforces_columnar_invariants_and_interns_categories() -> Result<(), M
         })
     );
 
-    // Faults and manual point measurements.
     session.add_fault(FaultCode::new(
         FaultSystem::Obd2,
         "P0300",

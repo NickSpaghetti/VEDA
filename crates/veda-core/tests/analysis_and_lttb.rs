@@ -59,8 +59,6 @@ fn add_num(
 
 fn build_multi_regime_session() -> Result<Session, Box<dyn std::error::Error>> {
     let meta = SessionMetadata::new(SourceFormat::Csv, VehicleProtocol::Obd2);
-    // F0: KOEO (OL), F1: Idle CL EVAP 0%, F2: Idle CL EVAP 30%,
-    // F3: Cruise CL, F4: Boost CL, F5: Decel OL-Drive (excluded from CL bins).
     let mut session = Session::new(meta, vec![0, 1_000, 2_000, 3_000, 4_000, 5_000]);
 
     add_num(
@@ -140,7 +138,6 @@ fn deterministic_analysis_computes_koeo_cl_bins_peaks_and_evap_split()
     let analysis = analyze_session(&session);
     assert_eq!(analysis.closed_loop_frames, 4);
 
-    // KOEO MAP == Baro (96 vs 96) and IAT vs Ambient (21 vs 20)
     let map_parity = analysis.koeo_map_baro;
     assert!(map_parity.is_some());
     if let Some(p) = map_parity {
@@ -153,7 +150,6 @@ fn deterministic_analysis_computes_koeo_cl_bins_peaks_and_evap_split()
         assert!((p.abs_delta - 1.0).abs() < 1e-6);
     }
 
-    // Idle bin has F1 (+26) and F2 (+27) -> mean +26.5; F5 (-198 OL-Drive) MUST be excluded!
     let idle_bin = analysis
         .trim_by_airflow
         .iter()
@@ -164,7 +160,6 @@ fn deterministic_analysis_computes_koeo_cl_bins_peaks_and_evap_split()
         assert!((b.mean_total - 26.5).abs() < 1e-6);
     }
 
-    // Boost peak at F4 with Lambda 0.82 and FRP 18,000
     let boost = analysis.boost_peak;
     assert!(boost.is_some());
     if let Some(p) = boost {
@@ -174,7 +169,6 @@ fn deterministic_analysis_computes_koeo_cl_bins_peaks_and_evap_split()
         assert!(p.frp_at_peak.is_some_and(|f| (f - 18_000.0).abs() < 1e-3));
     }
 
-    // EVAP split: purge-off has F1(+26), F3(+10), F4(-1) -> mean 11.6667; active has F2(+27)
     let evap = analysis.evap_correlation;
     assert!(evap.is_some());
     if let Some(e) = evap {
@@ -213,7 +207,6 @@ fn lttb_downsamples_fifty_thousand_points_preserving_endpoints_and_spike() {
     assert!(reduced.iter().any(|p| p.frame == FrameIndex::new(25_000)));
     assert!(reduced.windows(2).all(|w| w[0].x < w[1].x));
 
-    // Edge cases.
     assert_eq!(downsample_lttb(&points[..10], 0).len(), 0);
     assert_eq!(downsample_lttb(&points[..10], 2).len(), 2);
     assert_eq!(downsample_lttb(&points[..10], 20).len(), 10);
@@ -224,7 +217,6 @@ fn driving_phase_classifier_detects_key_on_idle_cruise_accel_and_boost()
 -> Result<(), Box<dyn std::error::Error>> {
     use veda_core::{DrivingPhase, classify_driving_phases};
 
-    // 10 frames: 0-1 KeyOn, 2-3 Idle, 4-5 Cruise, 6-7 Acceleration, 8-9 Boost.
     let timestamps: Vec<u32> = (0..10).map(|i| i * 1_000).collect();
     let mut session = Session::new(
         SessionMetadata::new(SourceFormat::Csv, VehicleProtocol::Obd2),

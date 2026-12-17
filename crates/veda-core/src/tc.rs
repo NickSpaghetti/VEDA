@@ -1,16 +1,17 @@
-//! Binary parser for `ThinkCar` and Launch `.TC` (`LSX8` and `LSX9`) logs.
+//! Binary parser for `ThinkCar` and Launch `.TC` `LSX8` and `LSX9` logs.
 //!
 //! `.TC` files store OBD-II recordings as a small linked set of binary blocks:
 //!
-//! 1. **File header** (`0x0000`): 4-byte magic (`LSX8` or `LSX9`), group block
-//!    offset (`u32` at `0x08`), and string-table offset (`u32` at `0x0c`).
-//! 2. **String table block** (type `0x0002`): length-prefixed NUL-terminated
-//!    UTF-8 records addressed by 1-based indices (index `0` means unset).
-//! 3. **Group block** (type `0x0001`): contains the PID-definition sub-block
-//!    immediately after its header (`group_offset + header_size`).
-//! 4. **PID-definition sub-block** (type `0x0005`): fixed-width rows of channel
-//!    names (row 0) and units (row 1), plus a `next` pointer to the frame block.
-//! 5. **Frame-data sub-block** (type `0x0004`): fixed-width rows of `u32`
+//! 1. **File header** at `0x0000`: 4-byte `LSX8` or `LSX9` magic, `u32` group
+//!    block offset at `0x08`, and `u32` string-table offset at `0x0c`.
+//! 2. **String table block** of type `0x0002`: length-prefixed NUL-terminated
+//!    UTF-8 records addressed by 1-based indices where index `0` means unset.
+//! 3. **Group block** of type `0x0001`: contains the PID-definition sub-block
+//!    immediately after its header at `group_offset + header_size`.
+//! 4. **PID-definition sub-block** of type `0x0005`: fixed-width rows of
+//!    channel names in row 0 and units in row 1, plus a `next` pointer to the
+//!    frame block.
+//! 5. **Frame-data sub-block** of type `0x0004`: fixed-width rows of `u32`
 //!    little-endian 1-based string indices.
 //!
 //! Parsing uses explicit byte slicing with zero `unsafe` code and zero regular
@@ -31,7 +32,7 @@ const BLOCK_TYPE_FRAMES: u16 = 4;
 const BLOCK_TYPE_PID_DEFS: u16 = 5;
 const DEFAULT_FRAME_STEP_MS: u32 = 1_000;
 
-/// Errors returned while parsing a binary `.TC` (`LSX8` or `LSX9`) recording.
+/// Errors returned while parsing a binary `.TC` `LSX8` or `LSX9` recording.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TcParseError {
     /// Input ended before a required header or payload could be read.
@@ -161,11 +162,11 @@ struct BlockHeader {
     payload_end: usize,
 }
 
-/// Parses a `ThinkCar` or Launch `.TC` (`LSX8` or `LSX9`) binary recording.
+/// Parses a `ThinkCar` or Launch `.TC` `LSX8` or `LSX9` binary recording.
 ///
 /// Separates numeric signals into `Vec<Option<f32>>` columns and non-numeric
 /// status signals into dictionary-interned [`CategoricalColumn`] columns,
-/// preserving `None` for unset (`0`) string indices.
+/// preserving `None` for unset `0` string indices.
 ///
 /// # Errors
 ///
@@ -302,7 +303,6 @@ fn calibrate_timestamps_from_runtime(channels: &[Channel], frame_count: usize) -
         return default_timestamps();
     }
 
-    // Look for OBD-II PID 0x1F ("Time Since Engine Start" / "Run Time Since Engine Start").
     let runtime_vals = channels.iter().find_map(|ch| {
         let low = ch.label().to_ascii_lowercase();
         let is_runtime = low.contains("time since engine start")

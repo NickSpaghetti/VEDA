@@ -1,5 +1,6 @@
-//! Canonical route paths, view template names, and environment variable keys
-//! shared across router registration, redirects, handlers, and integration tests.
+//! Canonical route paths, view template names, and environment variable keys.
+//!
+//! Shared across router registration, redirects, handlers, and integration tests.
 
 /// View template namespace and canonical template identifiers.
 pub mod views {
@@ -45,7 +46,7 @@ pub mod views {
 
 /// Process environment variable keys read by `veda-web`.
 pub mod env_keys {
-    /// Runtime environment name (`production`, `local`, `testing`).
+    /// Runtime environment name such as `production`, `local`, or `testing`.
     pub const APP_ENV: &str = "APP_ENV";
     /// Testing environment marker value.
     pub const APP_ENV_TESTING: &str = "testing";
@@ -147,7 +148,7 @@ pub mod web {
     pub const GUIDES: &str = "/guides";
     /// Legacy singular alias for `/guides`.
     pub const GUIDE: &str = "/guide";
-    /// Inline sensor glossary JSON lookup route (`GET /guides/sensor?channel=...`).
+    /// Inline sensor glossary JSON lookup route for `GET /guides/sensor?channel=...`.
     pub const GUIDE_SENSOR: &str = "/guides/sensor";
     /// Right tool rail dynamic buttons route.
     pub const TOOLS_RAIL: &str = "/tools/rail";
@@ -168,74 +169,74 @@ pub mod web {
     /// Command palette Quick Jump search route.
     pub const TOOLS_QUICK_JUMP: &str = "/tools/quick-jump";
 
-    /// Builds a concrete session detail URL (`/sessions/{id}`).
+    /// Builds the concrete `/sessions/{id}` detail URL.
     #[must_use]
     pub fn session_url(id: &str) -> String {
         format!("/sessions/{id}")
     }
 
-    /// Builds a concrete session series URL (`/sessions/{id}/series`).
+    /// Builds the concrete `/sessions/{id}/series` URL.
     #[must_use]
     pub fn session_series_url(id: &str) -> String {
         format!("/sessions/{id}/series")
     }
 
-    /// Builds a concrete session bins URL (`/sessions/{id}/bins`).
+    /// Builds the concrete `/sessions/{id}/bins` URL.
     #[must_use]
     pub fn session_bins_url(id: &str) -> String {
         format!("/sessions/{id}/bins")
     }
 
-    /// Builds a concrete session sidebar URL (`/sessions/{id}/sidebar`).
+    /// Builds the concrete `/sessions/{id}/sidebar` URL.
     #[must_use]
     pub fn session_sidebar_url(id: &str) -> String {
         format!("/sessions/{id}/sidebar")
     }
 
-    /// Builds a concrete session DTC filter URL (`/sessions/{id}/dtc`).
+    /// Builds the concrete `/sessions/{id}/dtc` filter URL.
     #[must_use]
     pub fn session_dtc_url(id: &str) -> String {
         format!("/sessions/{id}/dtc")
     }
 
-    /// Builds a concrete session export URL (`/sessions/{id}/export/{format}`).
+    /// Builds the concrete `/sessions/{id}/export/{format}` URL.
     #[must_use]
     pub fn session_export_url(id: &str, format: &str) -> String {
         format!("/sessions/{id}/export/{format}")
     }
 
-    /// Builds a concrete session inspector URL (`/sessions/{id}/inspector`).
+    /// Builds the concrete `/sessions/{id}/inspector` URL.
     #[must_use]
     pub fn session_inspector_url(id: &str) -> String {
         format!("/sessions/{id}/inspector")
     }
 
-    /// Builds a concrete session inspector slice URL (`/sessions/{id}/inspector/slice`).
+    /// Builds the concrete `/sessions/{id}/inspector/slice` URL.
     #[must_use]
     pub fn session_inspector_slice_url(id: &str) -> String {
         format!("/sessions/{id}/inspector/slice")
     }
 
-    /// Builds a concrete shared report URL (`/reports/{token}`).
+    /// Builds the concrete `/reports/{token}` shared report URL.
     #[must_use]
     pub fn report_url(token: &str) -> String {
         format!("/reports/{token}")
     }
 
-    /// Builds a concrete shared report sidebar URL (`/reports/{token}/sidebar`).
+    /// Builds the concrete `/reports/{token}/sidebar` URL.
     #[must_use]
     pub fn report_sidebar_url(token: &str) -> String {
         format!("/reports/{token}/sidebar")
     }
 
-    /// Builds a concrete shared report DTC filter URL (`/reports/{token}/dtc`).
+    /// Builds the concrete `/reports/{token}/dtc` filter URL.
     #[must_use]
     pub fn report_dtc_url(token: &str) -> String {
         format!("/reports/{token}/dtc")
     }
 }
 
-/// Versioned `/api/v1/*` data API route patterns (mounted under `/api`).
+/// Versioned `/api/v1/*` data API route patterns mounted under `/api`.
 pub mod api_v1 {
     /// Mounted pattern for `GET /api/v1/health`.
     pub const HEALTH_MOUNT: &str = "/v1/health";

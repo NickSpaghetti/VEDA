@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
-//! Unit tests for `veda_core::wasm_runtime` verifying WASI `stdin` -> `stdout`
-//! JSON execution, exact peak memory tracking, CPU fuel exhaustion traps, and
-//! linear memory cap OOM traps.
+//! Integration tests for `veda_core::wasm_runtime`.
+//!
+//! Verifies WASI `stdin` -> `stdout` JSON execution, exact peak memory
+//! tracking, CPU fuel exhaustion traps, and linear memory cap OOM traps.
 
 use veda_core::wasm_runtime::{WasmLimits, WasmStatus, invoke_wasm_plugin, validate_wasm_binary};
 
@@ -27,21 +28,13 @@ fn section(id: u8, payload: &[u8]) -> Vec<u8> {
     s
 }
 
-/// Builds a tiny valid WASI `_start` module that writes `json_payload` to fd 1 (`stdout`).
+/// Builds a tiny valid WASI `_start` module that writes `json_payload` to `stdout`.
 fn build_stdout_wasi_module(json_payload: &[u8]) -> Vec<u8> {
     let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
 
-    // Type section:
-    // type 0: (i32, i32, i32, i32) -> (i32)  [fd_write]
-    // type 1: () -> ()                       [_start]
-    let types = [
-        2, // count
-        0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, // type 0
-        0x60, 0, 0, // type 1
-    ];
+    let types = [2, 0x60, 4, 0x7f, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 0, 0];
     wasm.extend(section(1, &types));
 
-    // Import section: wasi_snapshot_preview1.fd_write : func type 0
     let mut imp = vec![1];
     let mod_name = b"wasi_snapshot_preview1";
     push_uleb(&mut imp, u32::try_from(mod_name.len()).unwrap_or(0));
@@ -49,17 +42,14 @@ fn build_stdout_wasi_module(json_payload: &[u8]) -> Vec<u8> {
     let fn_name = b"fd_write";
     push_uleb(&mut imp, u32::try_from(fn_name.len()).unwrap_or(0));
     imp.extend_from_slice(fn_name);
-    imp.push(0x00); // func import
-    imp.push(0x00); // type 0
+    imp.push(0x00);
+    imp.push(0x00);
     wasm.extend(section(2, &imp));
 
-    // Function section: 1 local func (_start) of type 1
     wasm.extend(section(3, &[1, 1]));
 
-    // Memory section: 1 page (64 KiB) min
     wasm.extend(section(5, &[1, 0x00, 1]));
 
-    // Export section: "memory" -> mem 0, "_start" -> func 1
     let mut exp = vec![2];
     exp.push(6);
     exp.extend_from_slice(b"memory");
@@ -71,36 +61,21 @@ fn build_stdout_wasi_module(json_payload: &[u8]) -> Vec<u8> {
     exp.push(1);
     wasm.extend(section(7, &exp));
 
-    // Code section: call fd_write(1, iovs_ptr=0, iovs_len=1, nwritten_ptr=16), drop
-    let body = [
-        0, // 0 locals
-        0x41, 1, // i32.const 1 (stdout)
-        0x41, 0, // i32.const 0 (iovs at offset 0)
-        0x41, 1, // i32.const 1 (1 iovec)
-        0x41, 16, // i32.const 16 (nwritten)
-        0x10, 0,    // call 0 (fd_write)
-        0x1a, // drop
-        0x0b, // end
-    ];
+    let body = [0, 0x41, 1, 0x41, 0, 0x41, 1, 0x41, 16, 0x10, 0, 0x1a, 0x0b];
     let mut code = vec![1];
     push_uleb(&mut code, u32::try_from(body.len()).unwrap_or(0));
     code.extend_from_slice(&body);
     wasm.extend(section(10, &code));
 
-    // Data section:
-    // Segment 0 at offset 0: iovec { ptr = 32u32, len = json_payload.len() as u32 }
-    // Segment 1 at offset 32: json_payload bytes
     let payload_len = u32::try_from(json_payload.len()).unwrap_or(0);
     let mut iov = Vec::with_capacity(8);
     iov.extend_from_slice(&32u32.to_le_bytes());
     iov.extend_from_slice(&payload_len.to_le_bytes());
 
     let mut data = vec![2];
-    // seg 0
     data.extend_from_slice(&[0x00, 0x41, 0, 0x0b]);
     push_uleb(&mut data, 8);
     data.extend_from_slice(&iov);
-    // seg 1
     data.extend_from_slice(&[0x00, 0x41, 32, 0x0b]);
     push_uleb(&mut data, payload_len);
     data.extend_from_slice(json_payload);
@@ -119,7 +94,7 @@ fn build_infinite_loop_module() -> Vec<u8> {
     exp.extend_from_slice(b"_start");
     exp.extend_from_slice(&[0x00, 0]);
     wasm.extend(section(7, &exp));
-    let body = [0, 0x03, 0x40, 0x0c, 0, 0x0b, 0x0b]; // loop { br 0 }
+    let body = [0, 0x03, 0x40, 0x0c, 0, 0x0b, 0x0b];
     let mut code = vec![1];
     push_uleb(&mut code, u32::try_from(body.len()).unwrap_or(0));
     code.extend_from_slice(&body);
@@ -127,12 +102,12 @@ fn build_infinite_loop_module() -> Vec<u8> {
     wasm
 }
 
-/// Builds a module requesting 32 pages (2 MiB) initial memory to test OOM cap enforcement.
+/// Builds a module requesting 32 pages of initial memory to test OOM cap enforcement.
 fn build_oom_module() -> Vec<u8> {
     let mut wasm = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
     wasm.extend(section(1, &[1, 0x60, 0, 0]));
     wasm.extend(section(3, &[1, 0]));
-    wasm.extend(section(5, &[1, 0x00, 32])); // 32 pages = 2 MiB
+    wasm.extend(section(5, &[1, 0x00, 32]));
     let mut exp = vec![1, 6];
     exp.extend_from_slice(b"_start");
     exp.extend_from_slice(&[0x00, 0]);
@@ -191,22 +166,18 @@ fn infinite_loop_traps_on_cpu_fuel_and_excess_memory_traps_on_oom() {
         &oom_wasm,
         "vin_enrich",
         &serde_json::json!({}),
-        WasmLimits::from_mb(1, 100_000), // 1 MiB cap < 2 MiB requested
+        WasmLimits::from_mb(1, 100_000),
     );
     assert_eq!(oom_report.status, WasmStatus::OomTrapped);
 }
 
 #[test]
 fn multi_memory_oversized_table_and_repack_manifest_are_hardened() {
-    // 1. Multi-memory module declaring 2 memories is rejected at validation time.
     let mut multi_mem = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-    // Memory section (id=5): count=2, mem0 min=1, mem1 min=1
     multi_mem.extend_from_slice(&[0x05, 0x05, 0x02, 0x00, 0x01, 0x00, 0x01]);
     assert!(veda_core::wasm_runtime::validate_wasm_binary(&multi_mem).is_err());
 
-    // 2. Oversized table (100_000 funcref elements > 65_536 cap) traps cleanly on instantiation.
     let mut big_table = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
-    // Table section (id=4): count=1, funcref (0x70), limits min=100_000 (ULEB128: a0 8d 06)
     big_table.extend_from_slice(&[0x04, 0x06, 0x01, 0x70, 0x00, 0xa0, 0x8d, 0x06]);
     let table_report = invoke_wasm_plugin(
         &big_table,
@@ -216,7 +187,6 @@ fn multi_memory_oversized_table_and_repack_manifest_are_hardened() {
     );
     assert_ne!(table_report.status, WasmStatus::Ok);
 
-    // 3. Re-packing a WASM module replaces an existing veda_manifest custom section cleanly.
     let base_wasm = build_infinite_loop_module();
     let m1 = r#"
 id = "repack-test"
@@ -258,7 +228,6 @@ fn polyglot_rust_sdk_and_tinygo_wasm_ui_plugins_execute_cleanly() -> Result<(), 
         .join("examples")
         .join("wasm-plugins");
 
-    // 1. Rust veda-plugin-sdk E85 Blend Calculator
     let rust_wasm = std::fs::read(
         examples_dir
             .join("foobar-e85-blend")
@@ -290,7 +259,6 @@ fn polyglot_rust_sdk_and_tinygo_wasm_ui_plugins_execute_cleanly() -> Result<(), 
         }
     }
 
-    // 2. Zero-unsafe TinyGo Injector Duty Cycle Calculator
     let go_wasm = std::fs::read(
         examples_dir
             .join("foobar-go-injector-duty")

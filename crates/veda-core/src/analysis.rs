@@ -4,17 +4,17 @@
 //! directly from columnar [`Session`] channels without regular expressions:
 //!
 //! - **Canonical channel mapping**: resolves vendor-specific channel labels
-//!   to [`CanonicalChannel`] roles (`Rpm`, `Map`, `Baro`, `Stft`, `Ltft`,
-//!   `Lambda`, `Frp`, `EvapPurge`, `FuelSystem`, `CoolantTemp`,
-//!   `IntakeAirTemp`, `AmbientAirTemp`).
-//! - **Closed-Loop (`CL`) filtering**: excludes `OL`, `OL-Drive`, and `DFCO`
+//!   to [`CanonicalChannel`] roles including `Rpm`, `Map`, `Baro`, `Stft`,
+//!   `Ltft`, `Lambda`, `Frp`, `EvapPurge`, `FuelSystem`, `CoolantTemp`,
+//!   `IntakeAirTemp`, and `AmbientAirTemp`.
+//! - **Closed-Loop filtering**: excludes `OL`, `OL-Drive`, and `DFCO`
 //!   frames from fuel-trim statistics so deceleration fuel cut-off never skews
 //!   lean or rich calculations.
 //! - **KOEO sensor parity**: compares `MAP` against `Baro` and `IAT` against
-//!   `Ambient` on key-on engine-off (`RPM == 0`) frames.
+//!   `Ambient` on key-on engine-off frames where `RPM == 0`.
 //! - **Fuel-trim binning**: computes combined `STFT + LTFT` means across
 //!   `MAP`, `RPM`, and `RPM * MAP` airflow proxy bins.
-//! - **Peak and EVAP checks**: records peak boost (`MAP`), peak `FRP`, and
+//! - **Peak and EVAP checks**: records peak `MAP` boost, peak `FRP`, and
 //!   fuel-trim behavior when EVAP purge is inactive versus active.
 
 use serde::{Deserialize, Serialize};
@@ -27,17 +27,17 @@ use crate::session::Session;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BinAxis {
-    /// Airflow proxy (`RPM * MAP`) bins.
+    /// Airflow proxy `RPM * MAP` bins.
     #[default]
     Airflow,
-    /// Intake manifold absolute pressure (`MAP`) bins.
+    /// Intake manifold absolute pressure `MAP` bins.
     Map,
-    /// Engine speed (`RPM`) bins.
+    /// Engine speed `RPM` bins.
     Rpm,
 }
 
 impl BinAxis {
-    /// Returns the canonical wire string (`"airflow"`, `"map"`, or `"rpm"`).
+    /// Returns the canonical wire string: `"airflow"`, `"map"`, or `"rpm"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -63,35 +63,35 @@ impl BinAxis {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CanonicalChannel {
-    /// Engine speed (`rpm`).
+    /// Engine speed in `rpm`.
     Rpm,
-    /// Intake manifold absolute pressure (`kPa`).
+    /// Intake manifold absolute pressure in `kPa`.
     Map,
-    /// Ambient barometric pressure (`kPa`).
+    /// Ambient barometric pressure in `kPa`.
     Baro,
-    /// Bank 1 short-term fuel trim (`%`).
+    /// Bank 1 short-term fuel trim in `%`.
     Stft,
-    /// Bank 1 long-term fuel trim (`%`).
+    /// Bank 1 long-term fuel trim in `%`.
     Ltft,
-    /// Primary oxygen sensor equivalence ratio (`lambda`).
+    /// Primary oxygen sensor equivalence ratio in `lambda`.
     Lambda,
-    /// Fuel rail pressure (`kPa`).
+    /// Fuel rail pressure in `kPa`.
     Frp,
-    /// Commanded evaporative purge duty cycle (`%`).
+    /// Commanded evaporative purge duty cycle in `%`.
     EvapPurge,
-    /// Fuel system closed/open loop status (categorical).
+    /// Categorical fuel system closed or open loop status.
     FuelSystem,
-    /// Engine coolant temperature (`degC`).
+    /// Engine coolant temperature in `degC`.
     CoolantTemp,
-    /// Intake air temperature (`degC`).
+    /// Intake air temperature in `degC`.
     IntakeAirTemp,
-    /// Ambient air temperature (`degC`).
+    /// Ambient air temperature in `degC`.
     AmbientAirTemp,
-    /// Control module / battery charging system voltage (`V`).
+    /// Control module or battery charging system voltage in `V`.
     BatteryVoltage,
 }
 
-/// Key-on engine-off (`RPM == 0`) parity check between two physical sensors.
+/// Key-on engine-off parity check between two physical sensors at `RPM == 0`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SensorParity {
     /// Mean reading of the primary sensor across KOEO frames.
@@ -111,15 +111,15 @@ pub struct SensorParity {
 /// Closed-loop combined fuel-trim statistics for a single operating bin.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TrimBin {
-    /// Human-readable bin label (for example `"Idle (<30k)"`).
+    /// Human-readable bin label, such as `"Idle (<30k)"`.
     pub label: Box<str>,
     /// Number of valid Closed-Loop frames in this bin.
     pub sample_count: usize,
-    /// Mean short-term fuel trim (`%`).
+    /// Mean short-term fuel trim in `%`.
     pub mean_stft: f64,
-    /// Mean long-term fuel trim (`%`).
+    /// Mean long-term fuel trim in `%`.
     pub mean_ltft: f64,
-    /// Mean combined fuel trim (`STFT + LTFT`, `%`).
+    /// Mean combined `STFT + LTFT` fuel trim in `%`.
     pub mean_total: f64,
 }
 
@@ -141,11 +141,11 @@ pub struct PeakReading {
 pub struct EvapTrimSplit {
     /// Number of Closed-Loop frames with EVAP purge `<= 1.0%`.
     pub purge_off_samples: usize,
-    /// Mean total fuel trim (`%`) while EVAP purge is inactive.
+    /// Mean total fuel trim in `%` while EVAP purge is inactive.
     pub purge_off_mean_total: Option<f64>,
     /// Number of Closed-Loop frames with EVAP purge `> 5.0%`.
     pub purge_active_samples: usize,
-    /// Mean total fuel trim (`%`) while EVAP purge is active.
+    /// Mean total fuel trim in `%` while EVAP purge is active.
     pub purge_active_mean_total: Option<f64>,
 }
 
@@ -154,7 +154,7 @@ pub struct EvapTrimSplit {
 pub struct SessionAnalysis {
     /// Total frames in the analyzed session.
     pub frame_count: usize,
-    /// Number of frames identified as Closed-Loop (`CL`).
+    /// Number of frames identified as Closed-Loop `CL`.
     pub closed_loop_frames: usize,
     /// Whether a fuel-system status channel was present for `CL` filtering.
     pub has_fuel_system_channel: bool,
@@ -162,15 +162,15 @@ pub struct SessionAnalysis {
     pub koeo_map_baro: Option<SensorParity>,
     /// KOEO `IAT` versus `Ambient` parity check.
     pub koeo_iat_ambient: Option<SensorParity>,
-    /// Closed-Loop fuel trims binned by `MAP` (`kPa`).
+    /// Closed-Loop fuel trims binned by `MAP` in `kPa`.
     pub trim_by_map: Vec<TrimBin>,
     /// Closed-Loop fuel trims binned by `RPM`.
     pub trim_by_rpm: Vec<TrimBin>,
     /// Closed-Loop fuel trims binned by `RPM * MAP` airflow proxy.
     pub trim_by_airflow: Vec<TrimBin>,
-    /// Peak intake `MAP` (boost) reading with optional `Lambda` and `FRP`.
+    /// Peak intake `MAP` boost reading with optional `Lambda` and `FRP`.
     pub boost_peak: Option<PeakReading>,
-    /// Peak fuel rail pressure (`FRP`) reading.
+    /// Peak `FRP` fuel rail pressure reading.
     pub frp_peak: Option<PeakReading>,
     /// Closed-Loop total trim split by EVAP purge activity.
     pub evap_correlation: Option<EvapTrimSplit>,
@@ -185,7 +185,7 @@ pub fn resolve_canonical_channel(session: &Session, role: CanonicalChannel) -> O
         .find(|ch| matches_role(ch.label(), role) || matches_role(ch.id().as_str(), role))
 }
 
-/// Returns `true` when `frame` is in Closed-Loop (`CL`) fuel control.
+/// Returns `true` when `frame` is in Closed-Loop `CL` fuel control.
 ///
 /// Explicitly excludes `OL`, `OL-Drive`, `OL-Fault`, `DFCO`, and `Open Loop`
 /// states. When no fuel-system channel is present, returns `true`.
@@ -588,20 +588,20 @@ fn compute_evap_split(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DrivingPhase {
-    /// Key-On Engine-Off (`RPM < 150`).
+    /// Key-On Engine-Off at `RPM < 150`.
     KeyOn,
-    /// Engine idling (`400..=1150 RPM` at low load or stationary).
+    /// Engine idling at `400..=1150 RPM` under low load or stationary.
     Idle,
-    /// Steady cruising (`RPM > 1150` below acceleration/boost thresholds).
+    /// Steady cruising at `RPM > 1150` below acceleration and boost thresholds.
     Cruise,
-    /// High-load naturally aspirated acceleration (`MAP >= 80% Baro` or high throttle / rising RPM).
+    /// High-load naturally aspirated acceleration at `MAP >= 80% Baro` or high throttle with rising RPM.
     Acceleration,
-    /// Positive forced-induction boost (`MAP >= Baro + 8 kPa`).
+    /// Positive forced-induction boost at `MAP >= Baro + 8 kPa`.
     Boost,
 }
 
 impl DrivingPhase {
-    /// Compact uppercase tag for tight terminal `REGIONS` strips (`TECH` register).
+    /// Compact uppercase tag for tight terminal `REGIONS` strips in the `TECH` register.
     #[must_use]
     pub const fn short_label(self) -> &'static str {
         match self {
@@ -641,11 +641,11 @@ pub struct DrivingRegion {
     pub end_ms: u32,
 }
 
-/// Classifies every frame of `session` into deterministic driving phases
-/// (`KeyOn`, `Idle`, `Cruise`, `Acceleration`, `Boost`) and merges contiguous
-/// spans into [`DrivingRegion`] entries.
+/// Classifies frames of `session` into contiguous [`DrivingRegion`] spans.
 ///
-/// Returns an empty `Vec` if `session` has zero frames or lacks both `RPM` and `MAP`.
+/// Assigns each frame to `KeyOn`, `Idle`, `Cruise`, `Acceleration`, or `Boost`
+/// and merges adjacent frames with the same phase. Returns an empty `Vec` if
+/// `session` has zero frames or lacks both `RPM` and `MAP`.
 #[must_use]
 pub fn classify_driving_phases(
     session: &Session,

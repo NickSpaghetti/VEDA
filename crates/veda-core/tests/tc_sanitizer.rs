@@ -61,10 +61,8 @@ fn sanitizes_serial_vin_and_timestamps_in_place_without_shifting_offsets()
         .join("sample_lsx9.tc");
     let mut dirty = fs::read(fixture_path)?;
 
-    // Inject a synthetic fake hardware dongle serial at 0x24..0x30.
     dirty[0x24..0x30].copy_from_slice(b"9X9Z20269999");
 
-    // Inject a synthetic fake 17-char ISO 3779 VIN (no I/O/Q) over the scrubbed VIN slot.
     let fake_vin = b"1HGCM82633A004352";
     let vin_pos = find_subslice(&dirty, b"00000000000000000");
     assert!(vin_pos.is_some());
@@ -72,7 +70,6 @@ fn sanitizes_serial_vin_and_timestamps_in_place_without_shifting_offsets()
         dirty[pos..pos + 17].copy_from_slice(fake_vin);
     }
 
-    // Inject synthetic non-epoch timestamps over the epoch placeholders.
     let ts_pos = find_subslice(&dirty, b"19700101000000");
     assert!(ts_pos.is_some());
     if let Some(pos) = ts_pos {
@@ -84,21 +81,18 @@ fn sanitizes_serial_vin_and_timestamps_in_place_without_shifting_offsets()
         dirty[pos..pos + 24].copy_from_slice(b"Thu Dec 10 15:30:00 2026");
     }
 
-    // Default check catches serial + VIN (ignores timestamps unless strict).
     let default_audit = check_tc_sanitized(&dirty, SanitizeOptions::new())?;
     assert!(!default_audit.is_clean());
     assert!(default_audit.dongle_serial_present);
     assert_eq!(default_audit.unsanitized_vins, 1);
     assert_eq!(default_audit.unsanitized_timestamps, 0);
 
-    // Strict check also catches both timestamps.
     let strict_audit = check_tc_sanitized(&dirty, SanitizeOptions::strict())?;
     assert!(!strict_audit.is_clean());
     assert!(strict_audit.dongle_serial_present);
     assert_eq!(strict_audit.unsanitized_vins, 1);
     assert_eq!(strict_audit.unsanitized_timestamps, 2);
 
-    // Sanitize in place (copy) and verify zero-shift length + clean audit + identical telemetry.
     let cleaned = sanitize_tc(&dirty, SanitizeOptions::strict())?;
     assert_eq!(cleaned.len(), dirty.len());
     assert!(find_subslice(&cleaned, b"9X9Z20269999").is_none());

@@ -70,7 +70,6 @@ fn handles_bom_crlf_ms_timestamps_ragged_rows_and_midstream_categorical_promotio
     assert_eq!(session.timestamp_ms(FrameIndex::new(1)), Some(500));
     assert_eq!(session.timestamp_ms(FrameIndex::new(2)), Some(1_250));
 
-    // "Status" started numeric ("1") then saw "CL" -> promoted cleanly to categorical.
     let status = session.channel_by_str("Status");
     assert!(status.is_some());
     if let Some(ch) = status {
@@ -79,7 +78,6 @@ fn handles_bom_crlf_ms_timestamps_ragged_rows_and_midstream_categorical_promotio
         assert_eq!(ch.category_at(FrameIndex::new(2)), None);
     }
 
-    // Duplicate header deduplicated and ragged row padded with None.
     let map2 = session.channel_by_str("MAP_2");
     assert!(map2.is_some());
     if let Some(ch) = map2 {

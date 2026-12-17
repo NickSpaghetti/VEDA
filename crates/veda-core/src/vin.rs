@@ -1,8 +1,8 @@
-//! Pure-Rust ISO 3779 / 49 CFR Part 565 VIN validation, offline decoding,
-//! `.TC` / `.CSV` extraction, and privacy-safe keyed fingerprinting.
+//! Pure-Rust ISO 3779 and 49 CFR Part 565 VIN validation and offline decoding.
 //!
-//! All parsing and validation uses explicit byte scanning with zero `unsafe`
-//! code and zero regular expressions.
+//! Also provides `.TC` and `.CSV` VIN extraction and privacy-safe keyed
+//! fingerprinting. All parsing and validation uses explicit byte scanning with
+//! zero `unsafe` code and zero regular expressions.
 
 use core::fmt;
 
@@ -17,31 +17,31 @@ const VIN_WEIGHTS: [u32; 17] = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3,
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VinRegion {
-    /// United States (`1`, `4`, `5`, `7`).
+    /// United States, prefixes `1`, `4`, `5`, and `7`.
     UnitedStates,
-    /// Canada (`2`).
+    /// Canada, prefix `2`.
     Canada,
-    /// Mexico (`3`).
+    /// Mexico, prefix `3`.
     Mexico,
-    /// Japan (`J`).
+    /// Japan, prefix `J`.
     Japan,
-    /// South Korea (`K`).
+    /// South Korea, prefix `K`.
     SouthKorea,
-    /// China (`L`).
+    /// China, prefix `L`.
     China,
-    /// United Kingdom (`S`).
+    /// United Kingdom, prefix `S`.
     UnitedKingdom,
-    /// Germany (`W`).
+    /// Germany, prefix `W`.
     Germany,
-    /// France or Spain (`V`).
+    /// France or Spain, prefix `V`.
     FranceOrSpain,
-    /// Sweden or Finland (`Y`).
+    /// Sweden or Finland, prefix `Y`.
     SwedenOrFinland,
-    /// Italy (`Z`).
+    /// Italy, prefix `Z`.
     Italy,
-    /// Australia (`6`).
+    /// Australia, prefix `6`.
     Australia,
-    /// South America (`8`, `9`).
+    /// South America, prefixes `8` and `9`.
     SouthAmerica,
     /// Other international manufacturing region.
     #[default]
@@ -80,14 +80,15 @@ impl fmt::Display for VinRegion {
 /// Decoded offline metadata from a valid 17-character ISO 3779 VIN.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecodedVin {
-    /// 3-character World Manufacturer Identifier (positions 1..=3).
+    /// 3-character World Manufacturer Identifier from positions `1..=3`.
     pub wmi: String,
-    /// Privacy-safe 11-character masked prefix (`vin[0..8] + "*" + vin[9..11]`).
-    /// Strips both the check digit (pos 9) and 6-digit serial (pos 12..17).
+    /// Privacy-safe 11-character masked prefix formatted as `vin[0..8] + "*" + vin[9..11]`.
+    ///
+    /// Strips both the position 9 check digit and the 6-digit serial at positions `12..=17`.
     pub masked_prefix: String,
     /// Decoded manufacturer / make name from the offline WMI table, if known.
     pub make: Option<String>,
-    /// Decoded model year (1980..=2039), if valid.
+    /// Decoded model year in `1980..=2039`, if valid.
     pub model_year: Option<u16>,
     /// Geographic manufacturing region derived from position 1.
     pub region: VinRegion,
@@ -111,8 +112,8 @@ impl DecodedVin {
 /// Validates and decodes a candidate 17-character VIN offline.
 ///
 /// Returns `None` if `raw` is not 17 valid ISO 3779 characters, is a known
-/// scanner placeholder (`00000000000000000`, `11111111111111111`,
-/// `12345678976543210`), has low character entropy, or fails the North American
+/// scanner placeholder such as `00000000000000000`, `11111111111111111`, or
+/// `12345678976543210`, has low character entropy, or fails the North American
 /// check digit without matching a known non-NA WMI.
 #[must_use]
 pub fn decode_vin(raw: &str) -> Option<DecodedVin> {
@@ -125,14 +126,12 @@ pub fn decode_vin(raw: &str) -> Option<DecodedVin> {
         return None;
     }
 
-    // 1. Validate ISO 3779 alphabet (0-9, A-Z excluding I, O, Q).
     for &b in &bytes {
         if !b.is_ascii_alphanumeric() || matches!(b, b'I' | b'O' | b'Q') {
             return None;
         }
     }
 
-    // 2. Reject scanner placeholders & repeated-digit mod-11 bypasses.
     if is_placeholder_vin(&bytes) {
         return None;
     }
@@ -143,8 +142,8 @@ pub fn decode_vin(raw: &str) -> Option<DecodedVin> {
     let check_digit_valid = verify_check_digit(&bytes);
     let model_year = decode_model_year(bytes[6], bytes[9]);
 
-    // North American WMIs (1, 2, 3, 4, 5, 7) must pass the weighted mod-11 check digit.
-    // Non-NA WMIs (e.g. EU WVWZZZ...) pass if check digit is valid OR (known WMI + valid model year).
+    // North American WMIs 1, 2, 3, 4, 5, and 7 must pass the weighted mod-11 check digit.
+    // Non-NA WMIs such as EU WVWZZZ pass if the check digit is valid or if both WMI and model year are known.
     let is_na = matches!(bytes[0], b'1' | b'2' | b'3' | b'4' | b'5' | b'7');
     if is_na && !check_digit_valid {
         return None;
@@ -153,7 +152,6 @@ pub fn decode_vin(raw: &str) -> Option<DecodedVin> {
         return None;
     }
 
-    // Masked 11-char prefix: pos 1..=8 + '*' + pos 10..=11 (strips check digit & 6-digit serial).
     let mut prefix_bytes = Vec::with_capacity(11);
     prefix_bytes.extend_from_slice(&bytes[0..8]);
     prefix_bytes.push(b'*');
@@ -170,8 +168,9 @@ pub fn decode_vin(raw: &str) -> Option<DecodedVin> {
     })
 }
 
-/// Computes a post-quantum-safe keyed **HMAC-SHA256** hex fingerprint for exact
-/// local vehicle matching without storing plaintext VINs.
+/// Computes a keyed **HMAC-SHA256** hex fingerprint for local vehicle matching.
+///
+/// Enables exact local vehicle matching without storing plaintext VINs.
 #[must_use]
 pub fn vin_fingerprint(key: &[u8], vin: &str) -> String {
     let canonical: Vec<u8> = vin.trim().bytes().map(|b| b.to_ascii_uppercase()).collect();
@@ -184,9 +183,10 @@ pub fn vin_fingerprint(key: &[u8], vin: &str) -> String {
     hex
 }
 
-/// Extracts the first valid non-placeholder VIN from a raw `.TC` (`LSX8` / `LSX9`) buffer.
+/// Extracts the first valid non-placeholder VIN from a raw `.TC` buffer.
 ///
-/// Must be called **before** in-place sanitization scrubs VINs to zeros.
+/// Supports `LSX8` and `LSX9` recordings and must be called **before** in-place
+/// sanitization scrubs VINs to zeros.
 #[must_use]
 pub fn extract_vin_from_tc(bytes: &[u8]) -> Option<(String, DecodedVin)> {
     if bytes.len() < 0x10 {
@@ -254,7 +254,7 @@ pub fn extract_vin_from_tc(bytes: &[u8]) -> Option<(String, DecodedVin)> {
 
 /// Extracts the first valid non-placeholder VIN from an OBD-II `.CSV` recording.
 ///
-/// Scans both preamble comment/metadata lines (`# VIN: ...`, `VIN,...`) and any
+/// Scans both preamble metadata lines such as `# VIN: ...` or `VIN,...` and any
 /// dedicated `VIN` column in the first data rows.
 #[must_use]
 pub fn extract_vin_from_csv(bytes: &[u8]) -> Option<(String, DecodedVin)> {
@@ -267,7 +267,6 @@ pub fn extract_vin_from_csv(bytes: &[u8]) -> Option<(String, DecodedVin)> {
             continue;
         }
 
-        // 1. Check preamble metadata lines containing "vin" (e.g. "# VIN: 1FA..." or "VIN,1FA...").
         let lower = line.to_ascii_lowercase();
         if lower.contains("vin") {
             for token in split_tokens(line) {
@@ -279,7 +278,6 @@ pub fn extract_vin_from_csv(bytes: &[u8]) -> Option<(String, DecodedVin)> {
             }
         }
 
-        // 2. Detect a dedicated VIN column header and inspect the first non-empty rows.
         if vin_col_idx.is_none() && !line.starts_with('#') && line.contains(',') {
             for (idx, col) in line.split(',').enumerate() {
                 let norm = col.trim().trim_matches('"').to_ascii_lowercase();
@@ -316,7 +314,7 @@ fn is_placeholder_vin(bytes: &[u8]) -> bool {
     {
         return true;
     }
-    // Reject low-entropy strings (including repeated-digit mod-11 bypasses like 111...1..999...9).
+    // Reject low-entropy strings including repeated-digit mod-11 bypasses like 111...1 through 999...9.
     let mut distinct = [0u8; 17];
     let mut count = 0usize;
     for &b in bytes {
@@ -328,7 +326,6 @@ fn is_placeholder_vin(bytes: &[u8]) -> bool {
     if count < 4 {
         return true;
     }
-    // Require at least one letter and one digit.
     let has_alpha = bytes.iter().any(u8::is_ascii_alphabetic);
     let has_digit = bytes.iter().any(u8::is_ascii_digit);
     !(has_alpha && has_digit)
@@ -565,7 +562,7 @@ fn lookup_wmi_make(wmi: &str) -> Option<&'static str> {
         .map(|&(_, make)| make)
 }
 
-/// Pure-Rust RFC 2104 HMAC-SHA256 using `sha2::Sha256` (zero extra dependencies).
+/// Pure-Rust RFC 2104 HMAC-SHA256 using `sha2::Sha256` without extra dependencies.
 fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     const BLOCK_SIZE: usize = 64;
     let mut k_block = [0u8; BLOCK_SIZE];

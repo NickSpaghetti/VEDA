@@ -1,7 +1,7 @@
 //! Binary File Inspector, Structured Builder, and Live Validator Playground handlers.
 //!
-//! Serves standalone scratchpad mode (`/inspector`), per-session inspection
-//! (`/sessions/{id}/inspector`), windowed hex slicing for large files, and
+//! Serves standalone scratchpad mode at `/inspector`, per-session inspection
+//! at `/sessions/{id}/inspector`, windowed hex slicing for large files, and
 //! live in-memory `.TC` / `.MF4` building and validation without mutating
 //! stored sessions.
 
@@ -36,14 +36,14 @@ pub enum InspectorFormat {
     /// Raw original uploaded recording bytes.
     #[default]
     Raw,
-    /// ASAM MDF4 binary container (`.mf4`).
+    /// ASAM MDF4 `.mf4` binary container.
     Mf4,
-    /// `.TC` binary container (`.tc`).
+    /// `.TC` binary container.
     Tc,
 }
 
 impl InspectorFormat {
-    /// Canonical wire string (`"raw"`, `"mf4"`, or `"tc"`).
+    /// Canonical wire string: `"raw"`, `"mf4"`, or `"tc"`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -95,7 +95,7 @@ impl InspectorPreset {
 /// Query parameters for `GET /sessions/{id}/inspector` and `/slice`.
 #[derive(Debug, Default, Deserialize)]
 pub struct InspectorQuery {
-    /// Binary view format: `raw` (default) or `mf4`.
+    /// Binary view format: `raw` by default, or `mf4`.
     pub format: Option<String>,
     /// Starting byte offset for windowed hex slicing.
     pub offset: Option<usize>,
@@ -108,7 +108,7 @@ pub struct InspectorQuery {
 pub struct OpenInWorkbenchRequest {
     /// Structured `.TC` draft to ingest into the session library.
     pub draft: TcDraftSpec,
-    /// Optional DTC code to pre-filter in the workbench URL (`?dtc=P0171`).
+    /// Optional DTC code to pre-filter in the workbench URL via `?dtc=...`.
     pub dtc_code: Option<String>,
     /// Optional session display title.
     pub title: Option<String>,
@@ -117,7 +117,7 @@ pub struct OpenInWorkbenchRequest {
 /// Option item for the "Synthesize Fault Draft" selector in `/inspector`.
 #[derive(Debug, Clone, Serialize)]
 pub struct SyntheticFaultOption {
-    /// Canonical DTC code (`"P0171"`).
+    /// Canonical DTC code such as `"P0171"`.
     pub code: &'static str,
     /// Plain-language selector label.
     pub label: &'static str,
@@ -138,7 +138,7 @@ fn synthetic_fault_options() -> Vec<SyntheticFaultOption> {
 pub struct InspectRequest {
     /// Display filename for the inspected buffer.
     pub filename: Option<String>,
-    /// Hex-encoded binary buffer (spaces/newlines allowed).
+    /// Hex-encoded binary buffer; spaces and newlines are ignored.
     pub hex_bytes: String,
     /// Optional window start offset.
     pub offset: Option<usize>,
@@ -151,7 +151,7 @@ pub struct InspectRequest {
 pub struct BuildRequest {
     /// Structured `.TC` draft specification.
     pub draft: TcDraftSpec,
-    /// Target format: `"tc"` (default) or `"mf4"`.
+    /// Target format: `"tc"` by default, or `"mf4"`.
     pub format: Option<String>,
     /// When `true`, return the raw binary as a downloadable file attachment.
     pub download: Option<bool>,
@@ -168,7 +168,7 @@ pub struct InspectorPayload {
     pub slice_offset: usize,
     /// Windowed byte slice for rendering the 16-byte Hex + ASCII view.
     pub slice_bytes: Vec<u8>,
-    /// Full hex string when the buffer is small enough for in-memory playground editing (<= 64 KB).
+    /// Full hex string when the buffer is at most 64 KB for in-memory playground editing.
     pub editable_hex: Option<String>,
     /// Extracted structured draft when the buffer is a parseable `.TC` file.
     pub draft: Option<TcDraftSpec>,
@@ -216,7 +216,7 @@ struct SidebarSessionItem {
     frame_count: i64,
 }
 
-/// Renders the standalone Binary File Inspector & Playground (`GET /inspector`).
+/// Renders the standalone Binary File Inspector for `GET /inspector`.
 ///
 /// # Errors
 ///
@@ -242,7 +242,7 @@ pub async fn inspector_index() -> laravel::Result<View> {
     ))
 }
 
-/// Renders the per-session Binary File Inspector (`GET /sessions/{id}/inspector`).
+/// Renders the per-session Binary File Inspector for `GET /sessions/{id}/inspector`.
 ///
 /// # Errors
 ///
@@ -276,7 +276,7 @@ pub async fn session_inspector(
     ))
 }
 
-/// Returns a windowed byte slice for large session files (`GET /sessions/{id}/inspector/slice`).
+/// Returns a windowed byte slice for `GET /sessions/{id}/inspector/slice`.
 ///
 /// # Errors
 ///
@@ -301,7 +301,7 @@ pub async fn session_inspector_slice(
     Ok(Json(payload).into_response())
 }
 
-/// Returns a built-in playground draft (`GET /inspector/preset/{name}`).
+/// Returns a built-in playground draft for `GET /inspector/preset/{name}`.
 pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
     let (filename, draft, bytes) = match InspectorPreset::parse(&name) {
         InspectorPreset::Pii => {
@@ -312,12 +312,10 @@ pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
         InspectorPreset::Corrupt => {
             let d = TcDraftSpec::starter_valid();
             let mut b = build_tc_draft(&d);
-            // Introduce two educational errors with one-click quick-fixes:
-            // 1. Corrupt string-table block type at 0x36 (0x34 + 2)
+            // Corrupt the string-table block type at 0x36 and inject an unsanitized serial at 0x24 so both quick-fixes trigger.
             if b.len() > 0x37 {
                 b[0x36] = 0xFF;
             }
-            // 2. Put an unsanitized serial at 0x24
             if b.len() >= 0x34 {
                 b[0x24..0x34].copy_from_slice(b"9891400999888777");
             }
@@ -338,7 +336,7 @@ pub async fn inspector_preset(RoutePath(name): RoutePath<String>) -> Response {
     Json(payload).into_response()
 }
 
-/// Generates a deterministic synthetic fault `.TC` draft (`GET /inspector/fault/{code}`).
+/// Generates a deterministic synthetic fault `.TC` draft for `GET /inspector/fault/{code}`.
 pub async fn inspector_fault(RoutePath(code): RoutePath<String>) -> Response {
     let Some(kind) = SyntheticFaultKind::parse(&code) else {
         return (
@@ -354,8 +352,9 @@ pub async fn inspector_fault(RoutePath(code): RoutePath<String>) -> Response {
     Json(payload).into_response()
 }
 
-/// Builds a `.TC` draft, ingests it into the session library, and returns a
-/// redirect URL to open it directly in the Waveform Workbench (`POST /inspector/open-in-workbench`).
+/// Builds and ingests a `.TC` draft for `POST /inspector/open-in-workbench`.
+///
+/// Returns a redirect URL to open the ingested session directly in the Waveform Workbench.
 ///
 /// # Errors
 ///
@@ -412,7 +411,7 @@ pub async fn inspector_open_in_workbench(
     }
 }
 
-/// Inspects an in-memory hex buffer (`POST /inspector/inspect`).
+/// Inspects an in-memory hex buffer for `POST /inspector/inspect`.
 pub async fn inspector_inspect(Json(req): Json<InspectRequest>) -> Response {
     let Ok(bytes) = decode_hex_bytes(&req.hex_bytes) else {
         return (
@@ -439,7 +438,7 @@ pub async fn inspector_inspect(Json(req): Json<InspectRequest>) -> Response {
     Json(payload).into_response()
 }
 
-/// Builds a `.TC` or `.MF4` binary from a [`TcDraftSpec`] (`POST /inspector/build`).
+/// Builds a `.TC` or `.MF4` binary from a [`TcDraftSpec`] for `POST /inspector/build`.
 pub async fn inspector_build(Json(req): Json<BuildRequest>) -> Response {
     let want_mdf4 =
         req.format.as_deref().and_then(InspectorFormat::parse) == Some(InspectorFormat::Mf4);
