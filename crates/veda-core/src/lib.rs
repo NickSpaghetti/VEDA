@@ -90,6 +90,7 @@ pub mod tc_sanitize;
 pub mod unit;
 pub mod validate;
 pub mod vin;
+pub mod wasm_runtime;
 
 #[doc(inline)]
 pub use analysis::{

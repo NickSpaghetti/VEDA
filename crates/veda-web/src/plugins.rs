@@ -12,13 +12,22 @@ use veda_core::build_profile::VehicleBuildProfile;
 use veda_core::data_pack::{
     DataPack, MAX_DATA_PACK_BYTES, OemDtcPackEntry, data_pack_sha256, parse_data_pack_toml,
 };
-use veda_core::plugin::{DEFAULT_WASM_MAX_MEM_MB, PluginManifest, builtin_plugin_manifests};
+use veda_core::plugin::{
+    DEFAULT_WASM_MAX_MEM_MB, PluginManifest, PluginTier, builtin_plugin_manifests,
+    parse_manifest_toml,
+};
+use veda_core::vin::DecodedVin;
+use veda_core::wasm_runtime::{
+    DEFAULT_WASM_FUEL_BUDGET, WasmLimits, WasmStatus, extract_manifest_from_wasm,
+    invoke_wasm_plugin, validate_wasm_binary,
+};
 
 use crate::blobs::BlobStore;
 use crate::handlers::{current_timestamp_string, lookup_blob_sha256, upsert_blob_record};
 use crate::public_id;
 use crate::schema::{installed_plugins, plugin_config_values};
 use crate::secrets::{decrypt_secret, encrypt_secret};
+use crate::settings::{VinDecodeSource, VinEnrichment, masked_17_vin};
 
 /// Environment variable allowing self-hosters to raise the per-plugin WASM memory ceiling.
 pub const ENV_WASM_MAX_MEM_MB: &str = "VEDA_WASM_MAX_MEM_MB";
@@ -30,6 +39,7 @@ struct InstalledPluginRow {
     source_type: String,
     sha256: Option<String>,
     pack_blob_id: Option<i64>,
+    wasm_blob_id: Option<i64>,
     enabled: i64,
 }
 
@@ -39,6 +49,16 @@ struct InstalledPluginRow {
 #[derive(Debug)]
 pub struct InstallPackInput {
     pack_file: Option<UploadedFile>,
+    expected_sha256: Option<String>,
+}
+
+/// Multipart form payload for `POST /settings/plugins/install-wasm`.
+#[laravel::input]
+#[validate(anyone)]
+#[derive(Debug)]
+pub struct InstallWasmInput {
+    manifest_file: Option<UploadedFile>,
+    wasm_file: Option<UploadedFile>,
     expected_sha256: Option<String>,
 }
 
@@ -271,6 +291,7 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             installed_plugins::SOURCE_TYPE,
             installed_plugins::SHA256,
             installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .get::<InstalledPluginRow>()
@@ -331,18 +352,62 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
         });
     }
 
-    // Append user-installed BYOP Tier-1 TOML Data Packs.
+    // Append user-installed BYOD Tier-1 Data Packs and BYOP Tier-2 WASM plugins.
     let store = BlobStore::from_env();
     for r in rows
         .iter()
         .filter(|r| r.source_type != "builtin" && r.pack_blob_id.is_some())
     {
-        if let Some(blob_id) = r.pack_blob_id
-            && let Ok(sha) = lookup_blob_sha256(blob_id).await
-            && let Ok(bytes) = store.get(&sha)
-            && let Ok(text) = std::str::from_utf8(&bytes)
-            && let Ok(pack) = parse_data_pack_toml(text)
+        let Some(blob_id) = r.pack_blob_id else {
+            continue;
+        };
+        let Ok(sha) = lookup_blob_sha256(blob_id).await else {
+            continue;
+        };
+        let Ok(bytes) = store.get(&sha) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(&bytes) else {
+            continue;
+        };
+        if r.wasm_blob_id.is_some()
+            && let Ok(m) = parse_manifest_toml(text)
         {
+            let secret_spec = m.primary_secret_field();
+            let db_key_hint = secret_spec.and_then(|spec| {
+                secret_rows
+                    .iter()
+                    .find(|s| s.installed_plugin_id == r.id && s.config_key == spec.key)
+                    .and_then(|s| s.key_hint.clone())
+            });
+            let env_key_hint = secret_spec
+                .and_then(|spec| env_secret_value(&m.id, &spec.key))
+                .map(|v| mask_hint(&v));
+            let key_from_env = db_key_hint.is_none() && env_key_hint.is_some();
+            let saved_key_hint = db_key_hint.or(env_key_hint);
+            let req_mem = m.requested_memory_mb();
+            cards.push(PluginDashboardCard {
+                plugin_id: m.id.clone(),
+                name: m.name.clone(),
+                version: m.version.clone(),
+                tier_label: m.tier.label().to_owned(),
+                target_labels: m.targets.iter().map(|t| t.label().to_owned()).collect(),
+                description: m.description.clone(),
+                enabled: r.enabled != 0,
+                requires_api_key: m.requires_api_key(),
+                secret_key_name: secret_spec.map(|s| s.key.clone()),
+                secret_label: secret_spec.map(|s| s.label.clone()),
+                secret_description: secret_spec.map(|s| s.description.clone()),
+                saved_key_hint,
+                key_from_env,
+                secret_env_var: secret_spec.map(|s| plugin_config_env_var(&m.id, &s.key)),
+                capabilities_summary: build_capabilities_summary(&m),
+                max_memory_mb: req_mem,
+                exceeds_host_memory_cap: req_mem > host_cap,
+                is_removable: true,
+                sha256_short: r.sha256.as_deref().map(|h| h.chars().take(12).collect()),
+            });
+        } else if let Ok(pack) = parse_data_pack_toml(text) {
             let m = &pack.manifest;
             let mut caps = build_capabilities_summary(m);
             if !pack.vehicle_specs.is_empty() {
@@ -392,6 +457,7 @@ pub async fn load_enabled_data_packs() -> laravel::Result<Vec<DataPack>> {
             installed_plugins::SOURCE_TYPE,
             installed_plugins::SHA256,
             installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::ENABLED).eq(1_i64))
@@ -610,11 +676,268 @@ pub async fn plugin_uninstall(
         )
             .into_response());
     }
-    db::table(installed_plugins::TABLE)
+    let _ = db::table(installed_plugins::TABLE)
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
         .delete()
         .await?;
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
+}
+
+/// Validates and installs a Tier-2 sandboxed `.wasm` plugin + `veda-plugin.toml`
+/// manifest via multipart upload (`POST /settings/plugins/install-wasm`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if blob storage or database writes fail.
+#[expect(
+    clippy::too_many_lines,
+    reason = "multipart validation, SHA-256 check, blob deduplication, and 3NF upsert in one handler"
+)]
+pub async fn plugin_install_wasm(
+    Valid(form): Valid<InstallWasmInput>,
+) -> laravel::Result<Response> {
+    let Some(wasm_file) = form.wasm_file else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Choose a .wasm plugin binary to install.",
+        )
+            .into_response());
+    };
+    let wasm_bytes = wasm_file.bytes().await?;
+    if let Err(msg) = validate_wasm_binary(&wasm_bytes) {
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
+    }
+
+    let manifest_bytes: Vec<u8> = if let Some(mf) = form.manifest_file {
+        mf.bytes().await?
+    } else {
+        match extract_manifest_from_wasm(&wasm_bytes) {
+            Ok(Some(embedded)) => embedded.into_bytes(),
+            Ok(None) => {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "This .wasm file does not contain an embedded veda_manifest custom section. Pack it with `veda plugin pack` first.",
+                )
+                    .into_response());
+            }
+            Err(msg) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response()),
+        }
+    };
+    let Ok(manifest_text) = std::str::from_utf8(&manifest_bytes) else {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Plugin manifest must be valid UTF-8 TOML.",
+        )
+            .into_response());
+    };
+    let manifest = match parse_manifest_toml(manifest_text) {
+        Ok(m) => m,
+        Err(msg) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response()),
+    };
+    if manifest.tier != PluginTier::Wasm {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "WASM plugin manifests must declare tier = \"wasm\".",
+        )
+            .into_response());
+    }
+    if find_manifest(&manifest.id).is_some() {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Plugin ID collides with a built-in VEDA plugin ID.",
+        )
+            .into_response());
+    }
+    let wasm_sha256 = data_pack_sha256(&wasm_bytes);
+    if let Some(expected) = form
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && !expected.eq_ignore_ascii_case(&wasm_sha256)
+    {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("SHA-256 checksum mismatch: expected {expected}, computed {wasm_sha256}."),
+        )
+            .into_response());
+    }
+
+    let store = BlobStore::from_env();
+    let stored_manifest = store.put(&manifest_bytes)?;
+    let manifest_blob_id = upsert_blob_record(
+        &stored_manifest.sha256,
+        stored_manifest.byte_size,
+        &stored_manifest.relative_path,
+    )
+    .await?;
+    let stored_wasm = store.put(&wasm_bytes)?;
+    let wasm_blob_id = upsert_blob_record(
+        &stored_wasm.sha256,
+        stored_wasm.byte_size,
+        &stored_wasm.relative_path,
+    )
+    .await?;
+
+    let now = current_timestamp_string();
+    let req_mem = i64::from(manifest.requested_memory_mb());
+    let enabled_initial = i64::from(!manifest.requires_api_key());
+    let existing = db::table(installed_plugins::TABLE)
+        .select([installed_plugins::ID])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(manifest.id.as_str()))
+        .first::<IdOnlyRow>()
+        .await?;
+
+    if let Some(ex) = existing {
+        let vals = Values::new()
+            .set(installed_plugins::NAME, manifest.name)
+            .set(installed_plugins::VERSION, manifest.version)
+            .set(installed_plugins::SHA256, wasm_sha256)
+            .set(installed_plugins::PACK_BLOB_ID, manifest_blob_id)
+            .set(installed_plugins::WASM_BLOB_ID, wasm_blob_id)
+            .set(installed_plugins::MAX_MEMORY_MB, req_mem)
+            .set(installed_plugins::ENABLED, enabled_initial)
+            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
+            .set(installed_plugins::UPDATED_AT, now);
+        db::table(installed_plugins::TABLE)
+            .filter(col(installed_plugins::ID).eq(ex.id))
+            .update(vals)
+            .await?;
+    } else {
+        let vals = Values::new()
+            .set(installed_plugins::PUBLIC_ID, public_id::new_plugin_id())
+            .set(installed_plugins::PLUGIN_ID, manifest.id)
+            .set(installed_plugins::NAME, manifest.name)
+            .set(installed_plugins::VERSION, manifest.version)
+            .set(installed_plugins::TIER, manifest.tier.as_str())
+            .set(installed_plugins::SOURCE_TYPE, "local")
+            .set(installed_plugins::SHA256, wasm_sha256)
+            .set(installed_plugins::PACK_BLOB_ID, manifest_blob_id)
+            .set(installed_plugins::WASM_BLOB_ID, wasm_blob_id)
+            .set(installed_plugins::MAX_MEMORY_MB, req_mem)
+            .set(installed_plugins::ENABLED, enabled_initial)
+            .set(installed_plugins::CONSENT_ACCEPTED_AT, now.clone())
+            .set(installed_plugins::CREATED_AT, now.clone())
+            .set(installed_plugins::UPDATED_AT, now);
+        let _ = db::table(installed_plugins::TABLE)
+            .insert_get_id(vals, installed_plugins::ID)
+            .await?;
+    }
+
+    Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
+}
+
+/// Invokes all enabled Tier-2 WASM plugins declaring `reads_masked_vin = true`
+/// on the `vin_enrich` hook, emitting OpenTelemetry memory/fuel spans to Aspire.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+pub async fn invoke_enabled_wasm_vin_enrichers(
+    decoded: &DecodedVin,
+    allow_mem_override: bool,
+) -> laravel::Result<Option<VinEnrichment>> {
+    let rows = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .filter(col(installed_plugins::ENABLED).eq(1_i64))
+        .get::<InstalledPluginRow>()
+        .await?;
+
+    let host_cap = host_wasm_max_memory_mb();
+    let store = BlobStore::from_env();
+    let payload = serde_json::json!({
+        "masked_vin_17": masked_17_vin(decoded),
+        "wmi": decoded.wmi,
+        "make": decoded.make,
+        "model_year": decoded.model_year,
+    });
+
+    for r in rows {
+        let (Some(manifest_blob_id), Some(wasm_blob_id)) = (r.pack_blob_id, r.wasm_blob_id) else {
+            continue;
+        };
+        let Ok(m_sha) = lookup_blob_sha256(manifest_blob_id).await else {
+            continue;
+        };
+        let Ok(m_bytes) = store.get(&m_sha) else {
+            continue;
+        };
+        let Ok(m_text) = std::str::from_utf8(&m_bytes) else {
+            continue;
+        };
+        let Ok(manifest) = parse_manifest_toml(m_text) else {
+            continue;
+        };
+        if !manifest.capabilities.reads_masked_vin {
+            continue;
+        }
+        let Ok(w_sha) = lookup_blob_sha256(wasm_blob_id).await else {
+            continue;
+        };
+        let Ok(wasm_bytes) = store.get(&w_sha) else {
+            continue;
+        };
+
+        let req_mb = manifest.requested_memory_mb();
+        let eff_mb = if allow_mem_override {
+            req_mb
+        } else {
+            req_mb.min(host_cap)
+        };
+        let limits = WasmLimits::from_mb(eff_mb, DEFAULT_WASM_FUEL_BUDGET);
+
+        let span = tracing::info_span!(
+            "veda.plugin.wasm.invoke",
+            plugin.id = %manifest.id,
+            plugin.hook = "vin_enrich",
+            plugin.wasm.peak_memory_bytes = tracing::field::Empty,
+            plugin.wasm.limit_memory_bytes = limits.max_memory_bytes,
+            plugin.wasm.fuel_consumed = tracing::field::Empty,
+            plugin.wasm.duration_ms = tracing::field::Empty,
+            plugin.wasm.status = tracing::field::Empty,
+        );
+        let _entered = span.enter();
+        let report = invoke_wasm_plugin(&wasm_bytes, "vin_enrich", &payload, limits);
+        span.record("plugin.wasm.peak_memory_bytes", report.peak_memory_bytes);
+        span.record("plugin.wasm.fuel_consumed", report.fuel_consumed);
+        span.record("plugin.wasm.duration_ms", report.duration_ms);
+        span.record("plugin.wasm.status", report.status.as_str());
+
+        if report.status == WasmStatus::Ok
+            && let Some(out) = report.output
+            && let Some(obj) = out.as_object()
+        {
+            let get_str = |k: &str| {
+                obj.get(k)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(ToOwned::to_owned)
+            };
+            let model = get_str("model");
+            let trim = get_str("trim");
+            let aspiration = get_str("aspiration");
+            let fuel_type = get_str("fuel_type");
+            if model.is_some() || trim.is_some() || aspiration.is_some() || fuel_type.is_some() {
+                return Ok(Some(VinEnrichment {
+                    model,
+                    trim,
+                    aspiration,
+                    fuel_type,
+                    source: VinDecodeSource::OfflineWmi,
+                }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Returns `true` if `plugin_id` is enabled via `.env` override or `installed_plugins`.
@@ -633,6 +956,7 @@ pub async fn is_plugin_enabled(plugin_id: &str) -> laravel::Result<bool> {
             installed_plugins::SOURCE_TYPE,
             installed_plugins::SHA256,
             installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id))
@@ -696,6 +1020,7 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
             installed_plugins::SOURCE_TYPE,
             installed_plugins::SHA256,
             installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))

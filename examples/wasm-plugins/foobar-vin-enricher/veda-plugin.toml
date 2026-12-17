@@ -1,0 +1,17 @@
+# VEDA Tier-2 Sandboxed WASM Plugin Manifest
+# Upload together with foobar-vin-enricher.wasm in /settings#sec-plugins
+# Or benchmark locally with:
+#   veda plugin bench examples/wasm-plugins/foobar-vin-enricher/foobar-vin-enricher.wasm --hook vin_enrich
+
+id = "foobar-vin-enricher"
+name = "FooBar Motors WASM VIN Enricher"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "cli"]
+description = "Sandboxed WASI stdin/stdout JSON plugin that enriches FooBar Motors Baz 2.0T VINs with zero unsafe code."
+
+[capabilities]
+reads_masked_vin = true
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 2

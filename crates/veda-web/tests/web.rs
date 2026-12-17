@@ -1035,3 +1035,55 @@ summary_technical = "Inspect EVAP purge solenoid."
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    let wasm_bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("wasm-plugins")
+            .join("foobar-vin-enricher")
+            .join("foobar-vin-enricher.wasm"),
+    )?;
+    let valid_sha = veda_core::data_pack::data_pack_sha256(&wasm_bytes);
+
+    // 1. Upload single self-contained .wasm binary with embedded veda_manifest custom section.
+    app.post(web::SETTINGS_PLUGIN_INSTALL_WASM)
+        .attach(
+            "wasm_file",
+            Attachment::from_data(wasm_bytes, "foobar-vin-enricher.wasm"),
+        )
+        .form([("expected_sha256", valid_sha.as_str())])
+        .await
+        .assert_redirect();
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("FooBar Motors WASM VIN Enricher")
+        .assert_see("Allow 3rd-Party WASM Plugins to Exceed Default Memory Cap");
+
+    // 2. Invoke the installed WASM plugin live through the host vin_enrich hook.
+    let decoded = veda_core::vin::decode_vin("WP0AF2A99KS165242");
+    assert!(decoded.is_some());
+    if let Some(d) = decoded {
+        let enriched = veda_web::plugins::invoke_enabled_wasm_vin_enrichers(&d, false).await?;
+        assert_eq!(
+            enriched.as_ref().and_then(|e| e.model.as_deref()),
+            Some("Baz 2.0T")
+        );
+    }
+
+    // 3. Uninstall removes the WASM plugin cleanly.
+    app.post("/settings/plugins/foobar-vin-enricher/uninstall")
+        .await
+        .assert_redirect();
+    let after = app.get(web::SETTINGS).await.assert_ok().text();
+    assert!(!after.contains("FooBar Motors WASM VIN Enricher"));
+
+    Ok(())
+}

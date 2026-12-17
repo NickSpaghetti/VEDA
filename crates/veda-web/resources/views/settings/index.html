@@ -272,6 +272,18 @@
             </label>
           </div>
         </div>
+        <div class="set-row" data-setting-item="wasm memory cap third party plugin override">
+          <div class="set-row-info">
+            <span class="set-row-title">Allow 3rd-Party WASM Plugins to Exceed Default Memory Cap</span>
+            <span class="set-row-desc">By default, WASM plugins are capped at {{ host_wasm_max_mem_mb }} MiB to protect 64 MB containers. Enable this on higher-memory hosts to honor each plugin's declared max_memory_mb up to 512 MiB.</span>
+          </div>
+          <div class="set-ctrl">
+            <label class="set-check">
+              <input type="checkbox" name="allow_third_party_wasm_mem_override" value="1" {% if settings.allow_third_party_wasm_mem_override %}checked{% endif %}>
+              <span>Enabled</span>
+            </label>
+          </div>
+        </div>
       </section>
 
       <div class="set-actions">
@@ -294,6 +306,18 @@
           <input type="file" name="pack_file" accept=".toml,text/plain" required style="flex:1;min-width:200px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
           <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" style="flex:1;min-width:200px;margin:0;padding:0.42rem 0.65rem;font-size:0.78rem;">
           <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.78rem;white-space:nowrap;">Validate &amp; Install Pack</button>
+        </form>
+      </div>
+
+      <div class="set-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+        <div class="set-row-info">
+          <span class="set-row-title">Install BYOP WASM Plugin (.wasm)</span>
+          <span class="set-row-desc">Bring Your Own Plugin: upload a single self-contained .wasm binary packed with veda plugin pack. Runs ephemerally per call with peak memory and fuel traced in Aspire.</span>
+        </div>
+        <form method="post" action="/settings/plugins/install-wasm" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+          <input type="file" name="wasm_file" accept=".wasm,application/wasm" required aria-label="Plugin WASM binary" style="flex:1;min-width:200px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
+          <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional .wasm SHA-256" style="flex:1;min-width:200px;margin:0;padding:0.42rem 0.65rem;font-size:0.78rem;">
+          <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.78rem;white-space:nowrap;">Validate &amp; Install WASM</button>
         </form>
       </div>
 
