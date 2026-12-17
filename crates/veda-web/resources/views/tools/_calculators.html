@@ -1,0 +1,132 @@
+<div class="tool-pane" id="veda-calc-pane">
+  <section class="tool-card">
+    <div class="tool-card-head">
+      <span class="tool-card-title">Lambda and Air-Fuel Ratio</span>
+      <span class="tool-badge">Stoich</span>
+    </div>
+    <div class="tool-calc-row">
+      <label class="tool-label" for="calc-fuel">Fuel Type</label>
+      <select id="calc-fuel" class="tool-input" onchange="vedaCalcLambda()">
+        <option value="14.7">Gasoline E0 (14.7:1)</option>
+        <option value="14.13">Pump Gas E10 (14.13:1)</option>
+        <option value="9.765">Ethanol E85 (9.77:1)</option>
+        <option value="14.5">Diesel (14.5:1)</option>
+      </select>
+    </div>
+    <div class="tool-calc-grid">
+      <div>
+        <label class="tool-label" for="calc-lambda">Lambda</label>
+        <input id="calc-lambda" type="number" step="0.01" value="1.00" class="mono tool-input" oninput="vedaCalcLambda('lambda')">
+      </div>
+      <div>
+        <label class="tool-label" for="calc-afr">Air-Fuel Ratio</label>
+        <input id="calc-afr" type="number" step="0.1" value="14.7" class="mono tool-input" oninput="vedaCalcLambda('afr')">
+      </div>
+    </div>
+  </section>
+
+  <section class="tool-card">
+    <div class="tool-card-head">
+      <span class="tool-card-title">Manifold Pressure</span>
+      <span class="tool-badge">Sea Level</span>
+    </div>
+    <div class="tool-calc-grid">
+      <div>
+        <label class="tool-label" for="calc-kpa">Absolute kPa</label>
+        <input id="calc-kpa" type="number" step="1" value="101.3" class="mono tool-input" oninput="vedaCalcPressure('kpa')">
+      </div>
+      <div>
+        <label class="tool-label" for="calc-psi">Gauge PSI</label>
+        <input id="calc-psi" type="number" step="0.1" value="0.0" class="mono tool-input" oninput="vedaCalcPressure('psi')">
+      </div>
+      <div>
+        <label class="tool-label" for="calc-bar">Gauge Bar</label>
+        <input id="calc-bar" type="number" step="0.01" value="0.00" class="mono tool-input" oninput="vedaCalcPressure('bar')">
+      </div>
+      <div>
+        <label class="tool-label" for="calc-bar-abs">Absolute Bar</label>
+        <input id="calc-bar-abs" type="number" step="0.01" value="1.01" class="mono tool-input" oninput="vedaCalcPressure('bar_abs')">
+      </div>
+    </div>
+    <div class="tool-calc-note mono" id="calc-pressure-note">0.0 PSI gauge | 0.00 bar gauge | 0.0 inHg vacuum</div>
+  </section>
+
+  <section class="tool-card">
+    <div class="tool-card-head">
+      <span class="tool-card-title">Temperature</span>
+      <span class="tool-badge">Coolant / Intake</span>
+    </div>
+    <div class="tool-calc-grid">
+      <div>
+        <label class="tool-label" for="calc-c">Celsius</label>
+        <input id="calc-c" type="number" step="1" value="90" class="mono tool-input" oninput="vedaCalcTemp('c')">
+      </div>
+      <div>
+        <label class="tool-label" for="calc-f">Fahrenheit</label>
+        <input id="calc-f" type="number" step="1" value="194" class="mono tool-input" oninput="vedaCalcTemp('f')">
+      </div>
+    </div>
+  </section>
+
+  <script>
+    window.vedaCalcLambda = function(src) {
+      const stoich = parseFloat(document.getElementById("calc-fuel").value) || 14.7;
+      const lamEl = document.getElementById("calc-lambda");
+      const afrEl = document.getElementById("calc-afr");
+      if (src === "afr") {
+        const afr = parseFloat(afrEl.value);
+        if (Number.isFinite(afr)) lamEl.value = (afr / stoich).toFixed(3);
+      } else {
+        const lam = parseFloat(lamEl.value);
+        if (Number.isFinite(lam)) afrEl.value = (lam * stoich).toFixed(2);
+      }
+    };
+    window.vedaCalcPressure = function(src) {
+      const atm = 101.325;
+      const kpaEl = document.getElementById("calc-kpa");
+      const psiEl = document.getElementById("calc-psi");
+      const barEl = document.getElementById("calc-bar");
+      const barAbsEl = document.getElementById("calc-bar-abs");
+      const noteEl = document.getElementById("calc-pressure-note");
+      let kpa = parseFloat(kpaEl.value);
+      if (src === "psi") {
+        const psi = parseFloat(psiEl.value);
+        if (!Number.isFinite(psi)) return;
+        kpa = atm + psi * 6.89476;
+      } else if (src === "bar") {
+        const bar = parseFloat(barEl.value);
+        if (!Number.isFinite(bar)) return;
+        kpa = atm + bar * 100.0;
+      } else if (src === "bar_abs") {
+        const barAbs = parseFloat(barAbsEl.value);
+        if (!Number.isFinite(barAbs)) return;
+        kpa = barAbs * 100.0;
+      } else if (!Number.isFinite(kpa)) {
+        return;
+      }
+      const gaugePsi = (kpa - atm) / 6.89476;
+      const gaugeBar = (kpa - atm) / 100.0;
+      const absBar = kpa / 100.0;
+      const vacInHg = kpa < atm ? (atm - kpa) * 0.2953 : 0;
+      if (src !== "kpa") kpaEl.value = kpa.toFixed(1);
+      if (src !== "psi") psiEl.value = gaugePsi.toFixed(1);
+      if (src !== "bar") barEl.value = gaugeBar.toFixed(2);
+      if (src !== "bar_abs") barAbsEl.value = absBar.toFixed(2);
+      noteEl.textContent =
+        (gaugePsi >= 0 ? "+" : "") + gaugePsi.toFixed(1) + " PSI | " +
+        (gaugeBar >= 0 ? "+" : "") + gaugeBar.toFixed(2) + " bar | " +
+        vacInHg.toFixed(1) + " inHg vac";
+    };
+    window.vedaCalcTemp = function(src) {
+      const cEl = document.getElementById("calc-c");
+      const fEl = document.getElementById("calc-f");
+      if (src === "f") {
+        const f = parseFloat(fEl.value);
+        if (Number.isFinite(f)) cEl.value = ((f - 32) * 5 / 9).toFixed(1);
+      } else {
+        const c = parseFloat(cEl.value);
+        if (Number.isFinite(c)) fEl.value = (c * 9 / 5 + 32).toFixed(1);
+      }
+    };
+  </script>
+</div>

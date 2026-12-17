@@ -1162,6 +1162,176 @@ pub async fn dtc_suggest(Query(query): Query<DtcSuggestQuery>) -> Response {
     json_response(StatusCode::OK, &serde_json::json!({ "items": items }))
 }
 
+/// View model for a single row inside the Right Tool Rail DTC Lookup panel.
+#[derive(Debug, Clone, Serialize)]
+struct DtcLookupItemView {
+    code: String,
+    title_plain: String,
+    summary_plain: String,
+    source_label: String,
+}
+
+/// Renders the Right Tool Rail native DTC Lookup panel fragment.
+pub async fn tools_dtc_lookup(Query(query): Query<DtcSuggestQuery>) -> View {
+    let q = query.q.as_deref().unwrap_or_default().trim().to_owned();
+    let mut items: Vec<DtcLookupItemView> = veda_core::dtc::search_dtc_catalog(&q, 10)
+        .into_iter()
+        .map(|entry| DtcLookupItemView {
+            code: entry.code.to_owned(),
+            title_plain: entry.title_plain.to_owned(),
+            summary_plain: format!("{} | {}", entry.subsystem_label, entry.title_technical),
+            source_label: "OBD-II".to_owned(),
+        })
+        .collect();
+
+    if let Ok(extra) = crate::plugins::search_enabled_data_pack_dtcs(&q, 8).await {
+        for dtc in extra {
+            if items.len() >= 16 {
+                break;
+            }
+            let source_label = if dtc.make.is_empty() {
+                "Data Pack".to_owned()
+            } else {
+                format!("{} Pack", dtc.make)
+            };
+            items.push(DtcLookupItemView {
+                code: dtc.code,
+                title_plain: dtc.title_plain,
+                summary_plain: dtc.summary_plain,
+                source_label,
+            });
+        }
+    }
+
+    view(
+        views::TOOLS_DTC_LOOKUP,
+        data! { query => q, items => items },
+    )
+}
+
+/// Renders the Right Tool Rail native automotive unit calculators panel fragment.
+pub async fn tools_calculators() -> View {
+    view(views::TOOLS_CALCULATORS, data! {})
+}
+
+/// View model for a single result inside the Quick Jump command palette.
+#[derive(Debug, Clone, Serialize)]
+struct QuickJumpItemView {
+    label: String,
+    subtitle: String,
+    href: String,
+    kind: String,
+}
+
+/// Renders the Command Palette Quick Jump search results fragment.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying recent sessions or vehicles fails.
+pub async fn tools_quick_jump(Query(query): Query<DtcSuggestQuery>) -> laravel::Result<View> {
+    let q = query.q.as_deref().unwrap_or_default().trim().to_owned();
+    let q_lower = q.to_ascii_lowercase();
+
+    let nav_pages = [
+        ("Sessions", "Recording library and workspace", web::HOME),
+        (
+            "Upload Recording",
+            "Import a new telemetry file",
+            web::SESSIONS_NEW,
+        ),
+        (
+            "Vehicles",
+            "Garage, Build Profiles, and Known-Good Baselines",
+            web::VEHICLES,
+        ),
+        (
+            "Binary Inspector",
+            "Inspect raw telemetry frames and synthetic faults",
+            web::INSPECTOR,
+        ),
+        (
+            "Guides",
+            "Sensor glossary and diagnostic patterns",
+            web::GUIDES,
+        ),
+        (
+            "Settings",
+            "Preferences, Data Packs, and WASM plugins",
+            web::SETTINGS,
+        ),
+    ];
+
+    let mut items: Vec<QuickJumpItemView> = nav_pages
+        .into_iter()
+        .filter(|(label, sub, _)| {
+            q_lower.is_empty()
+                || label.to_ascii_lowercase().contains(&q_lower)
+                || sub.to_ascii_lowercase().contains(&q_lower)
+        })
+        .map(|(label, subtitle, href)| QuickJumpItemView {
+            label: label.to_owned(),
+            subtitle: subtitle.to_owned(),
+            href: href.to_owned(),
+            kind: "Page".to_owned(),
+        })
+        .collect();
+
+    let session_rows = db::table(diagnostic_sessions::TABLE)
+        .select([
+            diagnostic_sessions::PUBLIC_ID,
+            diagnostic_sessions::TITLE,
+            diagnostic_sessions::ORIGINAL_FILENAME,
+            diagnostic_sessions::SOURCE_FORMAT,
+            diagnostic_sessions::FRAME_COUNT,
+            diagnostic_sessions::CHANNEL_COUNT,
+            diagnostic_sessions::DURATION_MS,
+        ])
+        .order_by(col(diagnostic_sessions::ID).desc())
+        .limit(20)
+        .get::<SessionListRow>()
+        .await?;
+
+    for row in session_rows {
+        if q_lower.is_empty()
+            || row.title.to_ascii_lowercase().contains(&q_lower)
+            || row
+                .original_filename
+                .to_ascii_lowercase()
+                .contains(&q_lower)
+        {
+            items.push(QuickJumpItemView {
+                label: row.title,
+                subtitle: format!("{} | {} frames", row.original_filename, row.frame_count),
+                href: web::session_url(&row.public_id),
+                kind: "Session".to_owned(),
+            });
+            if items.len() >= 18 {
+                break;
+            }
+        }
+    }
+
+    let vehicles = load_vehicle_views().await?;
+    for v in vehicles {
+        if q_lower.is_empty() || v.name.to_ascii_lowercase().contains(&q_lower) {
+            items.push(QuickJumpItemView {
+                label: v.name,
+                subtitle: "Vehicle Build Profile and Baseline".to_owned(),
+                href: format!("/vehicles/{}", v.id),
+                kind: "Vehicle".to_owned(),
+            });
+            if items.len() >= 24 {
+                break;
+            }
+        }
+    }
+
+    Ok(view(
+        views::TOOLS_QUICK_JUMP,
+        data! { query => q, items => items },
+    ))
+}
+
 /// Evaluates one or more 5-character OBD-II or 7-character UDS trouble codes
 /// against a session and returns matched diagnostic channels, causal frame
 /// windows, and cross-code correlations (`GET /sessions/{id}/dtc?codes=P0171,P0300`).

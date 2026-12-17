@@ -1,0 +1,35 @@
+<div class="tool-pane">
+  <div class="tool-search-wrap">
+    <input
+      type="search"
+      name="q"
+      value="{{ query }}"
+      class="mono tool-input"
+      placeholder="Search code or symptom, e.g. P0171 or lean"
+      aria-label="Search diagnostic trouble codes"
+      autocomplete="off"
+      hx-get="/tools/dtc-lookup"
+      hx-trigger="keyup changed delay:200ms, search"
+      hx-target="closest .tool-pane"
+      hx-swap="outerHTML"
+    >
+  </div>
+  {% if items | length == 0 %}
+  <div class="tool-empty">
+    No matching trouble codes found. Try a code like <span class="mono">P0171</span> or a symptom like <span class="mono">misfire</span>.
+  </div>
+  {% else %}
+  <div class="tool-list">
+    {% for item in items %}
+    <article class="tool-card">
+      <div class="tool-card-head">
+        <span class="mono tool-code">{{ item.code }}</span>
+        <span class="tool-badge">{{ item.source_label }}</span>
+      </div>
+      <div class="tool-card-title">{{ item.title_plain }}</div>
+      <p class="tool-card-body">{{ item.summary_plain }}</p>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

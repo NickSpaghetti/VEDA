@@ -13,7 +13,7 @@ test("uploads recording, renders matte Floating Islands workbench, presets, regi
   // 1. Session library loads cleanly in matte Studio Dark theme.
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(page.getByText("VEDA").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "VEDA" })).toBeVisible();
 
   // 2. Upload fixture through hypermedia form and land on /sessions/{id}.
   await page.goto("/sessions/new");

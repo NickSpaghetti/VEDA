@@ -59,6 +59,10 @@ fn web_routes(route: &mut Router) {
     route.get(web::GUIDES, handlers::guide_index);
     route.get(web::GUIDE, handlers::guide_index);
     route.get(web::GUIDE_SENSOR, handlers::guide_sensor);
+    route.get(web::TOOLS_RAIL, plugins::tools_rail_fragment);
+    route.get(web::TOOLS_DTC_LOOKUP, handlers::tools_dtc_lookup);
+    route.get(web::TOOLS_CALCULATORS, handlers::tools_calculators);
+    route.get(web::TOOLS_QUICK_JUMP, handlers::tools_quick_jump);
     route.get(web::SESSION_EXPORT, handlers::sessions_export);
     route.get(web::REPORT_SHOW, handlers::reports_show);
     route.get(web::REPORT_SIDEBAR, handlers::reports_sidebar);

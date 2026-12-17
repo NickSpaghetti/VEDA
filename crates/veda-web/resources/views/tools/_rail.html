@@ -1,0 +1,51 @@
+<div class="veda-rail-group" id="veda-rail-session-tools"></div>
+<div class="veda-rail-group" id="veda-rail-global-tools">
+  {% for tool in native_global %}
+  <button
+    type="button"
+    class="veda-rail-btn"
+    data-tool-id="{{ tool.tool_id }}"
+    data-tool-title="{{ tool.title }}"
+    data-tool-url="{{ tool.url }}"
+    data-tool-badge="{{ tool.badge }}"
+    data-tool-meta="{{ tool.meta }}"
+    title="{{ tool.title }}"
+    aria-label="Open {{ tool.title }}"
+    onclick="window.vedaShell.toggleTool(this)"
+  >
+    {% if tool.icon == "search" %}
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/><path d="M11 8v6M8 11h6"/></svg>
+    {% elif tool.icon == "calculator" %}
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 12h2M14 12h2M8 16h2M14 16h2"/></svg>
+    {% elif tool.icon == "activity" %}
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+    {% else %}
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+    {% endif %}
+  </button>
+  {% endfor %}
+</div>
+{% if plugin_global | length > 0 %}
+<div class="veda-rail-divider" aria-hidden="true"></div>
+<div class="veda-rail-group" id="veda-rail-plugin-tools">
+  {% for tool in plugin_global %}
+  <button
+    type="button"
+    class="veda-rail-btn"
+    data-tool-id="{{ tool.tool_id }}"
+    data-tool-title="{{ tool.title }}"
+    data-tool-url="{{ tool.url }}"
+    data-tool-badge="{{ tool.badge }}"
+    data-tool-meta="{{ tool.meta }}"
+    title="{{ tool.title }}"
+    aria-label="Open {{ tool.title }}"
+    onclick="window.vedaShell.toggleTool(this)"
+  >
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+    <span class="veda-rail-tier-dot" aria-hidden="true"></span>
+  </button>
+  {% endfor %}
+</div>
+{% else %}
+<div class="veda-rail-group" id="veda-rail-plugin-tools"></div>
+{% endif %}
