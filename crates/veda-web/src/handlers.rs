@@ -274,6 +274,27 @@ pub async fn asset_htmx_js() -> Response {
     static_asset_response("application/javascript; charset=utf-8", HTMX_JS)
 }
 
+const FAVICON_SVG: &str = include_str!("../resources/assets/favicon.svg");
+const FAVICON_PNG: &[u8] = include_bytes!("../resources/assets/favicon-32.png");
+
+/// Serves the embedded Ice-Cyan VFD V-Sweep SVG favicon and brand mark.
+pub async fn asset_favicon_svg() -> Response {
+    static_asset_response("image/svg+xml; charset=utf-8", FAVICON_SVG)
+}
+
+/// Serves the embedded 32x32 Veda logo.
+pub async fn asset_favicon_png() -> Response {
+    let mut response = Response::new(laravel::axum::body::Body::from(FAVICON_PNG));
+    let _ = response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    let _ = response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
+}
+
 fn static_asset_response(content_type: &'static str, body: &'static str) -> Response {
     let mut response = Response::new(laravel::axum::body::Body::from(body));
     let _ = response

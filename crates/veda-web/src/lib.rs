@@ -38,6 +38,8 @@ fn web_routes(route: &mut Router) {
     route.get(web::ASSET_UPLOT_JS, handlers::asset_uplot_js);
     route.get(web::ASSET_UPLOT_CSS, handlers::asset_uplot_css);
     route.get(web::ASSET_HTMX_JS, handlers::asset_htmx_js);
+    route.get(web::FAVICON_SVG, handlers::asset_favicon_svg);
+    route.get(web::FAVICON_PNG, handlers::asset_favicon_png);
     route.get(web::HOME, handlers::home);
     route.get(web::VEHICLES, handlers::vehicles_index);
     route.post(web::VEHICLES, handlers::vehicles_store);

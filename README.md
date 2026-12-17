@@ -1,3 +1,5 @@
+<img src="assets/logo/veda-logo.svg" alt="VEDA Logo" width="96" height="96">
+
 # VEDA
 
 An open source Vehicle Evidence and Diagnostic Analyzer written in Rust.
