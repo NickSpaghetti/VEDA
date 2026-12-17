@@ -718,7 +718,7 @@ async fn auto_match_or_create_vehicle_from_vin(
         return Ok(Some(existing.id));
     }
 
-    let enrichment = crate::settings::run_vin_enricher_plugins(&app_settings, &decoded);
+    let enrichment = crate::settings::run_enabled_vin_enrichers(&app_settings, &decoded).await;
     let model = enrichment.as_ref().and_then(|e| e.model.clone());
     let trim = enrichment.as_ref().and_then(|e| e.trim.clone());
     let aspiration = enrichment.as_ref().and_then(|e| e.aspiration.clone());

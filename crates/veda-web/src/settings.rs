@@ -133,6 +133,8 @@ pub enum VinDecodeSource {
     OfflineWmi,
     /// Enriched via the opt-in NHTSA vPIC partial-VIN plugin.
     NhtsaVpic,
+    /// Enriched via the opt-in BYOK Auto.dev Global VIN Lookup plugin.
+    AutoDev,
 }
 
 impl VinDecodeSource {
@@ -142,6 +144,7 @@ impl VinDecodeSource {
         match self {
             Self::OfflineWmi => "offline_wmi",
             Self::NhtsaVpic => "nhtsa_vpic",
+            Self::AutoDev => "auto_dev",
         }
     }
 }
@@ -151,6 +154,8 @@ impl VinDecodeSource {
 pub enum PluginId {
     /// NHTSA vPIC partial-VIN enricher.
     NhtsaVpic,
+    /// BYOK Auto.dev Global VIN enricher.
+    AutoDevVin,
     /// Community OEM DTC pack loader.
     OemDtcPacks,
 }
@@ -161,6 +166,7 @@ impl PluginId {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NhtsaVpic => "nhtsa_vpic",
+            Self::AutoDevVin => "auto-dev-vin",
             Self::OemDtcPacks => "oem_dtc_packs",
         }
     }
@@ -279,6 +285,143 @@ impl VinEnricherPlugin for NhtsaVpicPlugin {
             fuel_type,
             source: VinDecodeSource::NhtsaVpic,
         })
+    }
+}
+
+/// Builds a privacy-safe 17-character masked VIN by normalizing the 11-character
+/// prefix and zeroing the 6-digit serial number so raw serials never leave VEDA.
+#[must_use]
+pub fn masked_17_vin(decoded: &DecodedVin) -> String {
+    let mut prefix: String = decoded
+        .masked_prefix
+        .chars()
+        .take(11)
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '0' })
+        .collect();
+    while prefix.len() < 11 {
+        prefix.push('0');
+    }
+    format!("{prefix}000000")
+}
+
+/// Parses a JSON payload from `https://api.auto.dev/vin/{vin}` into a [`VinEnrichment`].
+#[must_use]
+pub fn parse_auto_dev_vin_response(bytes: &[u8]) -> Option<VinEnrichment> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    if json.get("error").is_some() {
+        return None;
+    }
+    let clean = |field: &str| -> Option<String> {
+        json.get(field)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let model = clean("model").or_else(|| {
+        json.pointer("/vehicle/model")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    });
+    let trim = clean("trim");
+    let engine_desc = format!(
+        "{} {} {}",
+        clean("engine").unwrap_or_default(),
+        clean("style").unwrap_or_default(),
+        trim.as_deref().unwrap_or_default()
+    )
+    .to_ascii_lowercase();
+
+    let aspiration = if engine_desc.contains("twin turbo") || engine_desc.contains("biturbo") {
+        Some("twin_turbo".to_owned())
+    } else if engine_desc.contains("turbo") {
+        Some("turbo".to_owned())
+    } else if engine_desc.contains("supercharg") {
+        Some("supercharged".to_owned())
+    } else if !engine_desc.trim().is_empty() {
+        Some("na".to_owned())
+    } else {
+        None
+    };
+
+    let fuel_type = if engine_desc.contains("diesel") {
+        Some("diesel".to_owned())
+    } else if engine_desc.contains("electric") || engine_desc.contains("bev") {
+        Some("electric".to_owned())
+    } else if engine_desc.contains("hybrid") || engine_desc.contains("phev") {
+        Some("hybrid".to_owned())
+    } else if engine_desc.contains("flex")
+        || engine_desc.contains("ffv")
+        || engine_desc.contains("e85")
+    {
+        Some("flex_fuel".to_owned())
+    } else if !engine_desc.trim().is_empty() {
+        Some("gasoline".to_owned())
+    } else {
+        None
+    };
+
+    if model.is_none() && trim.is_none() && aspiration.is_none() && fuel_type.is_none() {
+        return None;
+    }
+
+    Some(VinEnrichment {
+        model,
+        trim,
+        aspiration,
+        fuel_type,
+        source: VinDecodeSource::AutoDev,
+    })
+}
+
+/// Built-in opt-in BYOK plugin querying the Auto.dev Global VIN Decode API
+/// using only the zero-serial 17-character masked VIN.
+#[derive(Debug)]
+pub struct AutoDevVinPlugin {
+    api_key: String,
+}
+
+impl AutoDevVinPlugin {
+    /// Creates a new Auto.dev VIN enricher with a decrypted or `.env` bearer token.
+    #[must_use]
+    pub fn new(api_key: String) -> Self {
+        Self { api_key }
+    }
+}
+
+impl VinEnricherPlugin for AutoDevVinPlugin {
+    fn id(&self) -> PluginId {
+        PluginId::AutoDevVin
+    }
+
+    fn enrich(&self, decoded: &DecodedVin) -> Option<VinEnrichment> {
+        if env::var(env_keys::APP_ENV)
+            .is_ok_and(|v| v.eq_ignore_ascii_case(env_keys::APP_ENV_TESTING))
+        {
+            return None;
+        }
+        let masked = masked_17_vin(decoded);
+        let url = format!("https://api.auto.dev/vin/{masked}");
+        let auth_header = format!("Authorization: Bearer {}", self.api_key);
+        let output = std::process::Command::new("curl")
+            .args([
+                "-fsS",
+                "--max-time",
+                "3.0",
+                "-H",
+                &auth_header,
+                "-H",
+                "Content-Type: application/json",
+                &url,
+            ])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        parse_auto_dev_vin_response(&output.stdout)
     }
 }
 
@@ -417,6 +560,33 @@ pub fn run_vin_enricher_plugins(
     plugin.enrich(decoded)
 }
 
+/// Runs enabled VIN enrichment plugins asynchronously, checking the BYOK
+/// `auto-dev-vin` plugin first (via encrypted DB secret or `.env`) and falling
+/// back to the zero-key `nhtsa-vpic` plugin when enabled.
+pub async fn run_enabled_vin_enrichers(
+    settings: &AppSettingsView,
+    decoded: &DecodedVin,
+) -> Option<VinEnrichment> {
+    if crate::plugins::is_plugin_enabled("auto-dev-vin")
+        .await
+        .unwrap_or(false)
+        && let Ok(Some(api_key)) =
+            crate::plugins::load_decrypted_plugin_secret("auto-dev-vin", "api_key").await
+        && let Some(enriched) = AutoDevVinPlugin::new(api_key).enrich(decoded)
+    {
+        return Some(enriched);
+    }
+
+    let nhtsa_enabled = settings.plugin_nhtsa_vpic
+        || crate::plugins::is_plugin_enabled("nhtsa-vpic")
+            .await
+            .unwrap_or(false);
+    if nhtsa_enabled {
+        return NhtsaVpicPlugin.enrich(decoded);
+    }
+    None
+}
+
 /// Renders the matte Floating Islands Settings & Plugins page (`GET /settings`).
 ///
 /// # Errors
@@ -470,4 +640,47 @@ pub async fn settings_update(Form(form): Form<SettingsForm>) -> laravel::Result<
     upsert_setting(SettingKey::DefaultMapMode, map_mode.as_str()).await?;
 
     Ok(Redirect::to(web::SETTINGS_SAVED).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_auto_dev_vin_response_extracts_model_trim_aspiration_and_fuel() {
+        let turbo_json = br#"{
+            "vinValid": true,
+            "make": "Example",
+            "model": "Hatch",
+            "trim": "Turbo Sport",
+            "engine": "2.3L I4 Turbocharged Gasoline"
+        }"#;
+        let parsed = parse_auto_dev_vin_response(turbo_json);
+        assert_eq!(
+            parsed,
+            Some(VinEnrichment {
+                model: Some("Hatch".to_owned()),
+                trim: Some("Turbo Sport".to_owned()),
+                aspiration: Some("turbo".to_owned()),
+                fuel_type: Some("gasoline".to_owned()),
+                source: VinDecodeSource::AutoDev,
+            })
+        );
+
+        let err_json = br#"{"status": 401, "error": {"code": "API_KEY_NOT_RECOGNISED"}}"#;
+        assert_eq!(parse_auto_dev_vin_response(err_json), None);
+    }
+
+    #[test]
+    fn masked_17_vin_always_zeroes_check_digit_and_serial_suffix()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Some(decoded) = veda_core::vin::decode_vin("WP0AF2A99KS165242") else {
+            return Err("expected valid VIN decode".into());
+        };
+        let masked = masked_17_vin(&decoded);
+        assert_eq!(masked, "WP0AF2A90KS000000");
+        assert_eq!(masked.len(), 17);
+        assert!(!masked.contains("165242"));
+        Ok(())
+    }
 }
