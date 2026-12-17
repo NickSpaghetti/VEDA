@@ -1192,10 +1192,17 @@ async fn tier2_wasm_ui_plugin_sidebar_panel_action_and_full_page_flow(
         .assert_see("Recalculate Mix");
 
     app.post("/plugins/foobar-e85-blend/panels/e85-blend/action")
-        .form([("__action_id", "recalculate"), ("target_e", "60")])
+        .form([
+            ("__action_id", "recalculate"),
+            ("target_e", "60"),
+            ("tank_gal", "15"),
+            ("pump_gas", "e10"),
+        ])
         .await
         .assert_ok()
-        .assert_see("E50");
+        .assert_see("E60")
+        .assert_see("10.00")
+        .assert_see("5.00");
 
     app.get("/p/foobar-e85-blend/blend-sheet")
         .await
