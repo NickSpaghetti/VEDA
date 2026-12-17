@@ -142,10 +142,18 @@ struct WasiPipeState {
     limits: StoreLimits,
 }
 
+/// Maximum number of WASI iovec entries accepted in a single `fd_read` or `fd_write` call.
+pub const MAX_WASI_IOVS: usize = 1_024;
+
+/// Maximum number of elements allowed in any WASM table.
+pub const MAX_WASM_TABLE_ELEMENTS: u32 = 65_536;
+
 impl WasiPipeState {
     fn new(stdin: Vec<u8>, max_memory_bytes: usize) -> Self {
         let limits = StoreLimitsBuilder::new()
             .memory_size(max_memory_bytes)
+            .memories(1)
+            .table_elements(MAX_WASM_TABLE_ELEMENTS)
             .tables(8)
             .instances(4)
             .build();
@@ -185,7 +193,23 @@ impl ResourceLimiter for WasiPipeState {
         desired: u32,
         maximum: Option<u32>,
     ) -> Result<bool, wasmi::errors::TableError> {
-        self.limits.table_growing(current, desired, maximum)
+        let allowed = self.limits.table_growing(current, desired, maximum)?;
+        if !allowed {
+            self.oom_hit = true;
+        }
+        Ok(allowed)
+    }
+
+    fn instances(&self) -> usize {
+        self.limits.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.limits.memories()
     }
 }
 
@@ -248,6 +272,7 @@ pub fn extract_manifest_from_wasm(wasm_bytes: &[u8]) -> Result<Option<String>, S
         return Err("Input is not a valid WebAssembly binary.".to_owned());
     }
     let mut pos = 8usize;
+    let mut found: Option<String> = None;
     while pos < wasm_bytes.len() {
         let section_id = wasm_bytes[pos];
         pos += 1;
@@ -264,19 +289,61 @@ pub fn extract_manifest_from_wasm(wasm_bytes: &[u8]) -> Result<Option<String>, S
                 && name_end <= end
                 && &wasm_bytes[sec_pos..name_end] == WASM_MANIFEST_SECTION_NAME.as_bytes()
             {
+                if found.is_some() {
+                    return Err(
+                        "WASM binary contains duplicate veda_manifest custom sections.".to_owned(),
+                    );
+                }
                 let text = std::str::from_utf8(&wasm_bytes[name_end..end]).map_err(|_| {
                     "Embedded veda_manifest custom section is not valid UTF-8.".to_owned()
                 })?;
-                return Ok(Some(text.to_owned()));
+                found = Some(text.to_owned());
             }
         }
         pos = end;
     }
-    Ok(None)
+    Ok(found)
+}
+
+fn strip_manifest_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if wasm_bytes.len() < 8 || &wasm_bytes[..4] != b"\0asm" {
+        return Err("Input is not a valid WebAssembly binary.".to_owned());
+    }
+    let mut out = Vec::with_capacity(wasm_bytes.len());
+    out.extend_from_slice(&wasm_bytes[..8]);
+    let mut pos = 8usize;
+    while pos < wasm_bytes.len() {
+        let sec_start = pos;
+        let section_id = wasm_bytes[pos];
+        pos += 1;
+        let section_len = read_uleb128(wasm_bytes, &mut pos)
+            .ok_or_else(|| "Truncated WASM section.".to_owned())?;
+        let end = pos
+            .checked_add(section_len)
+            .filter(|&e| e <= wasm_bytes.len())
+            .ok_or_else(|| "Truncated WASM section payload.".to_owned())?;
+        let mut is_manifest = false;
+        if section_id == 0 {
+            let mut sec_pos = pos;
+            if let Some(name_len) = read_uleb128(wasm_bytes, &mut sec_pos)
+                && let Some(name_end) = sec_pos.checked_add(name_len)
+                && name_end <= end
+                && &wasm_bytes[sec_pos..name_end] == WASM_MANIFEST_SECTION_NAME.as_bytes()
+            {
+                is_manifest = true;
+            }
+        }
+        if !is_manifest {
+            out.extend_from_slice(&wasm_bytes[sec_start..end]);
+        }
+        pos = end;
+    }
+    Ok(out)
 }
 
 /// Embeds a validated `veda-plugin.toml` manifest inside a standard WASM Custom
 /// Section named `"veda_manifest"`, producing a self-contained single-file `.wasm`.
+/// Any previously embedded `"veda_manifest"` section is replaced cleanly.
 ///
 /// # Errors
 ///
@@ -287,6 +354,7 @@ pub fn embed_manifest_in_wasm(wasm_bytes: &[u8], manifest_toml: &str) -> Result<
         return Err("Only tier = \"wasm\" manifests can be packed into a .wasm file.".to_owned());
     }
     validate_wasm_binary(wasm_bytes)?;
+    let cleaned = strip_manifest_sections(wasm_bytes)?;
 
     let name_bytes = WASM_MANIFEST_SECTION_NAME.as_bytes();
     let payload_bytes = manifest_toml.as_bytes();
@@ -295,8 +363,8 @@ pub fn embed_manifest_in_wasm(wasm_bytes: &[u8], manifest_toml: &str) -> Result<
     section_body.extend_from_slice(name_bytes);
     section_body.extend_from_slice(payload_bytes);
 
-    let mut out = Vec::with_capacity(wasm_bytes.len() + section_body.len() + 8);
-    out.extend_from_slice(wasm_bytes);
+    let mut out = Vec::with_capacity(cleaned.len() + section_body.len() + 8);
+    out.extend_from_slice(&cleaned);
     out.push(0x00); // Custom section ID
     push_uleb128(&mut out, section_body.len());
     out.extend_from_slice(&section_body);
@@ -318,7 +386,10 @@ pub fn validate_wasm_binary(wasm_bytes: &[u8]) -> Result<(), String> {
             MAX_WASM_BINARY_BYTES / (1024 * 1024)
         ));
     }
-    let engine = Engine::default();
+    let mut cfg = Config::default();
+    cfg.wasm_multi_memory(false);
+    cfg.enforced_limits(wasmi::EnforcedLimits::strict());
+    let engine = Engine::new(&cfg);
     Module::validate(&engine, wasm_bytes).map_err(|e| format!("Invalid WebAssembly module: {e}"))
 }
 
@@ -362,6 +433,9 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
             let Ok(iovs_cnt) = usize::try_from(iovs_len) else {
                 return WASI_EINVAL;
             };
+            if iovs_cnt > MAX_WASI_IOVS {
+                return WASI_EINVAL;
+            }
             let Ok(nread_off) = usize::try_from(nread_ptr) else {
                 return WASI_EINVAL;
             };
@@ -374,6 +448,9 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
             let (mem_data, state) = mem.data_and_store_mut(&mut caller);
             let mut total_read: u32 = 0;
             for idx in 0..iovs_cnt {
+                if state.stdin_pos >= state.stdin.len() {
+                    break;
+                }
                 let Some(entry_off) = idx.checked_mul(8).and_then(|o| iovs_base.checked_add(o))
                 else {
                     return WASI_EFAULT;
@@ -425,6 +502,9 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
             let Ok(iovs_cnt) = usize::try_from(iovs_len) else {
                 return WASI_EINVAL;
             };
+            if iovs_cnt > MAX_WASI_IOVS {
+                return WASI_EINVAL;
+            }
             let Ok(nwritten_off) = usize::try_from(nwritten_ptr) else {
                 return WASI_EINVAL;
             };
@@ -437,6 +517,14 @@ fn register_wasi_stdio(linker: &mut Linker<WasiPipeState>) -> Result<(), wasmi::
             let (mem_data, state) = mem.data_and_store_mut(&mut caller);
             let mut total_written: u32 = 0;
             for idx in 0..iovs_cnt {
+                let (target_len, cap) = if fd == 1 {
+                    (state.stdout.len(), MAX_WASM_STDOUT_BYTES)
+                } else {
+                    (state.stderr.len(), MAX_WASM_STDERR_BYTES)
+                };
+                if target_len >= cap {
+                    break;
+                }
                 let Some(entry_off) = idx.checked_mul(8).and_then(|o| iovs_base.checked_add(o))
                 else {
                     return WASI_EFAULT;
@@ -623,6 +711,8 @@ pub fn invoke_wasm_plugin(
 
     let mut cfg = Config::default();
     cfg.consume_fuel(true);
+    cfg.wasm_multi_memory(false);
+    cfg.enforced_limits(wasmi::EnforcedLimits::strict());
     let engine = Engine::new(&cfg);
     let module = match Module::new(&engine, wasm_bytes) {
         Ok(m) => m,

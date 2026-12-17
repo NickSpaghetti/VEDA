@@ -49,4 +49,7 @@ fn panel_validator_rejects_bad_action_slugs_and_empty_titles() {
 
     let bad_action = Panel::new("Valid").button("BAD ACTION!", "Click");
     assert!(bad_action.validate().is_err());
+
+    let reserved_name = Panel::new("Valid").input("__state", "Spoofed", "", "");
+    assert!(reserved_name.validate().is_err());
 }

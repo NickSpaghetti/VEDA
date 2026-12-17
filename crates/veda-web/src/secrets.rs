@@ -37,6 +37,8 @@ pub enum SecretError {
     InvalidEncoding,
     /// AEAD authentication failed (wrong `APP_KEY`, tampered ciphertext, or mismatched AAD).
     AuthenticationFailed,
+    /// Production runtime requires a non-default `APP_KEY` before encrypting secrets.
+    InsecureProductionAppKey,
 }
 
 impl fmt::Display for SecretError {
@@ -50,6 +52,10 @@ impl fmt::Display for SecretError {
                     "Failed to decrypt credential (key mismatch or tampered data)."
                 )
             }
+            Self::InsecureProductionAppKey => write!(
+                f,
+                "Set a unique APP_KEY environment variable before storing encrypted secrets in production."
+            ),
         }
     }
 }
@@ -67,6 +73,27 @@ pub struct EncryptedSecret {
     pub key_hint: String,
 }
 
+const ALL_ZERO_APP_KEY: &str = "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+
+fn ensure_safe_app_key() -> Result<(), SecretError> {
+    let is_prod =
+        std::env::var(env_keys::APP_ENV).is_ok_and(|v| v.trim().eq_ignore_ascii_case("production"));
+    if !is_prod {
+        return Ok(());
+    }
+    let key = std::env::var(env_keys::APP_KEY).unwrap_or_default();
+    let trimmed = key.trim();
+    if trimmed.is_empty() || trimmed == ALL_ZERO_APP_KEY || trimmed == DEV_FALLBACK_KEY {
+        return Err(SecretError::InsecureProductionAppKey);
+    }
+    Ok(())
+}
+
+fn scrub_bytes(buf: &mut [u8]) {
+    buf.fill(0);
+    std::hint::black_box(buf);
+}
+
 fn derive_vault_key() -> [u8; 32] {
     let ikm = std::env::var(env_keys::APP_KEY)
         .ok()
@@ -77,6 +104,75 @@ fn derive_vault_key() -> [u8; 32] {
     // 32 bytes is always <= 255 * 32 for SHA-256 HKDF, so expand cannot fail.
     let _ = hk.expand(HKDF_INFO, &mut okm);
     okm
+}
+
+fn hmac_sha256(key: &[u8; 32], message: &[u8]) -> [u8; 32] {
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..32 {
+        ipad[i] ^= key[i];
+        opad[i] ^= key[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(message);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&outer.finalize());
+    scrub_bytes(&mut ipad);
+    scrub_bytes(&mut opad);
+    out
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Signs opaque plugin panel state JSON with an HMAC-SHA256 bound to
+/// `plugin_id` and `target_id` so tampered client form values are rejected.
+#[must_use]
+pub fn sign_panel_state(plugin_id: &str, target_id: &str, state_json: &str) -> String {
+    if state_json.is_empty() || state_json.len() > veda_core::plugin_ui::MAX_PANEL_STATE_BYTES {
+        return String::new();
+    }
+    let mut key = derive_vault_key();
+    let msg = format!("veda-panel-state-v1:{plugin_id}:{target_id}:{state_json}");
+    let tag = hmac_sha256(&key, msg.as_bytes());
+    scrub_bytes(&mut key);
+    format!("{}.{state_json}", encode_hex(&tag))
+}
+
+/// Verifies an HMAC-signed panel state token and returns the parsed JSON value.
+#[must_use]
+pub fn verify_panel_state(
+    plugin_id: &str,
+    target_id: &str,
+    signed_token: &str,
+) -> Option<serde_json::Value> {
+    let (tag_hex, state_json) = signed_token.split_once('.')?;
+    if state_json.is_empty() || state_json.len() > veda_core::plugin_ui::MAX_PANEL_STATE_BYTES {
+        return None;
+    }
+    let provided = decode_hex(tag_hex).ok()?;
+    let mut key = derive_vault_key();
+    let msg = format!("veda-panel-state-v1:{plugin_id}:{target_id}:{state_json}");
+    let expected = hmac_sha256(&key, msg.as_bytes());
+    scrub_bytes(&mut key);
+    if !ct_eq(&provided, &expected) {
+        return None;
+    }
+    serde_json::from_str::<serde_json::Value>(state_json).ok()
 }
 
 fn random_nonce_12() -> [u8; 12] {
@@ -157,8 +253,10 @@ pub fn encrypt_secret(
     if trimmed.is_empty() {
         return Err(SecretError::EmptySecret);
     }
-    let key_bytes = derive_vault_key();
+    ensure_safe_app_key()?;
+    let mut key_bytes = derive_vault_key();
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key_bytes));
+    scrub_bytes(&mut key_bytes);
     let nonce_bytes = random_nonce_12();
     let nonce = Nonce::from_slice(&nonce_bytes);
     let aad = format!("{plugin_id}:{config_key}");
@@ -197,8 +295,9 @@ pub fn decrypt_secret(
     if nonce_vec.len() != 12 {
         return Err(SecretError::InvalidEncoding);
     }
-    let key_bytes = derive_vault_key();
+    let mut key_bytes = derive_vault_key();
     let cipher = ChaCha20Poly1305::new(Key::from_slice(&key_bytes));
+    scrub_bytes(&mut key_bytes);
     let nonce = Nonce::from_slice(&nonce_vec);
     let aad = format!("{plugin_id}:{config_key}");
 
@@ -243,5 +342,19 @@ mod tests {
         );
         assert_eq!(tampered, Err(SecretError::AuthenticationFailed));
         Ok(())
+    }
+
+    #[test]
+    fn signed_panel_state_rejects_tampering_and_cross_plugin_replay() {
+        let token = sign_panel_state("foobar-e85-blend", "e85-blend", r#"{"tank_gal":12.0}"#);
+        assert!(token.contains('.'));
+
+        let ok = verify_panel_state("foobar-e85-blend", "e85-blend", &token);
+        assert_eq!(ok, Some(serde_json::json!({ "tank_gal": 12.0 })));
+
+        let tampered = token.replace("12.0", "99.0");
+        assert!(verify_panel_state("foobar-e85-blend", "e85-blend", &tampered).is_none());
+
+        assert!(verify_panel_state("other-plugin", "e85-blend", &token).is_none());
     }
 }

@@ -25,6 +25,9 @@ pub const MAX_TABLE_ROWS: usize = 100;
 /// Maximum number of characters allowed in any single text field.
 pub const MAX_TEXT_LEN: usize = 2_048;
 
+/// Maximum serialized byte size allowed for opaque panel state.
+pub const MAX_PANEL_STATE_BYTES: usize = 16_384;
+
 /// Semantic visual tone mapped by the VEDA host onto theme tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -423,6 +426,20 @@ impl Panel {
         if self.title.trim().is_empty() || self.title.len() > 120 {
             return Err("Panel title must be 1 to 120 characters.".to_owned());
         }
+        if let Some(sub) = &self.subtitle
+            && sub.len() > 240
+        {
+            return Err("Panel subtitle exceeds 240 characters.".to_owned());
+        }
+        if let Some(state) = &self.state {
+            let state_bytes =
+                serde_json::to_vec(state).map_err(|e| format!("Invalid panel state JSON: {e}"))?;
+            if state_bytes.len() > MAX_PANEL_STATE_BYTES {
+                return Err(format!(
+                    "Panel state exceeds maximum size of {MAX_PANEL_STATE_BYTES} bytes."
+                ));
+            }
+        }
         if self.blocks.len() > MAX_UI_BLOCKS {
             return Err(format!(
                 "Panel contains {} blocks, exceeding limit of {MAX_UI_BLOCKS}.",
@@ -492,10 +509,15 @@ impl Panel {
 fn is_valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 64
+        && !s.starts_with("__")
         && s.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "validates all UiBlock variants and field length bounds"
+)]
 fn validate_block(block: &UiBlock) -> Result<(), String> {
     match block {
         UiBlock::Heading { text } | UiBlock::Text { text } | UiBlock::CodeBlock { text } => {
@@ -517,10 +539,30 @@ fn validate_block(block: &UiBlock) -> Result<(), String> {
             if entries.len() > MAX_TABLE_ROWS {
                 return Err("UI key-value list exceeds maximum row count.".to_owned());
             }
+            for e in entries {
+                if e.key.len() > 120 || e.value.len() > 512 {
+                    return Err("UI key-value entry exceeds maximum length.".to_owned());
+                }
+            }
         }
         UiBlock::Table { headers, rows } => {
             if headers.len() > 12 || rows.len() > MAX_TABLE_ROWS {
                 return Err("UI table exceeds maximum dimensions.".to_owned());
+            }
+            for h in headers {
+                if h.len() > 64 {
+                    return Err("UI table header exceeds maximum length.".to_owned());
+                }
+            }
+            for row in rows {
+                if row.len() > 12 {
+                    return Err("UI table row exceeds maximum column count.".to_owned());
+                }
+                for cell in row {
+                    if cell.len() > 256 {
+                        return Err("UI table cell exceeds maximum length.".to_owned());
+                    }
+                }
             }
         }
         UiBlock::Button {
@@ -533,14 +575,49 @@ fn validate_block(block: &UiBlock) -> Result<(), String> {
                 return Err("UI button label must be 1 to 80 characters.".to_owned());
             }
         }
-        UiBlock::Toggle { name, label, .. }
-        | UiBlock::Input { name, label, .. }
-        | UiBlock::Select { name, label, .. } => {
+        UiBlock::Toggle { name, label, .. } => {
             if !is_valid_slug(name) {
                 return Err(format!("Invalid UI control name '{name}'."));
             }
             if label.trim().is_empty() || label.len() > 120 {
                 return Err("UI control label must be 1 to 120 characters.".to_owned());
+            }
+        }
+        UiBlock::Input {
+            name,
+            label,
+            placeholder,
+            value,
+        } => {
+            if !is_valid_slug(name) {
+                return Err(format!("Invalid UI control name '{name}'."));
+            }
+            if label.trim().is_empty() || label.len() > 120 {
+                return Err("UI control label must be 1 to 120 characters.".to_owned());
+            }
+            if placeholder.len() > 120 || value.len() > 512 {
+                return Err("UI input placeholder or value exceeds maximum length.".to_owned());
+            }
+        }
+        UiBlock::Select {
+            name,
+            label,
+            options,
+            selected,
+        } => {
+            if !is_valid_slug(name) {
+                return Err(format!("Invalid UI control name '{name}'."));
+            }
+            if label.trim().is_empty() || label.len() > 120 {
+                return Err("UI control label must be 1 to 120 characters.".to_owned());
+            }
+            if options.len() > 64 || selected.len() > 64 {
+                return Err("UI select options exceed maximum bounds.".to_owned());
+            }
+            for opt in options {
+                if opt.value.len() > 64 || opt.label.len() > 120 {
+                    return Err("UI select option exceeds maximum length.".to_owned());
+                }
             }
         }
         UiBlock::Divider => {}

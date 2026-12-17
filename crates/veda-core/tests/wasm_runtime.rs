@@ -195,3 +195,57 @@ fn infinite_loop_traps_on_cpu_fuel_and_excess_memory_traps_on_oom() {
     );
     assert_eq!(oom_report.status, WasmStatus::OomTrapped);
 }
+
+#[test]
+fn multi_memory_oversized_table_and_repack_manifest_are_hardened() {
+    // 1. Multi-memory module declaring 2 memories is rejected at validation time.
+    let mut multi_mem = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    // Memory section (id=5): count=2, mem0 min=1, mem1 min=1
+    multi_mem.extend_from_slice(&[0x05, 0x05, 0x02, 0x00, 0x01, 0x00, 0x01]);
+    assert!(veda_core::wasm_runtime::validate_wasm_binary(&multi_mem).is_err());
+
+    // 2. Oversized table (100_000 funcref elements > 65_536 cap) traps cleanly on instantiation.
+    let mut big_table = vec![0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    // Table section (id=4): count=1, funcref (0x70), limits min=100_000 (ULEB128: a0 8d 06)
+    big_table.extend_from_slice(&[0x04, 0x06, 0x01, 0x70, 0x00, 0xa0, 0x8d, 0x06]);
+    let table_report = invoke_wasm_plugin(
+        &big_table,
+        "render_panel",
+        &serde_json::json!({}),
+        WasmLimits::default(),
+    );
+    assert_ne!(table_report.status, WasmStatus::Ok);
+
+    // 3. Re-packing a WASM module replaces an existing veda_manifest custom section cleanly.
+    let base_wasm = build_infinite_loop_module();
+    let m1 = r#"
+id = "repack-test"
+name = "Repack V1"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web"]
+description = "First version."
+"#;
+    let m2 = r#"
+id = "repack-test"
+name = "Repack V2"
+version = "2.0.0"
+tier = "wasm"
+targets = ["web"]
+description = "Second version."
+"#;
+    let packed1 = veda_core::wasm_runtime::embed_manifest_in_wasm(&base_wasm, m1);
+    assert!(packed1.is_ok());
+    if let Ok(p1) = packed1 {
+        let packed2 = veda_core::wasm_runtime::embed_manifest_in_wasm(&p1, m2);
+        assert!(packed2.is_ok());
+        if let Ok(p2) = packed2 {
+            let extracted = veda_core::wasm_runtime::extract_manifest_from_wasm(&p2);
+            assert!(extracted.is_ok());
+            if let Ok(Some(text)) = extracted {
+                assert!(text.contains("Repack V2"));
+                assert!(!text.contains("Repack V1"));
+            }
+        }
+    }
+}
