@@ -1,0 +1,15 @@
+{% if pages | length > 0 %}
+<div class="veda-nav-section-label">Plugins</div>
+{% for page in pages %}
+<a class="veda-nav-link" href="{{ page.href }}" data-nav-match="{{ page.href }}" title="{{ page.title }} ({{ page.plugin_name }})">
+  {% if page.icon == "fuel" %}
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10V6a2 2 0 0 1 2-2h6l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z"/><path d="M9 4V2h4v2"/><path d="M9 12h6M9 16h6"/></svg>
+  {% elif page.icon == "activity" %}
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+  {% else %}
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+  {% endif %}
+  <span class="veda-nav-label">{{ page.title }}</span>
+</a>
+{% endfor %}
+{% endif %}

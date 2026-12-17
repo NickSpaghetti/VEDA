@@ -1,0 +1,24 @@
+id = "foobar-e85-blend"
+name = "FooBar E85 Blend Advisor"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "tui"]
+description = "Example Tier-2 WASM UI plugin adding an E85 ethanol blend sidebar panel and full page using the fluent veda_core::plugin_ui::Panel builder."
+
+[capabilities]
+reads_masked_vin = false
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 2
+
+[[ui_panels]]
+id = "e85-blend"
+title = "E85 Blend"
+icon = "fuel"
+scope = "global"
+subscribes_to_cursor = false
+
+[[ui_pages]]
+slug = "blend-sheet"
+title = "E85 Blend Sheet"
+icon = "fuel"

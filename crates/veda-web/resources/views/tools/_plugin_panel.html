@@ -1,0 +1,85 @@
+<form
+  class="tool-pane veda-plugin-form"
+  hx-post="{{ action_url }}"
+  hx-target="this"
+  hx-swap="outerHTML"
+>
+  {% if state_json %}
+  <input type="hidden" name="__state" value="{{ state_json }}">
+  {% endif %}
+  {% if panel.subtitle %}
+  <div class="tool-card-body">{{ panel.subtitle }}</div>
+  {% endif %}
+  {% for block in panel.blocks %}
+    {% if block.kind == "heading" %}
+      <div class="tool-card-title" style="margin-top:4px;">{{ block.text }}</div>
+    {% elif block.kind == "text" %}
+      <p class="tool-card-body">{{ block.text }}</p>
+    {% elif block.kind == "stat" %}
+      <div class="tool-card">
+        <div class="tool-card-head">
+          <span class="tool-label" style="margin:0;">{{ block.label }}</span>
+          <span class="tool-badge">{{ block.tone }}</span>
+        </div>
+        <div class="mono" style="font-size:1.05rem;font-weight:700;color:{% if block.tone == 'success' %}var(--c-lam){% elif block.tone == 'danger' %}#ff453a{% else %}var(--accent){% endif %};">{{ block.value }}</div>
+      </div>
+    {% elif block.kind == "badge" %}
+      <div><span class="tool-badge">{{ block.label }}</span></div>
+    {% elif block.kind == "key_value_list" %}
+      <div class="tool-card">
+        {% for entry in block.entries %}
+        <div class="tool-card-head">
+          <span class="tool-label" style="margin:0;">{{ entry.key }}</span>
+          <span class="mono" style="font-size:0.8rem;color:var(--text);">{{ entry.value }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    {% elif block.kind == "table" %}
+      <div class="tool-card" style="overflow-x:auto;">
+        <table style="margin:0;">
+          <thead>
+            <tr>
+              {% for h in block.headers %}
+              <th>{{ h }}</th>
+              {% endfor %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in block.rows %}
+            <tr>
+              {% for cell in row %}
+              <td class="mono" style="font-size:0.78rem;">{{ cell }}</td>
+              {% endfor %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif block.kind == "code_block" %}
+      <pre class="tool-card mono" style="margin:0;font-size:0.76rem;overflow-x:auto;white-space:pre-wrap;">{{ block.text }}</pre>
+    {% elif block.kind == "divider" %}
+      <div style="height:1px;background:var(--wash);margin:2px 0;"></div>
+    {% elif block.kind == "toggle" %}
+      <label class="tool-card" style="flex-direction:row;align-items:center;justify-content:space-between;cursor:pointer;margin:0;">
+        <span style="font-size:0.8rem;color:var(--text);">{{ block.label }}</span>
+        <input type="checkbox" name="{{ block.name }}" value="1" {% if block.checked %}checked{% endif %} style="width:auto;margin:0;">
+      </label>
+    {% elif block.kind == "input" %}
+      <div class="tool-calc-row">
+        <label class="tool-label">{{ block.label }}</label>
+        <input type="text" name="{{ block.name }}" value="{{ block.value }}" placeholder="{{ block.placeholder }}" class="mono tool-input">
+      </div>
+    {% elif block.kind == "select" %}
+      <div class="tool-calc-row">
+        <label class="tool-label">{{ block.label }}</label>
+        <select name="{{ block.name }}" class="tool-input">
+          {% for opt in block.options %}
+          <option value="{{ opt.value }}" {% if opt.value == block.selected %}selected{% endif %}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    {% elif block.kind == "button" %}
+      <button type="submit" name="__action_id" value="{{ block.action_id }}" class="btn" style="width:100%;">{{ block.label }}</button>
+    {% endif %}
+  {% endfor %}
+</form>
