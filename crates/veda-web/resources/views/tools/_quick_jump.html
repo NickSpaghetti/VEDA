@@ -1,0 +1,19 @@
+<div class="cmdk-results">
+  {% if items | length == 0 %}
+  <div class="tool-empty">No matching pages, sessions, or vehicles.</div>
+  {% else %}
+  {% for item in items %}
+  <a
+    class="cmdk-item"
+    href="{{ item.href }}"
+    onclick="window.vedaShell && window.vedaShell.closeCmdk()"
+  >
+    <div class="cmdk-item-main">
+      <span class="cmdk-item-label">{{ item.label }}</span>
+      <span class="cmdk-item-sub">{{ item.subtitle }}</span>
+    </div>
+    <span class="tool-badge">{{ item.kind }}</span>
+  </a>
+  {% endfor %}
+  {% endif %}
+</div>

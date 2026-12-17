@@ -137,6 +137,62 @@ pub struct PluginCapabilities {
     pub max_memory_mb: Option<u16>,
 }
 
+/// Scope determining where a plugin's Right Tool Rail panel is available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginPanelScope {
+    /// Available on every page in VEDA.
+    #[default]
+    Global,
+    /// Available only inside the Session Workbench and bound to the active recording.
+    Session,
+}
+
+impl PluginPanelScope {
+    /// Canonical lowercase scope string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Session => "session",
+        }
+    }
+}
+
+/// Declarative Right Tool Rail panel registered by a built-in or Tier-2 WASM plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPanelSpec {
+    /// Unique lowercase panel slug within this plugin.
+    pub id: String,
+    /// Display title shown in the drawer header and icon tooltip.
+    pub title: String,
+    /// Built-in VEDA icon key such as `search`, `calculator`, `activity`, `wrench`, or `plug`.
+    #[serde(default = "default_panel_icon")]
+    pub icon: String,
+    /// Whether this panel is global or bound to a diagnostic session.
+    #[serde(default)]
+    pub scope: PluginPanelScope,
+    /// When true, session panels receive debounced chart cursor updates.
+    #[serde(default)]
+    pub subscribes_to_cursor: bool,
+}
+
+fn default_panel_icon() -> String {
+    "plug".to_owned()
+}
+
+/// Declarative full-page route registered by a plugin in the Left Navigation Sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginPageSpec {
+    /// Unique lowercase URL slug within this plugin.
+    pub slug: String,
+    /// Display title shown in the Left Navigation Sidebar.
+    pub title: String,
+    /// Built-in VEDA icon key.
+    #[serde(default = "default_panel_icon")]
+    pub icon: String,
+}
+
 /// Unified manifest shared by built-in plugins, Tier-1 Data Packs, and Tier-2 WASM plugins.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
@@ -158,6 +214,15 @@ pub struct PluginManifest {
     /// Typed configuration fields auto-rendered in `/settings`.
     #[serde(default)]
     pub config_fields: Vec<ConfigFieldSpec>,
+    /// Optional Right Tool Rail panels contributed by this plugin.
+    #[serde(default)]
+    pub ui_panels: Vec<PluginPanelSpec>,
+    /// Optional full pages contributed to the Left Navigation Sidebar.
+    #[serde(default)]
+    pub ui_pages: Vec<PluginPageSpec>,
+    /// Whether first-party built-ins seed as enabled on first boot.
+    #[serde(default)]
+    pub default_enabled: bool,
 }
 
 impl PluginManifest {
@@ -252,6 +317,40 @@ impl PluginManifest {
                 ));
             }
         }
+        for p in &self.ui_panels {
+            if p.id.is_empty()
+                || p.id.len() > 48
+                || !p
+                    .id
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+            {
+                return Err(format!(
+                    "UI panel ID '{}' must be 1 to 48 lowercase ASCII slug characters.",
+                    p.id
+                ));
+            }
+            if p.title.trim().is_empty() || p.title.len() > 64 {
+                return Err(format!("UI panel '{}' must have a title.", p.id));
+            }
+        }
+        for page in &self.ui_pages {
+            if page.slug.is_empty()
+                || page.slug.len() > 48
+                || !page
+                    .slug
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+            {
+                return Err(format!(
+                    "UI page slug '{}' must be 1 to 48 lowercase ASCII slug characters.",
+                    page.slug
+                ));
+            }
+            if page.title.trim().is_empty() || page.title.len() > 64 {
+                return Err(format!("UI page '{}' must have a title.", page.slug));
+            }
+        }
         Ok(())
     }
 }
@@ -271,8 +370,60 @@ pub fn parse_manifest_toml(raw: &str) -> Result<PluginManifest, String> {
 /// Returns VEDA's first-party built-in plugin manifests, dogfooding the exact
 /// same [`PluginManifest`] schema as external BYOP packs and WASM plugins.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative catalog of first-party built-in plugin manifests"
+)]
 pub fn builtin_plugin_manifests() -> Vec<PluginManifest> {
     vec![
+        PluginManifest {
+            id: "dtc-lookup".to_owned(),
+            name: "DTC Lookup Sidebar Tool".to_owned(),
+            version: "1.0.0".to_owned(),
+            tier: PluginTier::Builtin,
+            targets: vec![PluginTarget::Web, PluginTarget::Tui],
+            description: "First-party sidebar tool for instant search across generic OBD-II and installed OEM Data Pack trouble codes.".to_owned(),
+            capabilities: PluginCapabilities {
+                reads_masked_vin: false,
+                reads_session_telemetry: false,
+                allowed_http_hosts: Vec::new(),
+                max_memory_mb: Some(1),
+            },
+            config_fields: Vec::new(),
+            ui_panels: vec![PluginPanelSpec {
+                id: "dtc-lookup".to_owned(),
+                title: "DTC Lookup".to_owned(),
+                icon: "search".to_owned(),
+                scope: PluginPanelScope::Global,
+                subscribes_to_cursor: false,
+            }],
+            ui_pages: Vec::new(),
+            default_enabled: true,
+        },
+        PluginManifest {
+            id: "unit-calculators".to_owned(),
+            name: "Automotive Unit Calculators".to_owned(),
+            version: "1.0.0".to_owned(),
+            tier: PluginTier::Builtin,
+            targets: vec![PluginTarget::Web, PluginTarget::Tui],
+            description: "First-party sidebar tool for instant Lambda to Air-Fuel Ratio, manifold pressure kPa to PSI and vacuum, and temperature conversions.".to_owned(),
+            capabilities: PluginCapabilities {
+                reads_masked_vin: false,
+                reads_session_telemetry: false,
+                allowed_http_hosts: Vec::new(),
+                max_memory_mb: Some(1),
+            },
+            config_fields: Vec::new(),
+            ui_panels: vec![PluginPanelSpec {
+                id: "calculators".to_owned(),
+                title: "Unit Calculators".to_owned(),
+                icon: "calculator".to_owned(),
+                scope: PluginPanelScope::Global,
+                subscribes_to_cursor: false,
+            }],
+            ui_pages: Vec::new(),
+            default_enabled: true,
+        },
         PluginManifest {
             id: "nhtsa-vpic".to_owned(),
             name: "NHTSA vPIC VIN Enricher".to_owned(),
@@ -287,6 +438,9 @@ pub fn builtin_plugin_manifests() -> Vec<PluginManifest> {
                 max_memory_mb: Some(4),
             },
             config_fields: Vec::new(),
+            ui_panels: Vec::new(),
+            ui_pages: Vec::new(),
+            default_enabled: false,
         },
         PluginManifest {
             id: "auto-dev-vin".to_owned(),
@@ -309,6 +463,9 @@ pub fn builtin_plugin_manifests() -> Vec<PluginManifest> {
                 required: true,
                 default_value: None,
             }],
+            ui_panels: Vec::new(),
+            ui_pages: Vec::new(),
+            default_enabled: false,
         },
         PluginManifest {
             id: "oem-dtc-packs".to_owned(),
@@ -329,6 +486,9 @@ pub fn builtin_plugin_manifests() -> Vec<PluginManifest> {
                 max_memory_mb: Some(1),
             },
             config_fields: Vec::new(),
+            ui_panels: Vec::new(),
+            ui_pages: Vec::new(),
+            default_enabled: false,
         },
     ]
 }

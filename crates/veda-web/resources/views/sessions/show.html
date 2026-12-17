@@ -2,18 +2,22 @@
 {% block title %}{{ session.title }}{% endblock %}
 {% block head_extra %}
 <link rel="stylesheet" href="/assets/uplot.min.css">
-<script src="/assets/htmx.min.js" defer></script>
 <script src="/assets/uplot.min.js" defer></script>
 <style>
   .wb-app {
     display: grid;
-    grid-template-rows: 46px minmax(0, 1fr) 24px;
-    height: 100vh;
+    grid-template-rows: 42px minmax(0, 1fr) 24px;
+    height: 100%;
+    flex: 1;
+    min-height: 0;
     overflow: hidden;
     background: var(--canvas);
     color: var(--text);
-    padding: 0 10px 6px;
+    padding: 0;
     gap: 8px;
+  }
+  .u-over {
+    touch-action: pan-y;
   }
   .wb-toolbar {
     display: grid;
@@ -813,7 +817,8 @@
 </style>
 {% endblock %}
 
-{% block shell %}
+{% block main_class %}is-workbench{% endblock %}
+{% block main_content %}
 <div
   class="wb-app"
   id="veda-workbench"
@@ -826,12 +831,6 @@
   <div id="wb-live-announcer" class="wb-sr-only" aria-live="polite"></div>
   <header class="wb-toolbar no-print">
     <div class="wb-toolbar-left">
-      <a class="brand" href="/">
-        <span class="brand-mark">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
-        </span>
-        VEDA
-      </a>
       <div class="wb-meta-line mono">
         <span class="wb-meta-file">{{ session.original_filename }}</span>
         <span>{{ session.frame_count }} frames</span>
@@ -883,7 +882,6 @@
           <button type="button" onclick="window.print()">Print Report</button>
         </div>
       </details>
-      <button type="button" class="wb-itab" onclick="toggleTheme()">Theme</button>
       {% if report_meta %}
       <button type="button" class="wb-copy-btn" id="wb-copy-link" onclick="window.vedaWorkbench && window.vedaWorkbench.copyShareLink(this)">Copy link</button>
       {% endif %}
@@ -2534,10 +2532,18 @@
 
   window.addEventListener("veda:theme-changed", () => renderAll());
   let resizeTimer = null;
-  window.addEventListener("resize", () => {
+  function scheduleChartReflow() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => renderAll(), 120);
-  });
+  }
+  window.addEventListener("resize", scheduleChartReflow);
+  window.addEventListener("veda:layout-changed", scheduleChartReflow);
+  if (typeof ResizeObserver !== "undefined") {
+    const lanesEl = document.getElementById("wb-lanes");
+    if (lanesEl) {
+      new ResizeObserver(scheduleChartReflow).observe(lanesEl);
+    }
+  }
   function escapeHtml(text) {
     return String(text || "")
       .replace(/&/g, "&amp;")

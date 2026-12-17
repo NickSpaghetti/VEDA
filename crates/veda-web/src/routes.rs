@@ -27,6 +27,14 @@ pub mod views {
     pub const SETTINGS_INDEX: &str = "veda::settings.index";
     /// Diagnostic sensor and pattern glossary guide page.
     pub const GUIDE_INDEX: &str = "veda::guide.index";
+    /// Right tool rail dynamic buttons fragment.
+    pub const TOOLS_RAIL: &str = "veda::tools._rail";
+    /// Right tool rail native DTC Lookup panel fragment.
+    pub const TOOLS_DTC_LOOKUP: &str = "veda::tools._dtc_lookup";
+    /// Right tool rail native automotive unit calculators fragment.
+    pub const TOOLS_CALCULATORS: &str = "veda::tools._calculators";
+    /// Command palette Quick Jump dialog results fragment.
+    pub const TOOLS_QUICK_JUMP: &str = "veda::tools._quick_jump";
 }
 
 /// Process environment variable keys read by `veda-web`.
@@ -131,6 +139,14 @@ pub mod web {
     pub const GUIDE: &str = "/guide";
     /// Inline sensor glossary JSON lookup route (`GET /guides/sensor?channel=...`).
     pub const GUIDE_SENSOR: &str = "/guides/sensor";
+    /// Right tool rail dynamic buttons route.
+    pub const TOOLS_RAIL: &str = "/tools/rail";
+    /// Right tool rail native DTC Lookup panel route.
+    pub const TOOLS_DTC_LOOKUP: &str = "/tools/dtc-lookup";
+    /// Right tool rail native unit calculators panel route.
+    pub const TOOLS_CALCULATORS: &str = "/tools/calculators";
+    /// Command palette Quick Jump search route.
+    pub const TOOLS_QUICK_JUMP: &str = "/tools/quick-jump";
 
     /// Builds a concrete session detail URL (`/sessions/{id}`).
     #[must_use]

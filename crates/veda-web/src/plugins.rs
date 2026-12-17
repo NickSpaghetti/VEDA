@@ -7,14 +7,15 @@ use laravel::axum::extract::Path as RoutePath;
 use laravel::db::{self, FromRow, Values, col};
 use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode, UploadedFile};
 use laravel::validation::Valid;
+use laravel::view::{View, data, view};
 use serde::Serialize;
 use veda_core::build_profile::VehicleBuildProfile;
 use veda_core::data_pack::{
     DataPack, MAX_DATA_PACK_BYTES, OemDtcPackEntry, data_pack_sha256, parse_data_pack_toml,
 };
 use veda_core::plugin::{
-    DEFAULT_WASM_MAX_MEM_MB, PluginManifest, PluginTier, builtin_plugin_manifests,
-    parse_manifest_toml,
+    DEFAULT_WASM_MAX_MEM_MB, PluginManifest, PluginPanelScope, PluginTier,
+    builtin_plugin_manifests, parse_manifest_toml,
 };
 use veda_core::vin::DecodedVin;
 use veda_core::wasm_runtime::{
@@ -25,6 +26,7 @@ use veda_core::wasm_runtime::{
 use crate::blobs::BlobStore;
 use crate::handlers::{current_timestamp_string, lookup_blob_sha256, upsert_blob_record};
 use crate::public_id;
+use crate::routes::{views, web};
 use crate::schema::{installed_plugins, plugin_config_values};
 use crate::secrets::{decrypt_secret, encrypt_secret};
 use crate::settings::{VinDecodeSource, VinEnrichment, masked_17_vin};
@@ -229,7 +231,7 @@ pub async fn ensure_builtin_plugins_seeded() -> laravel::Result<()> {
                     installed_plugins::MAX_MEMORY_MB,
                     i64::from(m.requested_memory_mb()),
                 )
-                .set(installed_plugins::ENABLED, 0_i64)
+                .set(installed_plugins::ENABLED, i64::from(m.default_enabled))
                 .set(installed_plugins::CREATED_AT, now.clone())
                 .set(installed_plugins::UPDATED_AT, now.clone());
             // Ignore race if two concurrent requests seed simultaneously.
@@ -268,8 +270,111 @@ fn build_capabilities_summary(m: &PluginManifest) -> Vec<String> {
             m.capabilities.allowed_http_hosts.join(", ")
         ));
     }
+    if !m.ui_panels.is_empty() {
+        let names: Vec<&str> = m.ui_panels.iter().map(|p| p.title.as_str()).collect();
+        items.push(format!("Sidebar Panel: {}", names.join(", ")));
+    }
     items.push(format!("Memory cap: {} MiB", m.requested_memory_mb()));
     items
+}
+
+/// View model for one button rendered inside the Right Tool Rail.
+#[derive(Debug, Clone, Serialize)]
+pub struct RailToolButtonView {
+    /// Unique tool ID (`"{plugin_id}:{panel_id}"`).
+    pub tool_id: String,
+    /// Display title for tooltip and drawer header.
+    pub title: String,
+    /// Built-in VEDA icon key.
+    pub icon: String,
+    /// HTMX URL that renders this panel's body.
+    pub url: String,
+    /// Optional provenance badge shown for third-party plugins.
+    pub badge: String,
+    /// Optional quiet subtitle shown in the drawer header.
+    pub meta: String,
+    /// Whether this panel comes from a third-party plugin rather than a built-in.
+    pub is_third_party: bool,
+}
+
+fn builtin_panel_url(plugin_id: &str, panel_id: &str) -> Option<&'static str> {
+    match (plugin_id, panel_id) {
+        ("dtc-lookup", "dtc-lookup") => Some(web::TOOLS_DTC_LOOKUP),
+        ("unit-calculators", "calculators") => Some(web::TOOLS_CALCULATORS),
+        _ => None,
+    }
+}
+
+/// Renders the dynamic Right Tool Rail buttons from enabled built-in and
+/// installed plugins that declare `[[ui_panels]]`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+pub async fn tools_rail_fragment() -> laravel::Result<View> {
+    ensure_builtin_plugins_seeded().await?;
+
+    let rows = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .order_by(col(installed_plugins::ID).asc())
+        .get::<InstalledPluginRow>()
+        .await?;
+
+    let mut native_global: Vec<RailToolButtonView> = Vec::new();
+    let mut plugin_global: Vec<RailToolButtonView> = Vec::new();
+
+    for r in rows {
+        let enabled = env_plugin_enabled_override(&r.plugin_id).unwrap_or(r.enabled != 0);
+        if !enabled {
+            continue;
+        }
+        let Some(manifest) = find_manifest(&r.plugin_id) else {
+            continue;
+        };
+        for panel in &manifest.ui_panels {
+            if panel.scope != PluginPanelScope::Global {
+                continue;
+            }
+            let Some(url) = builtin_panel_url(&manifest.id, &panel.id) else {
+                continue;
+            };
+            let is_third_party = manifest.tier != PluginTier::Builtin;
+            let btn = RailToolButtonView {
+                tool_id: format!("{}:{}", manifest.id, panel.id),
+                title: panel.title.clone(),
+                icon: panel.icon.clone(),
+                url: url.to_owned(),
+                badge: if is_third_party {
+                    manifest.tier.label().to_owned()
+                } else {
+                    String::new()
+                },
+                meta: format!("{} v{}", manifest.id, manifest.version),
+                is_third_party,
+            };
+            if is_third_party {
+                plugin_global.push(btn);
+            } else {
+                native_global.push(btn);
+            }
+        }
+    }
+
+    Ok(view(
+        views::TOOLS_RAIL,
+        data! {
+            native_global => native_global,
+            plugin_global => plugin_global
+        },
+    ))
 }
 
 /// Loads all plugin dashboard cards for rendering inside `/settings`.

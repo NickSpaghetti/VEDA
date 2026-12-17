@@ -1087,3 +1087,64 @@ async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn unified_sidebar_shell_and_right_tool_rail_endpoints(
+    app: Application,
+) -> laravel::Result<()> {
+    app.get(web::HOME)
+        .await
+        .assert_ok()
+        .assert_see("veda-shell")
+        .assert_see("veda-left-nav")
+        .assert_see("veda-tool-rail")
+        .assert_see("veda-cmdk");
+
+    app.get("/tools/dtc-lookup?q=P0171")
+        .await
+        .assert_ok()
+        .assert_see("P0171");
+
+    app.get(web::TOOLS_CALCULATORS)
+        .await
+        .assert_ok()
+        .assert_see("Lambda and Air-Fuel Ratio")
+        .assert_see("Manifold Pressure");
+
+    app.get("/tools/quick-jump?q=Vehicles")
+        .await
+        .assert_ok()
+        .assert_see("/vehicles")
+        .assert_see("Vehicles");
+
+    // Both sidebar tools are dogfooded Built-in plugins: enabled by default and toggleable in Settings.
+    app.get(web::TOOLS_RAIL)
+        .await
+        .assert_ok()
+        .assert_see("DTC Lookup")
+        .assert_see("Unit Calculators");
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("DTC Lookup Sidebar Tool")
+        .assert_see("Automotive Unit Calculators");
+
+    app.post("/settings/plugins/unit-calculators/toggle")
+        .await
+        .assert_redirect();
+
+    let rail_after_disable = app.get(web::TOOLS_RAIL).await.assert_ok().text();
+    assert!(rail_after_disable.contains("DTC Lookup"));
+    assert!(!rail_after_disable.contains("Unit Calculators"));
+
+    app.post("/settings/plugins/unit-calculators/toggle")
+        .await
+        .assert_redirect();
+    app.get(web::TOOLS_RAIL)
+        .await
+        .assert_ok()
+        .assert_see("Unit Calculators");
+
+    Ok(())
+}
