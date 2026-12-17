@@ -290,6 +290,35 @@ fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
     assert_eq!(wasm_doc["valid"], true);
     assert_eq!(wasm_doc["tier"], "wasm");
 
+    // 3. Benchmark the committed FooBar Motors example WASM plugin.
+    let example_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins")
+        .join("foobar-vin-enricher")
+        .join("foobar-vin-enricher.wasm");
+    let bench = Command::new(veda_bin())
+        .args([
+            "plugin",
+            "bench",
+            example_wasm.to_str().unwrap_or(""),
+            "--hook",
+            "vin_enrich",
+            "--input",
+            r#"{"wmi":"FB1"}"#,
+        ])
+        .output()?;
+    assert!(
+        bench.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&bench.stderr)
+    );
+    let bench_doc: serde_json::Value = serde_json::from_slice(&bench.stdout)?;
+    assert_eq!(bench_doc["status"], "ok");
+    assert_eq!(bench_doc["fits_default_cap"], true);
+    assert_eq!(bench_doc["output"]["model"], "Baz 2.0T");
+
     let _ = fs::remove_dir_all(&tmp_dir);
     Ok(())
 }

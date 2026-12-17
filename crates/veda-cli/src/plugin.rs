@@ -10,7 +10,8 @@ use std::process::ExitCode;
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use veda_core::data_pack::{data_pack_sha256, parse_data_pack_toml};
-use veda_core::plugin::parse_manifest_toml;
+use veda_core::plugin::{DEFAULT_WASM_MAX_MEM_MB, parse_manifest_toml};
+use veda_core::wasm_runtime::{DEFAULT_WASM_FUEL_BUDGET, WasmLimits, invoke_wasm_plugin};
 
 /// Starter template tier for `veda plugin init`.
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -39,6 +40,23 @@ pub enum PluginAction {
     Verify {
         /// Path to the `.toml` Data Pack or `veda-plugin.toml` manifest file.
         path: PathBuf,
+    },
+    /// Profile a Tier-2 `.wasm` plugin's peak memory, CPU fuel, and latency.
+    Bench {
+        /// Path to the compiled `.wasm` plugin binary.
+        wasm: PathBuf,
+        /// Hook name to invoke (for example `vin_enrich` or `analyze_session`).
+        #[arg(long, default_value = "vin_enrich")]
+        hook: String,
+        /// Inline JSON payload or `@path/to/input.json` (defaults to `{}`).
+        #[arg(long, default_value = "{}")]
+        input: String,
+        /// Linear memory limit in MiB for the benchmark run.
+        #[arg(long, default_value_t = DEFAULT_WASM_MAX_MEM_MB)]
+        max_mem_mb: u16,
+        /// CPU fuel budget in WASM instructions.
+        #[arg(long, default_value_t = DEFAULT_WASM_FUEL_BUDGET)]
+        fuel: u64,
     },
 }
 
@@ -182,7 +200,47 @@ pub fn run_plugin(action: PluginAction) -> ExitCode {
     match action {
         PluginAction::Init { id, tier, output } => run_init(&id, tier, output.as_deref()),
         PluginAction::Verify { path } => run_verify(&path),
+        PluginAction::Bench {
+            wasm,
+            hook,
+            input,
+            max_mem_mb,
+            fuel,
+        } => run_bench(&wasm, &hook, &input, max_mem_mb, fuel),
     }
+}
+
+fn run_bench(wasm: &Path, hook: &str, input: &str, max_mem_mb: u16, fuel: u64) -> ExitCode {
+    let bytes = match fs::read(wasm) {
+        Ok(b) => b,
+        Err(e) => {
+            return emit_err(
+                "io_error",
+                format!("Failed to read {}: {e}", wasm.display()),
+            );
+        }
+    };
+    let input_raw = if let Some(path) = input.strip_prefix('@') {
+        match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => return emit_err("io_error", format!("Failed to read {path}: {e}")),
+        }
+    } else {
+        input.to_owned()
+    };
+    let input_json: serde_json::Value = match serde_json::from_str(&input_raw) {
+        Ok(v) => v,
+        Err(e) => return emit_err("parse_error", format!("Invalid --input JSON: {e}")),
+    };
+    let report = invoke_wasm_plugin(
+        &bytes,
+        hook,
+        &input_json,
+        WasmLimits::from_mb(max_mem_mb, fuel),
+    );
+    let ok = report.status == veda_core::wasm_runtime::WasmStatus::Ok;
+    let code = emit_json(&report);
+    if ok { code } else { ExitCode::FAILURE }
 }
 
 fn run_init(id: &str, tier: InitTier, output: Option<&Path>) -> ExitCode {

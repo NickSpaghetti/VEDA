@@ -39,6 +39,8 @@ pub enum SettingKey {
     DefaultSpecBands,
     /// Default MAP pressure display (`abs` or `gauge`).
     DefaultMapMode,
+    /// Allow 3rd-party WASM plugins to exceed the default 8 MiB memory ceiling.
+    AllowThirdPartyWasmMemOverride,
 }
 
 impl SettingKey {
@@ -53,6 +55,7 @@ impl SettingKey {
             Self::DefaultWindowMode => "default_window_mode",
             Self::DefaultSpecBands => "default_spec_bands",
             Self::DefaultMapMode => "default_map_mode",
+            Self::AllowThirdPartyWasmMemOverride => "allow_third_party_wasm_mem_override",
         }
     }
 }
@@ -433,6 +436,10 @@ struct SettingRow {
 
 /// Persisted settings view model passed to `veda::settings.index`.
 #[derive(Debug, Clone, Serialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "flat Jinja view-model booleans for Settings page checkboxes"
+)]
 pub struct AppSettingsView {
     /// Auto-match / auto-create vehicles from embedded VINs (offline).
     pub auto_vehicle_from_vin: bool,
@@ -446,6 +453,8 @@ pub struct AppSettingsView {
     pub default_spec_bands: bool,
     /// Default MAP display (`abs` or `gauge`).
     pub default_map_mode: MapDisplayMode,
+    /// Allow 3rd-party WASM plugins to request above the default 8 MiB cap.
+    pub allow_third_party_wasm_mem_override: bool,
 }
 
 /// Form payload for `POST /settings`.
@@ -463,6 +472,8 @@ pub struct SettingsForm {
     pub default_spec_bands: Option<String>,
     /// `"abs"` or `"gauge"`.
     pub default_map_mode: Option<String>,
+    /// `"1"` when checked, omitted when unchecked.
+    pub allow_third_party_wasm_mem_override: Option<String>,
 }
 
 const fn encode_bool(value: bool) -> &'static str {
@@ -507,6 +518,9 @@ pub async fn load_settings() -> laravel::Result<AppSettingsView> {
             .get(SettingKey::DefaultMapMode.as_str())
             .and_then(|v| MapDisplayMode::parse(v))
             .unwrap_or_default(),
+        allow_third_party_wasm_mem_override: map
+            .get(SettingKey::AllowThirdPartyWasmMemOverride.as_str())
+            .is_some_and(|v| v == BOOL_TRUE),
     })
 }
 
@@ -567,6 +581,15 @@ pub async fn run_enabled_vin_enrichers(
     settings: &AppSettingsView,
     decoded: &DecodedVin,
 ) -> Option<VinEnrichment> {
+    if let Ok(Some(wasm_enriched)) = crate::plugins::invoke_enabled_wasm_vin_enrichers(
+        decoded,
+        settings.allow_third_party_wasm_mem_override,
+    )
+    .await
+    {
+        return Some(wasm_enriched);
+    }
+
     if crate::plugins::is_plugin_enabled("auto-dev-vin")
         .await
         .unwrap_or(false)
@@ -632,12 +655,21 @@ pub async fn settings_update(Form(form): Form<SettingsForm>) -> laravel::Result<
         .and_then(MapDisplayMode::parse)
         .unwrap_or_default();
 
+    let wasm_mem_override = encode_bool(form_checked(
+        form.allow_third_party_wasm_mem_override.as_deref(),
+    ));
+
     upsert_setting(SettingKey::AutoVehicleFromVin, auto_vin).await?;
     upsert_setting(SettingKey::PluginNhtsaVpic, vpic).await?;
     upsert_setting(SettingKey::DefaultRegister, register.as_str()).await?;
     upsert_setting(SettingKey::DefaultWindowMode, window_mode.as_str()).await?;
     upsert_setting(SettingKey::DefaultSpecBands, spec_bands).await?;
     upsert_setting(SettingKey::DefaultMapMode, map_mode.as_str()).await?;
+    upsert_setting(
+        SettingKey::AllowThirdPartyWasmMemOverride,
+        wasm_mem_override,
+    )
+    .await?;
 
     Ok(Redirect::to(web::SETTINGS_SAVED).into_response())
 }

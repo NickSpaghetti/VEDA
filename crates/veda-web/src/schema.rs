@@ -270,8 +270,10 @@ pub mod installed_plugins {
     pub const SOURCE_URL: &str = "source_url";
     /// Optional SHA-256 digest of the installed pack/WASM binary.
     pub const SHA256: &str = "sha256";
-    /// Optional foreign key to `telemetry_blobs.id` storing a Tier-1 Data Pack.
+    /// Optional foreign key to `telemetry_blobs.id` storing a Tier-1 Data Pack or manifest.
     pub const PACK_BLOB_ID: &str = "pack_blob_id";
+    /// Optional foreign key to `telemetry_blobs.id` storing a Tier-2 `.wasm` binary.
+    pub const WASM_BLOB_ID: &str = "wasm_blob_id";
     /// Requested memory ceiling in MiB.
     pub const MAX_MEMORY_MB: &str = "max_memory_mb";
     /// Enabled flag (`0` or `1`).

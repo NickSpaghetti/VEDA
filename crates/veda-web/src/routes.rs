@@ -119,6 +119,8 @@ pub mod web {
     pub const SETTINGS_PLUGIN_SECRET_CLEAR: &str = "/settings/plugins/{plugin_id}/secret/clear";
     /// Install a Tier-1 declarative TOML Data Pack via multipart upload.
     pub const SETTINGS_PLUGIN_INSTALL_PACK: &str = "/settings/plugins/install-pack";
+    /// Install a Tier-2 sandboxed `.wasm` plugin + manifest via multipart upload.
+    pub const SETTINGS_PLUGIN_INSTALL_WASM: &str = "/settings/plugins/install-wasm";
     /// Uninstall a user-installed BYOP plugin or Data Pack.
     pub const SETTINGS_PLUGIN_UNINSTALL: &str = "/settings/plugins/{plugin_id}/uninstall";
     /// Application settings redirect after save.
