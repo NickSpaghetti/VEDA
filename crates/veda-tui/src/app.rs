@@ -415,6 +415,8 @@ pub struct TuiState {
     pub show_help: bool,
     /// Whether the `i` inline sensor glossary card is visible.
     pub show_sensor_info: bool,
+    /// Optional `(header, body)` overlay populated by `:plugin` or `:plugin-verify`.
+    pub plugin_overlay: Option<(String, String)>,
     /// Whether a quit action was requested.
     pub should_quit: bool,
 
@@ -460,6 +462,7 @@ impl TuiState {
             command_buf: String::new(),
             show_help: false,
             show_sensor_info: false,
+            plugin_overlay: None,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -505,6 +508,7 @@ impl TuiState {
             command_buf: String::new(),
             show_help: false,
             show_sensor_info: false,
+            plugin_overlay: None,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -697,6 +701,7 @@ impl TuiState {
             TuiAction::Escape => {
                 self.show_help = false;
                 self.show_sensor_info = false;
+                self.plugin_overlay = None;
                 self.mode = InputMode::Normal;
                 if self.screen == Screen::Launcher && self.session.is_some() {
                     self.launcher_compare_mode = false;
@@ -1259,6 +1264,14 @@ impl TuiState {
     }
 
     fn execute_ex_command(&mut self, raw_cmd: &str) {
+        if let Some(arg) = raw_cmd.strip_prefix("plugin-verify ") {
+            self.run_plugin_verify_command(arg.trim());
+            return;
+        }
+        if let Some(arg) = raw_cmd.strip_prefix("plugin ") {
+            self.run_plugin_preview_command(arg.trim());
+            return;
+        }
         if let Some(arg) = raw_cmd
             .strip_prefix("compare ")
             .or_else(|| raw_cmd.strip_prefix("cmp "))
@@ -1286,6 +1299,146 @@ impl TuiState {
             "uncompare" | "clear-compare" => self.clear_comparison(),
             "q" | "quit" => self.should_quit = true,
             _ => {}
+        }
+    }
+
+    fn run_plugin_verify_command(&mut self, raw_path: &str) {
+        let expanded = expand_tilde(raw_path);
+        let path = Path::new(&expanded);
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(err) => {
+                self.status_message = Some(sanitize_for_terminal(&format!(
+                    "Plugin verify failed: {err}"
+                )));
+                return;
+            }
+        };
+        let sha256 = veda_core::data_pack::data_pack_sha256(&bytes);
+        let short_sha: String = sha256.chars().take(16).collect();
+        let is_wasm = bytes.starts_with(b"\0asm")
+            || path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"));
+
+        if is_wasm {
+            if let Err(msg) = veda_core::wasm_runtime::validate_wasm_binary(&bytes) {
+                self.status_message = Some(sanitize_for_terminal(&msg));
+                return;
+            }
+            let manifest_text = match veda_core::wasm_runtime::extract_manifest_from_wasm(&bytes) {
+                Ok(Some(t)) => t,
+                Ok(None) => {
+                    self.status_message =
+                        Some("WASM binary has no embedded veda_manifest custom section".to_owned());
+                    return;
+                }
+                Err(msg) => {
+                    self.status_message = Some(sanitize_for_terminal(&msg));
+                    return;
+                }
+            };
+            match veda_core::plugin::parse_manifest_toml(&manifest_text) {
+                Ok(m) => {
+                    let body = format!(
+                        "Valid WASM Plugin\nID: {}\nName: {}\nVersion: {}\nPanels: {} | Pages: {}\nSHA-256: {}...",
+                        m.id,
+                        m.name,
+                        m.version,
+                        m.ui_panels.len(),
+                        m.ui_pages.len(),
+                        short_sha
+                    );
+                    self.status_message = Some(format!("Verified plugin {} v{}", m.id, m.version));
+                    self.plugin_overlay = Some((format!("Plugin Verify: {}", m.id), body));
+                }
+                Err(msg) => self.status_message = Some(sanitize_for_terminal(&msg)),
+            }
+        } else if let Ok(text) = std::str::from_utf8(&bytes) {
+            let res = if text.contains("[manifest]") {
+                veda_core::data_pack::parse_data_pack_toml(text).map(|p| {
+                    (
+                        p.manifest.id,
+                        p.manifest.name,
+                        p.manifest.version,
+                        format!(
+                            "Valid Data Pack\nSpecs: {} | OEM DTCs: {}\nSHA-256: {}...",
+                            p.vehicle_specs.len(),
+                            p.oem_dtcs.len(),
+                            short_sha
+                        ),
+                    )
+                })
+            } else {
+                veda_core::plugin::parse_manifest_toml(text).map(|m| {
+                    (
+                        m.id,
+                        m.name,
+                        m.version,
+                        format!(
+                            "Valid Manifest ({})\nPanels: {} | Pages: {}\nSHA-256: {}...",
+                            m.tier.label(),
+                            m.ui_panels.len(),
+                            m.ui_pages.len(),
+                            short_sha
+                        ),
+                    )
+                })
+            };
+            match res {
+                Ok((id, name, ver, body)) => {
+                    self.status_message = Some(format!("Verified {id} v{ver}"));
+                    self.plugin_overlay = Some((format!("Plugin Verify: {name}"), body));
+                }
+                Err(msg) => self.status_message = Some(sanitize_for_terminal(&msg)),
+            }
+        } else {
+            self.status_message = Some("File must be valid UTF-8 TOML or .wasm".to_owned());
+        }
+    }
+
+    fn run_plugin_preview_command(&mut self, raw_path: &str) {
+        let expanded = expand_tilde(raw_path);
+        let bytes = match std::fs::read(Path::new(&expanded)) {
+            Ok(b) => b,
+            Err(err) => {
+                self.status_message =
+                    Some(sanitize_for_terminal(&format!("Plugin load failed: {err}")));
+                return;
+            }
+        };
+        let report = veda_core::wasm_runtime::invoke_wasm_plugin(
+            &bytes,
+            "render_panel",
+            &serde_json::json!({}),
+            veda_core::wasm_runtime::WasmLimits::default(),
+        );
+        if report.status != veda_core::wasm_runtime::WasmStatus::Ok {
+            let msg = report
+                .error
+                .unwrap_or_else(|| "WASM plugin execution failed".to_owned());
+            self.status_message = Some(sanitize_for_terminal(&msg));
+            return;
+        }
+        let Some(out) = report.output else {
+            self.status_message = Some("Plugin returned no UI output".to_owned());
+            return;
+        };
+        match veda_core::plugin_ui::Panel::from_json_value(out) {
+            Ok(panel) => {
+                let title = panel.title.clone();
+                let body = format!(
+                    "{}\nmetrics: mem={}B fuel={} dur={}ms",
+                    panel.render_plain_text(),
+                    report.peak_memory_bytes,
+                    report.fuel_consumed,
+                    report.duration_ms
+                );
+                self.status_message = Some(format!("Plugin: {title}"));
+                self.plugin_overlay = Some((format!("Plugin: {title}"), body));
+            }
+            Err(msg) => self.status_message = Some(sanitize_for_terminal(&msg)),
         }
     }
 }
@@ -2088,12 +2241,18 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
     }
     widgets.help_modal.visible(state.show_help);
 
-    if state.show_sensor_info {
+    if let Some((ref hdr, ref body)) = state.plugin_overlay {
+        widgets.sensor_info_hdr.set_text(hdr.clone());
+        widgets.sensor_info_body.set_text(body.clone());
+        widgets.sensor_info_modal.visible(true);
+    } else if state.show_sensor_info {
         let (hdr, body) = format_selected_sensor_info(state);
         widgets.sensor_info_hdr.set_text(hdr);
         widgets.sensor_info_body.set_text(body);
+        widgets.sensor_info_modal.visible(true);
+    } else {
+        widgets.sensor_info_modal.visible(false);
     }
-    widgets.sensor_info_modal.visible(state.show_sensor_info);
 }
 
 fn build_sensor_info_modal(app: &App, palette: Palette) -> (View, Text, Text) {

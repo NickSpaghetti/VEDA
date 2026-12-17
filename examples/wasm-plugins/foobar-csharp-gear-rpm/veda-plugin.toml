@@ -1,0 +1,19 @@
+id = "foobar-csharp-gear-rpm"
+name = "FooBar C# Gear Speed Estimator"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "tui"]
+description = "Zero-unsafe C# WASI plugin calculating road speed in MPH and KM/H from engine RPM, gear ratio, final drive, and tire diameter."
+
+[capabilities]
+reads_masked_vin = false
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 16
+
+[[ui_panels]]
+id = "gear-speed"
+title = "Gear Speed"
+icon = "calculator"
+scope = "global"
+subscribes_to_cursor = false

@@ -249,3 +249,78 @@ description = "Second version."
         }
     }
 }
+
+#[test]
+fn polyglot_rust_sdk_and_tinygo_wasm_ui_plugins_execute_cleanly() -> Result<(), std::io::Error> {
+    let examples_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins");
+
+    // 1. Rust veda-plugin-sdk E85 Blend Calculator
+    let rust_wasm = std::fs::read(
+        examples_dir
+            .join("foobar-e85-blend")
+            .join("foobar-e85-blend.wasm"),
+    )?;
+    let rust_report = invoke_wasm_plugin(
+        &rust_wasm,
+        "render_panel",
+        &serde_json::json!({
+            "panel_id": "e85-blend",
+            "values": { "target_e": "60", "tank_gal": "15", "pump_gas": "e10" }
+        }),
+        WasmLimits::default(),
+    );
+    assert_eq!(
+        rust_report.status,
+        WasmStatus::Ok,
+        "rust sdk plugin err={:?} stderr={:?}",
+        rust_report.error,
+        rust_report.stderr
+    );
+    if let Some(out) = rust_report.output {
+        let panel = veda_core::plugin_ui::Panel::from_json_value(out);
+        assert!(panel.is_ok(), "invalid rust panel: {panel:?}");
+        if let Ok(p) = panel {
+            let text = p.render_plain_text();
+            assert!(text.contains("E60"));
+            assert!(text.contains("10.00"));
+        }
+    }
+
+    // 2. Zero-unsafe TinyGo Injector Duty Cycle Calculator
+    let go_wasm = std::fs::read(
+        examples_dir
+            .join("foobar-go-injector-duty")
+            .join("foobar-go-injector-duty.wasm"),
+    )?;
+    let go_report = invoke_wasm_plugin(
+        &go_wasm,
+        "render_panel",
+        &serde_json::json!({
+            "panel_id": "injector-duty",
+            "values": { "rpm": "6000", "pw_ms": "16.0" }
+        }),
+        WasmLimits::default(),
+    );
+    assert_eq!(
+        go_report.status,
+        WasmStatus::Ok,
+        "go plugin err={:?} stderr={:?}",
+        go_report.error,
+        go_report.stderr
+    );
+    if let Some(out) = go_report.output {
+        let panel = veda_core::plugin_ui::Panel::from_json_value(out);
+        assert!(panel.is_ok(), "invalid go panel: {panel:?}");
+        if let Ok(p) = panel {
+            let text = p.render_plain_text();
+            assert!(text.contains("80.0%"));
+            assert!(text.contains("20.00 ms"));
+        }
+    }
+
+    Ok(())
+}

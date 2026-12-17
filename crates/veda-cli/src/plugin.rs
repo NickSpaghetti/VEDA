@@ -11,8 +11,10 @@ use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use veda_core::data_pack::{data_pack_sha256, parse_data_pack_toml};
 use veda_core::plugin::{DEFAULT_WASM_MAX_MEM_MB, parse_manifest_toml};
+use veda_core::plugin_ui::Panel;
 use veda_core::wasm_runtime::{
-    DEFAULT_WASM_FUEL_BUDGET, WasmLimits, embed_manifest_in_wasm, invoke_wasm_plugin,
+    DEFAULT_WASM_FUEL_BUDGET, WasmLimits, embed_manifest_in_wasm, extract_manifest_from_wasm,
+    invoke_wasm_plugin, validate_wasm_binary,
 };
 
 /// Starter template tier for `veda plugin init`.
@@ -38,9 +40,9 @@ pub enum PluginAction {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Validate a Data Pack or plugin manifest TOML file and print its SHA-256 digest.
+    /// Validate a Data Pack, plugin manifest TOML, or packed `.wasm` binary and print its SHA-256 digest.
     Verify {
-        /// Path to the `.toml` Data Pack or `veda-plugin.toml` manifest file.
+        /// Path to the `.toml` Data Pack, `veda-plugin.toml` manifest, or packed `.wasm` plugin.
         path: PathBuf,
     },
     /// Embed a `veda-plugin.toml` manifest inside a `.wasm` custom section for single-file upload.
@@ -53,11 +55,11 @@ pub enum PluginAction {
         #[arg(short, long)]
         output: PathBuf,
     },
-    /// Profile a Tier-2 `.wasm` plugin's peak memory, CPU fuel, and latency.
+    /// Profile a Tier-2 `.wasm` plugin's peak memory, CPU fuel, latency, and optional UI preview.
     Bench {
         /// Path to the compiled `.wasm` plugin binary.
         wasm: PathBuf,
-        /// Hook name to invoke (for example `vin_enrich` or `analyze_session`).
+        /// Hook name to invoke (for example `render_panel`, `render_page`, or `vin_enrich`).
         #[arg(long, default_value = "vin_enrich")]
         hook: String,
         /// Inline JSON payload or `@path/to/input.json` (defaults to `{}`).
@@ -69,6 +71,9 @@ pub enum PluginAction {
         /// CPU fuel budget in WASM instructions.
         #[arg(long, default_value_t = DEFAULT_WASM_FUEL_BUDGET)]
         fuel: u64,
+        /// Render a plain-text UI preview when benchmarking `render_panel` or `render_page`.
+        #[arg(long, default_value_t = false)]
+        preview: bool,
     },
 }
 
@@ -89,6 +94,8 @@ struct VerifyOutput<'a> {
     tier: &'a str,
     vehicle_spec_count: usize,
     oem_dtc_count: usize,
+    ui_panel_count: usize,
+    ui_page_count: usize,
     sha256: String,
 }
 
@@ -223,7 +230,8 @@ pub fn run_plugin(action: PluginAction) -> ExitCode {
             input,
             max_mem_mb,
             fuel,
-        } => run_bench(&wasm, &hook, &input, max_mem_mb, fuel),
+            preview,
+        } => run_bench(&wasm, &hook, &input, max_mem_mb, fuel, preview),
     }
 }
 
@@ -274,7 +282,14 @@ fn run_pack(manifest: &Path, wasm: &Path, output: &Path) -> ExitCode {
     })
 }
 
-fn run_bench(wasm: &Path, hook: &str, input: &str, max_mem_mb: u16, fuel: u64) -> ExitCode {
+fn run_bench(
+    wasm: &Path,
+    hook: &str,
+    input: &str,
+    max_mem_mb: u16,
+    fuel: u64,
+    preview: bool,
+) -> ExitCode {
     let bytes = match fs::read(wasm) {
         Ok(b) => b,
         Err(e) => {
@@ -303,6 +318,29 @@ fn run_bench(wasm: &Path, hook: &str, input: &str, max_mem_mb: u16, fuel: u64) -
         WasmLimits::from_mb(max_mem_mb, fuel),
     );
     let ok = report.status == veda_core::wasm_runtime::WasmStatus::Ok;
+    if ok && matches!(hook, "render_panel" | "render_page") {
+        let Some(out) = report.output.clone() else {
+            return emit_err(
+                "validation_error",
+                "UI hook returned no JSON panel output.".to_owned(),
+            );
+        };
+        let panel = match Panel::from_json_value(out) {
+            Ok(p) => p,
+            Err(msg) => return emit_err("validation_error", msg),
+        };
+        if preview {
+            println!("{}", panel.render_plain_text());
+            println!(
+                "metrics: peak_mem={}B fuel={} duration={}ms",
+                report.peak_memory_bytes, report.fuel_consumed, report.duration_ms
+            );
+            if let Some(stderr) = &report.stderr {
+                eprintln!("stderr:\n{stderr}");
+            }
+            return ExitCode::SUCCESS;
+        }
+    }
     let code = emit_json(&report);
     if ok { code } else { ExitCode::FAILURE }
 }
@@ -359,10 +397,52 @@ fn run_verify(path: &Path) -> ExitCode {
             );
         }
     };
-    let Ok(raw) = std::str::from_utf8(&bytes) else {
-        return emit_err("parse_error", "File must be valid UTF-8 TOML.".to_owned());
-    };
     let sha256 = data_pack_sha256(&bytes);
+
+    let is_wasm = bytes.starts_with(b"\0asm")
+        || path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"));
+
+    if is_wasm {
+        if let Err(msg) = validate_wasm_binary(&bytes) {
+            return emit_err("validation_error", msg);
+        }
+        let manifest_text = match extract_manifest_from_wasm(&bytes) {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                return emit_err(
+                    "validation_error",
+                    "WASM binary has no embedded veda_manifest custom section. Run `veda plugin pack` first."
+                        .to_owned(),
+                );
+            }
+            Err(msg) => return emit_err("validation_error", msg),
+        };
+        return match parse_manifest_toml(&manifest_text) {
+            Ok(m) => emit_json(&VerifyOutput {
+                valid: true,
+                plugin_id: &m.id,
+                name: &m.name,
+                version: &m.version,
+                tier: m.tier.as_str(),
+                vehicle_spec_count: 0,
+                oem_dtc_count: 0,
+                ui_panel_count: m.ui_panels.len(),
+                ui_page_count: m.ui_pages.len(),
+                sha256,
+            }),
+            Err(msg) => emit_err("validation_error", msg),
+        };
+    }
+
+    let Ok(raw) = std::str::from_utf8(&bytes) else {
+        return emit_err(
+            "parse_error",
+            "File must be valid UTF-8 TOML or .wasm binary.".to_owned(),
+        );
+    };
 
     if raw.contains("[manifest]") {
         match parse_data_pack_toml(raw) {
@@ -374,6 +454,8 @@ fn run_verify(path: &Path) -> ExitCode {
                 tier: pack.manifest.tier.as_str(),
                 vehicle_spec_count: pack.vehicle_specs.len(),
                 oem_dtc_count: pack.oem_dtcs.len(),
+                ui_panel_count: pack.manifest.ui_panels.len(),
+                ui_page_count: pack.manifest.ui_pages.len(),
                 sha256,
             }),
             Err(msg) => emit_err("validation_error", msg),
@@ -388,6 +470,8 @@ fn run_verify(path: &Path) -> ExitCode {
                 tier: m.tier.as_str(),
                 vehicle_spec_count: 0,
                 oem_dtc_count: 0,
+                ui_panel_count: m.ui_panels.len(),
+                ui_page_count: m.ui_pages.len(),
                 sha256,
             }),
             Err(msg) => emit_err("validation_error", msg),

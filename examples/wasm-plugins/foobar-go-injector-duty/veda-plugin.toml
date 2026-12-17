@@ -1,0 +1,19 @@
+id = "foobar-go-injector-duty"
+name = "FooBar Go Injector Duty Calculator"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "tui"]
+description = "Zero-unsafe Go WASI plugin estimating four-stroke injector duty cycle and available injection window from RPM and pulsewidth."
+
+[capabilities]
+reads_masked_vin = false
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 4
+
+[[ui_panels]]
+id = "injector-duty"
+title = "Injector Duty"
+icon = "activity"
+scope = "global"
+subscribes_to_cursor = false

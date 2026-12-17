@@ -1577,7 +1577,6 @@ pub async fn load_decrypted_plugin_secret(
 /// Returns a [`laravel::Error`] if database reads or writes fail.
 pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
-    let manifest = find_manifest(&plugin_id);
     let Some(row) = db::table(installed_plugins::TABLE)
         .select([
             installed_plugins::ID,
@@ -1594,6 +1593,8 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
     else {
         return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
     };
+    let store = BlobStore::from_env();
+    let manifest = load_installed_plugin_manifest(&row, &store).await;
 
     let want_enable = row.enabled == 0;
     if want_enable
@@ -1645,16 +1646,25 @@ pub async fn plugin_save_secret(
     request: Request,
 ) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
-    let Some(manifest) = find_manifest(&plugin_id) else {
-        return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
-    };
     let Some(plugin_row) = db::table(installed_plugins::TABLE)
-        .select([installed_plugins::ID])
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
-        .first::<IdOnlyRow>()
+        .first::<InstalledPluginRow>()
         .await?
     else {
         return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
+    };
+    let store = BlobStore::from_env();
+    let Some(manifest) = load_installed_plugin_manifest(&plugin_row, &store).await else {
+        return Ok((StatusCode::NOT_FOUND, "Plugin manifest not found").into_response());
     };
 
     let form = request.parse::<SaveSecretInput>()?;
@@ -1666,6 +1676,17 @@ pub async fn plugin_save_secret(
         .map(ToOwned::to_owned)
         .or_else(|| manifest.primary_secret_field().map(|f| f.key.clone()))
         .unwrap_or_else(|| "api_key".to_owned());
+    if !manifest
+        .config_fields
+        .iter()
+        .any(|f| f.key == config_key && f.kind == veda_core::plugin::ConfigFieldKind::Secret)
+    {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Config key is not a declared secret field on this plugin.",
+        )
+            .into_response());
+    }
 
     let Some(raw_secret) = form.secret_value else {
         return Ok((StatusCode::UNPROCESSABLE_ENTITY, "API key is required.").into_response());
@@ -1738,16 +1759,25 @@ pub async fn plugin_clear_secret(
     request: Request,
 ) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
-    let Some(manifest) = find_manifest(&plugin_id) else {
-        return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
-    };
     let Some(plugin_row) = db::table(installed_plugins::TABLE)
-        .select([installed_plugins::ID])
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
-        .first::<IdOnlyRow>()
+        .first::<InstalledPluginRow>()
         .await?
     else {
         return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
+    };
+    let store = BlobStore::from_env();
+    let Some(manifest) = load_installed_plugin_manifest(&plugin_row, &store).await else {
+        return Ok((StatusCode::NOT_FOUND, "Plugin manifest not found").into_response());
     };
 
     let form = request.parse::<ClearSecretInput>()?;

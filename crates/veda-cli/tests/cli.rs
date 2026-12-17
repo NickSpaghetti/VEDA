@@ -322,3 +322,60 @@ fn cli_plugin_init_and_verify_work_for_data_packs_and_manifests()
     let _ = fs::remove_dir_all(&tmp_dir);
     Ok(())
 }
+
+#[test]
+fn cli_plugin_verify_packed_wasm_and_bench_preview() -> Result<(), Box<dyn std::error::Error>> {
+    // 1. Verify a packed single-file Rust veda-plugin-sdk .wasm binary.
+    let e85_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins")
+        .join("foobar-e85-blend")
+        .join("foobar-e85-blend.wasm");
+    let verify_packed = Command::new(veda_bin())
+        .args(["plugin", "verify", e85_wasm.to_str().unwrap_or("")])
+        .output()?;
+    assert!(
+        verify_packed.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verify_packed.stderr)
+    );
+    let vp_wasm: serde_json::Value = serde_json::from_slice(&verify_packed.stdout)?;
+    assert_eq!(vp_wasm["valid"], true);
+    assert_eq!(vp_wasm["plugin_id"], "foobar-e85-blend");
+    assert_eq!(vp_wasm["ui_panel_count"], 1);
+    assert_eq!(vp_wasm["ui_page_count"], 1);
+
+    // 2. Preview a zero-unsafe TinyGo UI plugin directly in the terminal.
+    let go_wasm = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins")
+        .join("foobar-go-injector-duty")
+        .join("foobar-go-injector-duty.wasm");
+    let preview_out = Command::new(veda_bin())
+        .args([
+            "plugin",
+            "bench",
+            go_wasm.to_str().unwrap_or(""),
+            "--hook",
+            "render_panel",
+            "--input",
+            r#"{"panel_id":"injector-duty","values":{"rpm":"6000","pw_ms":"16.0"}}"#,
+            "--preview",
+        ])
+        .output()?;
+    assert!(
+        preview_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&preview_out.stderr)
+    );
+    let preview_text = String::from_utf8_lossy(&preview_out.stdout);
+    assert!(preview_text.contains("Injector Duty Cycle"));
+    assert!(preview_text.contains("80.0%"));
+    assert!(preview_text.contains("metrics: peak_mem="));
+
+    Ok(())
+}
