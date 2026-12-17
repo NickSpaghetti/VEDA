@@ -617,6 +617,30 @@ pub async fn plugin_uninstall(
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
+/// Returns `true` if `plugin_id` is enabled via `.env` override or `installed_plugins`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+pub async fn is_plugin_enabled(plugin_id: &str) -> laravel::Result<bool> {
+    if let Some(override_val) = env_plugin_enabled_override(plugin_id) {
+        return Ok(override_val);
+    }
+    let row = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id))
+        .first::<InstalledPluginRow>()
+        .await?;
+    Ok(row.is_some_and(|r| r.enabled != 0))
+}
+
 /// Loads and decrypts a stored plugin secret at runtime (never exposed to templates).
 ///
 /// # Errors
