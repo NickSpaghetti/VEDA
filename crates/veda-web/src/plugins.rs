@@ -3,7 +3,9 @@
 //! Plugin registry persistence, encrypted-at-rest API key management, and
 //! `/settings` Plugins Dashboard hypermedia handlers.
 
-use laravel::axum::extract::Path as RoutePath;
+use std::collections::BTreeMap;
+
+use laravel::axum::extract::{Form, Path as RoutePath};
 use laravel::db::{self, FromRow, Values, col};
 use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode, UploadedFile};
 use laravel::validation::Valid;
@@ -17,6 +19,7 @@ use veda_core::plugin::{
     DEFAULT_WASM_MAX_MEM_MB, PluginManifest, PluginPanelScope, PluginTier,
     builtin_plugin_manifests, parse_manifest_toml,
 };
+use veda_core::plugin_ui::Panel;
 use veda_core::vin::DecodedVin;
 use veda_core::wasm_runtime::{
     DEFAULT_WASM_FUEL_BUDGET, WasmLimits, WasmStatus, extract_manifest_from_wasm,
@@ -297,12 +300,39 @@ pub struct RailToolButtonView {
     pub is_third_party: bool,
 }
 
-fn builtin_panel_url(plugin_id: &str, panel_id: &str) -> Option<&'static str> {
+fn builtin_panel_url(plugin_id: &str, panel_id: &str) -> Option<String> {
     match (plugin_id, panel_id) {
-        ("dtc-lookup", "dtc-lookup") => Some(web::TOOLS_DTC_LOOKUP),
-        ("unit-calculators", "calculators") => Some(web::TOOLS_CALCULATORS),
+        ("dtc-lookup", "dtc-lookup") => Some(web::TOOLS_DTC_LOOKUP.to_owned()),
+        ("unit-calculators", "calculators") => Some(web::TOOLS_CALCULATORS.to_owned()),
         _ => None,
     }
+}
+
+async fn load_installed_plugin_manifest(
+    row: &InstalledPluginRow,
+    store: &BlobStore,
+) -> Option<PluginManifest> {
+    if let Some(m) = find_manifest(&row.plugin_id) {
+        return Some(m);
+    }
+    let blob_id = row.pack_blob_id?;
+    let sha = lookup_blob_sha256(blob_id).await.ok()?;
+    let bytes = store.get(&sha).ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    parse_manifest_toml(text).ok()
+}
+
+/// View model for one full page contributed to the Left Navigation Sidebar.
+#[derive(Debug, Clone, Serialize)]
+pub struct NavPluginPageView {
+    /// Target URL (`/p/{plugin_id}/{page_slug}`).
+    pub href: String,
+    /// Display label shown in the Left Navigation Sidebar.
+    pub title: String,
+    /// Built-in VEDA icon key.
+    pub icon: String,
+    /// Human-readable plugin name for tooltip provenance.
+    pub plugin_name: String,
 }
 
 /// Renders the dynamic Right Tool Rail buttons from enabled built-in and
@@ -328,6 +358,7 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
         .get::<InstalledPluginRow>()
         .await?;
 
+    let store = BlobStore::from_env();
     let mut native_global: Vec<RailToolButtonView> = Vec::new();
     let mut plugin_global: Vec<RailToolButtonView> = Vec::new();
 
@@ -336,14 +367,21 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
         if !enabled {
             continue;
         }
-        let Some(manifest) = find_manifest(&r.plugin_id) else {
+        let Some(manifest) = load_installed_plugin_manifest(&r, &store).await else {
             continue;
         };
         for panel in &manifest.ui_panels {
             if panel.scope != PluginPanelScope::Global {
                 continue;
             }
-            let Some(url) = builtin_panel_url(&manifest.id, &panel.id) else {
+            let url = if manifest.tier == PluginTier::Builtin {
+                let Some(u) = builtin_panel_url(&manifest.id, &panel.id) else {
+                    continue;
+                };
+                u
+            } else if manifest.tier == PluginTier::Wasm && r.wasm_blob_id.is_some() {
+                format!("/plugins/{}/panels/{}", manifest.id, panel.id)
+            } else {
                 continue;
             };
             let is_third_party = manifest.tier != PluginTier::Builtin;
@@ -351,7 +389,7 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
                 tool_id: format!("{}:{}", manifest.id, panel.id),
                 title: panel.title.clone(),
                 icon: panel.icon.clone(),
-                url: url.to_owned(),
+                url,
                 badge: if is_third_party {
                     manifest.tier.label().to_owned()
                 } else {
@@ -375,6 +413,352 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
             plugin_global => plugin_global
         },
     ))
+}
+
+/// Renders the dynamic Left Navigation Sidebar `Plugins` section from enabled
+/// plugins declaring `[[ui_pages]]`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
+pub async fn tools_nav_plugins_fragment() -> laravel::Result<View> {
+    ensure_builtin_plugins_seeded().await?;
+
+    let rows = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .order_by(col(installed_plugins::ID).asc())
+        .get::<InstalledPluginRow>()
+        .await?;
+
+    let store = BlobStore::from_env();
+    let mut pages: Vec<NavPluginPageView> = Vec::new();
+
+    for r in rows {
+        let enabled = env_plugin_enabled_override(&r.plugin_id).unwrap_or(r.enabled != 0);
+        if !enabled {
+            continue;
+        }
+        let Some(manifest) = load_installed_plugin_manifest(&r, &store).await else {
+            continue;
+        };
+        for page in &manifest.ui_pages {
+            pages.push(NavPluginPageView {
+                href: format!("/p/{}/{}", manifest.id, page.slug),
+                title: page.title.clone(),
+                icon: page.icon.clone(),
+                plugin_name: manifest.name.clone(),
+            });
+        }
+    }
+
+    Ok(view(views::TOOLS_NAV_PLUGINS, data! { pages => pages }))
+}
+
+struct LoadedWasmUiPlugin {
+    manifest: PluginManifest,
+    wasm_bytes: Vec<u8>,
+}
+
+async fn load_enabled_wasm_ui_plugin(
+    plugin_id: &str,
+) -> laravel::Result<Result<LoadedWasmUiPlugin, (StatusCode, String)>> {
+    let row = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id))
+        .first::<InstalledPluginRow>()
+        .await?;
+
+    let Some(r) = row else {
+        return Ok(Err((StatusCode::NOT_FOUND, "Plugin not found.".to_owned())));
+    };
+    let enabled = env_plugin_enabled_override(&r.plugin_id).unwrap_or(r.enabled != 0);
+    if !enabled {
+        return Ok(Err((
+            StatusCode::FORBIDDEN,
+            "Plugin is currently disabled.".to_owned(),
+        )));
+    }
+    let Some(wasm_blob_id) = r.wasm_blob_id else {
+        return Ok(Err((
+            StatusCode::BAD_REQUEST,
+            "Plugin does not contain an executable WASM module.".to_owned(),
+        )));
+    };
+    let store = BlobStore::from_env();
+    let Some(manifest) = load_installed_plugin_manifest(&r, &store).await else {
+        return Ok(Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to load plugin manifest.".to_owned(),
+        )));
+    };
+    let wasm_sha = lookup_blob_sha256(wasm_blob_id).await?;
+    let wasm_bytes = store.get(&wasm_sha)?;
+    Ok(Ok(LoadedWasmUiPlugin {
+        manifest,
+        wasm_bytes,
+    }))
+}
+
+async fn invoke_wasm_ui_hook(
+    loaded: &LoadedWasmUiPlugin,
+    hook: &str,
+    payload: &serde_json::Value,
+) -> Result<Panel, (StatusCode, String)> {
+    let allow_override = crate::settings::load_settings()
+        .await
+        .is_ok_and(|s| s.allow_third_party_wasm_mem_override);
+    let host_cap = host_wasm_max_memory_mb();
+    let requested = loaded.manifest.requested_memory_mb();
+    let max_mb = if allow_override {
+        requested
+    } else {
+        requested.min(host_cap)
+    };
+    let limits = WasmLimits {
+        max_memory_bytes: usize::from(max_mb) * 1024 * 1024,
+        fuel_budget: DEFAULT_WASM_FUEL_BUDGET,
+    };
+
+    let span = tracing::info_span!(
+        "veda.plugin.wasm.ui",
+        plugin.id = %loaded.manifest.id,
+        plugin.hook = hook,
+        plugin.max_memory_mb = max_mb,
+        plugin.peak_memory_bytes = tracing::field::Empty,
+        plugin.fuel_consumed = tracing::field::Empty,
+        plugin.status = tracing::field::Empty,
+    );
+    let _enter = span.enter();
+    let report = invoke_wasm_plugin(&loaded.wasm_bytes, hook, payload, limits);
+    span.record("plugin.peak_memory_bytes", report.peak_memory_bytes);
+    span.record("plugin.fuel_consumed", report.fuel_consumed);
+    span.record("plugin.status", format!("{:?}", report.status));
+
+    if report.status != WasmStatus::Ok {
+        let msg = report
+            .error
+            .unwrap_or_else(|| "WASM plugin execution failed.".to_owned());
+        return Err((StatusCode::BAD_GATEWAY, msg));
+    }
+    let Some(output) = report.output else {
+        return Err((
+            StatusCode::BAD_GATEWAY,
+            "WASM plugin returned no UI output.".to_owned(),
+        ));
+    };
+    Panel::from_json_value(output).map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
+fn split_form_action(
+    mut form: BTreeMap<String, String>,
+) -> (
+    Option<String>,
+    Option<serde_json::Value>,
+    BTreeMap<String, String>,
+) {
+    let action_id = form.remove("__action_id");
+    let state = form
+        .remove("__state")
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+    (action_id, state, form)
+}
+
+/// Renders a Tier-2 WASM plugin's Right Tool Rail panel (`GET /plugins/{plugin_id}/panels/{panel_id}`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying plugin storage fails.
+pub async fn plugin_panel_show(
+    RoutePath((plugin_id, panel_id)): RoutePath<(String, String)>,
+) -> laravel::Result<Response> {
+    let loaded = match load_enabled_wasm_ui_plugin(&plugin_id).await? {
+        Ok(v) => v,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
+    };
+    if !loaded.manifest.ui_panels.iter().any(|p| p.id == panel_id) {
+        return Ok((StatusCode::NOT_FOUND, "Panel not declared by plugin.").into_response());
+    }
+    let payload = serde_json::json!({
+        "panel_id": panel_id,
+        "action_id": serde_json::Value::Null,
+        "values": {},
+        "state": serde_json::Value::Null,
+    });
+    match invoke_wasm_ui_hook(&loaded, "render_panel", &payload).await {
+        Ok(panel) => {
+            let state_json = panel
+                .state
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok())
+                .unwrap_or_default();
+            let action_url = format!("/plugins/{plugin_id}/panels/{panel_id}/action");
+            Ok(view(
+                views::TOOLS_PLUGIN_PANEL,
+                data! {
+                    panel => panel,
+                    action_url => action_url,
+                    state_json => state_json
+                },
+            )
+            .into_response())
+        }
+        Err((status, msg)) => Ok((status, msg).into_response()),
+    }
+}
+
+/// Handles an interactive HTMX action inside a Tier-2 WASM Right Tool Rail panel
+/// (`POST /plugins/{plugin_id}/panels/{panel_id}/action`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying plugin storage fails.
+pub async fn plugin_panel_action(
+    RoutePath((plugin_id, panel_id)): RoutePath<(String, String)>,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> laravel::Result<Response> {
+    let loaded = match load_enabled_wasm_ui_plugin(&plugin_id).await? {
+        Ok(v) => v,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
+    };
+    if !loaded.manifest.ui_panels.iter().any(|p| p.id == panel_id) {
+        return Ok((StatusCode::NOT_FOUND, "Panel not declared by plugin.").into_response());
+    }
+    let (action_id, state, values) = split_form_action(form);
+    let payload = serde_json::json!({
+        "panel_id": panel_id,
+        "action_id": action_id,
+        "values": values,
+        "state": state,
+    });
+    match invoke_wasm_ui_hook(&loaded, "render_panel", &payload).await {
+        Ok(panel) => {
+            let state_json = panel
+                .state
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok())
+                .unwrap_or_default();
+            let action_url = format!("/plugins/{plugin_id}/panels/{panel_id}/action");
+            Ok(view(
+                views::TOOLS_PLUGIN_PANEL,
+                data! {
+                    panel => panel,
+                    action_url => action_url,
+                    state_json => state_json
+                },
+            )
+            .into_response())
+        }
+        Err((status, msg)) => Ok((status, msg).into_response()),
+    }
+}
+
+/// Renders a Tier-2 WASM plugin's full page inside the unified app shell
+/// (`GET /p/{plugin_id}/{page_slug}`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying plugin storage fails.
+pub async fn plugin_page_show(
+    RoutePath((plugin_id, page_slug)): RoutePath<(String, String)>,
+) -> laravel::Result<Response> {
+    let loaded = match load_enabled_wasm_ui_plugin(&plugin_id).await? {
+        Ok(v) => v,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
+    };
+    if !loaded.manifest.ui_pages.iter().any(|p| p.slug == page_slug) {
+        return Ok((StatusCode::NOT_FOUND, "Page not declared by plugin.").into_response());
+    }
+    let payload = serde_json::json!({
+        "page_slug": page_slug,
+        "action_id": serde_json::Value::Null,
+        "values": {},
+        "state": serde_json::Value::Null,
+    });
+    match invoke_wasm_ui_hook(&loaded, "render_page", &payload).await {
+        Ok(panel) => {
+            let state_json = panel
+                .state
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok())
+                .unwrap_or_default();
+            let action_url = format!("/p/{plugin_id}/{page_slug}/action");
+            Ok(view(
+                views::PLUGIN_PAGE_SHOW,
+                data! {
+                    panel => panel,
+                    action_url => action_url,
+                    state_json => state_json,
+                    plugin_name => loaded.manifest.name,
+                    plugin_version => loaded.manifest.version,
+                    tier_label => loaded.manifest.tier.label()
+                },
+            )
+            .into_response())
+        }
+        Err((status, msg)) => Ok((status, msg).into_response()),
+    }
+}
+
+/// Handles an interactive HTMX action inside a Tier-2 WASM plugin full page
+/// (`POST /p/{plugin_id}/{page_slug}/action`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying plugin storage fails.
+pub async fn plugin_page_action(
+    RoutePath((plugin_id, page_slug)): RoutePath<(String, String)>,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> laravel::Result<Response> {
+    let loaded = match load_enabled_wasm_ui_plugin(&plugin_id).await? {
+        Ok(v) => v,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
+    };
+    if !loaded.manifest.ui_pages.iter().any(|p| p.slug == page_slug) {
+        return Ok((StatusCode::NOT_FOUND, "Page not declared by plugin.").into_response());
+    }
+    let (action_id, state, values) = split_form_action(form);
+    let payload = serde_json::json!({
+        "page_slug": page_slug,
+        "action_id": action_id,
+        "values": values,
+        "state": state,
+    });
+    match invoke_wasm_ui_hook(&loaded, "render_page", &payload).await {
+        Ok(panel) => {
+            let state_json = panel
+                .state
+                .as_ref()
+                .and_then(|s| serde_json::to_string(s).ok())
+                .unwrap_or_default();
+            let action_url = format!("/p/{plugin_id}/{page_slug}/action");
+            Ok(view(
+                views::TOOLS_PLUGIN_PANEL,
+                data! {
+                    panel => panel,
+                    action_url => action_url,
+                    state_json => state_json
+                },
+            )
+            .into_response())
+        }
+        Err((status, msg)) => Ok((status, msg).into_response()),
+    }
 }
 
 /// Loads all plugin dashboard cards for rendering inside `/settings`.
@@ -546,6 +930,8 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
         }
     }
 
+    // Show user-installed BYOP/BYOD plugins first right below the uploaders.
+    cards.sort_by_key(|c| !c.is_removable);
     Ok(cards)
 }
 

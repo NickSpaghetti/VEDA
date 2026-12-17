@@ -29,6 +29,12 @@ pub mod views {
     pub const GUIDE_INDEX: &str = "veda::guide.index";
     /// Right tool rail dynamic buttons fragment.
     pub const TOOLS_RAIL: &str = "veda::tools._rail";
+    /// Left sidebar dynamic plugin pages fragment.
+    pub const TOOLS_NAV_PLUGINS: &str = "veda::tools._nav_plugins";
+    /// Declarative plugin UI panel body fragment rendered from `veda_core::plugin_ui::Panel`.
+    pub const TOOLS_PLUGIN_PANEL: &str = "veda::tools._plugin_panel";
+    /// Full-page plugin view rendered inside the unified app shell.
+    pub const PLUGIN_PAGE_SHOW: &str = "veda::plugins.page";
     /// Right tool rail native DTC Lookup panel fragment.
     pub const TOOLS_DTC_LOOKUP: &str = "veda::tools._dtc_lookup";
     /// Right tool rail native automotive unit calculators fragment.
@@ -141,6 +147,16 @@ pub mod web {
     pub const GUIDE_SENSOR: &str = "/guides/sensor";
     /// Right tool rail dynamic buttons route.
     pub const TOOLS_RAIL: &str = "/tools/rail";
+    /// Left sidebar dynamic plugin pages route.
+    pub const TOOLS_NAV_PLUGINS: &str = "/tools/nav-plugins";
+    /// Tier-2 WASM plugin Right Tool Rail panel render route.
+    pub const PLUGIN_PANEL_SHOW: &str = "/plugins/{plugin_id}/panels/{panel_id}";
+    /// Tier-2 WASM plugin Right Tool Rail interactive action route.
+    pub const PLUGIN_PANEL_ACTION: &str = "/plugins/{plugin_id}/panels/{panel_id}/action";
+    /// Tier-2 WASM plugin full page render route.
+    pub const PLUGIN_PAGE_SHOW: &str = "/p/{plugin_id}/{page_slug}";
+    /// Tier-2 WASM plugin full page interactive action route.
+    pub const PLUGIN_PAGE_ACTION: &str = "/p/{plugin_id}/{page_slug}/action";
     /// Right tool rail native DTC Lookup panel route.
     pub const TOOLS_DTC_LOOKUP: &str = "/tools/dtc-lookup";
     /// Right tool rail native unit calculators panel route.

@@ -459,15 +459,6 @@
       border-radius: 2px;
       background: var(--accent);
     }
-    .veda-rail-tier-dot {
-      position: absolute;
-      right: 5px;
-      bottom: 5px;
-      width: 5px;
-      height: 5px;
-      border-radius: 50%;
-      background: var(--c-frp);
-    }
 
     /* Tool Drawer Internal Styles */
     .tool-pane {
@@ -937,7 +928,12 @@
           <span class="veda-nav-label">Guides</span>
         </a>
 
-        <div id="veda-nav-plugins"></div>
+        <div
+          id="veda-nav-plugins"
+          hx-get="/tools/nav-plugins"
+          hx-trigger="load"
+          hx-swap="innerHTML"
+        ></div>
       </nav>
 
       <div class="veda-nav-footer">
@@ -1183,6 +1179,11 @@
 
       document.addEventListener("DOMContentLoaded", function () {
         highlightActiveNav();
+        document.body.addEventListener("htmx:afterSwap", function (ev) {
+          if (ev.target && ev.target.id === "veda-nav-plugins") {
+            highlightActiveNav();
+          }
+        });
         const cmdk = document.getElementById("veda-cmdk");
         if (cmdk) {
           cmdk.addEventListener("click", function (ev) {

@@ -1,0 +1,20 @@
+{% extends "veda::layout" %}
+{% block title %}{{ panel.title }}{% endblock %}
+{% block content %}
+<div class="panel">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:0.85rem;">
+    <div>
+      <div style="display:flex;align-items:center;gap:0.5rem;">
+        <h1 style="margin:0;font-size:1.25rem;">{{ panel.title }}</h1>
+        <span class="tool-badge">{{ tier_label }}</span>
+      </div>
+      <div class="dim" style="font-size:0.78rem;margin-top:0.2rem;">
+        {{ plugin_name }} v{{ plugin_version }}
+      </div>
+    </div>
+    <a class="btn btn-ghost" href="/settings#sec-plugins">Plugin Settings</a>
+  </div>
+
+  {% include "veda::tools._plugin_panel" %}
+</div>
+{% endblock %}

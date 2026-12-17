@@ -83,6 +83,7 @@ pub mod health;
 pub mod inspect;
 pub mod lttb;
 pub mod plugin;
+pub mod plugin_ui;
 pub mod report;
 pub mod session;
 pub mod tc;

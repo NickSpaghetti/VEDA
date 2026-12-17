@@ -1148,3 +1148,70 @@ async fn unified_sidebar_shell_and_right_tool_rail_endpoints(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn tier2_wasm_ui_plugin_sidebar_panel_action_and_full_page_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    let wasm_bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("examples")
+            .join("wasm-plugins")
+            .join("foobar-e85-blend")
+            .join("foobar-e85-blend.wasm"),
+    )?;
+    let valid_sha = veda_core::data_pack::data_pack_sha256(&wasm_bytes);
+
+    app.post(web::SETTINGS_PLUGIN_INSTALL_WASM)
+        .attach(
+            "wasm_file",
+            Attachment::from_data(wasm_bytes, "foobar-e85-blend.wasm"),
+        )
+        .form([("expected_sha256", valid_sha.as_str())])
+        .await
+        .assert_redirect();
+
+    app.get(web::TOOLS_RAIL)
+        .await
+        .assert_ok()
+        .assert_see("E85 Blend")
+        .assert_see("/plugins/foobar-e85-blend/panels/e85-blend");
+
+    app.get(web::TOOLS_NAV_PLUGINS)
+        .await
+        .assert_ok()
+        .assert_see("E85 Blend Sheet")
+        .assert_see("/p/foobar-e85-blend/blend-sheet");
+
+    app.get("/plugins/foobar-e85-blend/panels/e85-blend")
+        .await
+        .assert_ok()
+        .assert_see("E50")
+        .assert_see("Recalculate Mix");
+
+    app.post("/plugins/foobar-e85-blend/panels/e85-blend/action")
+        .form([("__action_id", "recalculate"), ("target_e", "60")])
+        .await
+        .assert_ok()
+        .assert_see("E50");
+
+    app.get("/p/foobar-e85-blend/blend-sheet")
+        .await
+        .assert_ok()
+        .assert_see("veda-shell")
+        .assert_see("FooBar E85 Blend Advisor")
+        .assert_see("E85 Blend Advisor");
+
+    app.post("/settings/plugins/foobar-e85-blend/uninstall")
+        .await
+        .assert_redirect();
+
+    let rail_after = app.get(web::TOOLS_RAIL).await.assert_ok().text();
+    assert!(!rail_after.contains("E85 Blend"));
+    let nav_after = app.get(web::TOOLS_NAV_PLUGINS).await.assert_ok().text();
+    assert!(!nav_after.contains("E85 Blend Sheet"));
+
+    Ok(())
+}
