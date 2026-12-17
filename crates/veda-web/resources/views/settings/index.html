@@ -311,13 +311,12 @@
 
       <div class="set-row" style="flex-direction:column;align-items:stretch;gap:8px;">
         <div class="set-row-info">
-          <span class="set-row-title">Install BYOP WASM Plugin (.wasm + veda-plugin.toml)</span>
-          <span class="set-row-desc">Bring Your Own Plugin: upload a sandboxed WASI stdin/stdout JSON WebAssembly module and its manifest. Runs ephemerally per call with peak memory and fuel traced in Aspire.</span>
+          <span class="set-row-title">Install BYOP WASM Plugin (.wasm)</span>
+          <span class="set-row-desc">Bring Your Own Plugin: upload a single self-contained .wasm binary packed with veda plugin pack. Runs ephemerally per call with peak memory and fuel traced in Aspire.</span>
         </div>
         <form method="post" action="/settings/plugins/install-wasm" enctype="multipart/form-data" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
-          <input type="file" name="manifest_file" accept=".toml,text/plain" required aria-label="Plugin manifest TOML" style="flex:1;min-width:160px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
-          <input type="file" name="wasm_file" accept=".wasm,application/wasm" required aria-label="Plugin WASM binary" style="flex:1;min-width:160px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
-          <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional .wasm SHA-256" style="flex:1;min-width:170px;margin:0;padding:0.42rem 0.65rem;font-size:0.78rem;">
+          <input type="file" name="wasm_file" accept=".wasm,application/wasm" required aria-label="Plugin WASM binary" style="flex:1;min-width:200px;margin:0;padding:0.38rem 0.6rem;font-size:0.78rem;">
+          <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional .wasm SHA-256" style="flex:1;min-width:200px;margin:0;padding:0.42rem 0.65rem;font-size:0.78rem;">
           <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.78rem;white-space:nowrap;">Validate &amp; Install WASM</button>
         </form>
       </div>

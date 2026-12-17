@@ -1040,15 +1040,6 @@ summary_technical = "Inspect EVAP purge solenoid."
 async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
     app: Application,
 ) -> laravel::Result<()> {
-    let manifest_bytes = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("examples")
-            .join("wasm-plugins")
-            .join("foobar-vin-enricher")
-            .join("veda-plugin.toml"),
-    )?;
     let wasm_bytes = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -1060,12 +1051,8 @@ async fn tier2_byop_wasm_plugin_install_and_live_vin_enrich_flow(
     )?;
     let valid_sha = veda_core::data_pack::data_pack_sha256(&wasm_bytes);
 
-    // 1. Upload manifest + WASM binary with verified SHA-256.
+    // 1. Upload single self-contained .wasm binary with embedded veda_manifest custom section.
     app.post(web::SETTINGS_PLUGIN_INSTALL_WASM)
-        .attach(
-            "manifest_file",
-            Attachment::from_data(manifest_bytes, "veda-plugin.toml"),
-        )
         .attach(
             "wasm_file",
             Attachment::from_data(wasm_bytes, "foobar-vin-enricher.wasm"),

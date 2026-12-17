@@ -18,7 +18,8 @@ use veda_core::plugin::{
 };
 use veda_core::vin::DecodedVin;
 use veda_core::wasm_runtime::{
-    DEFAULT_WASM_FUEL_BUDGET, WasmLimits, WasmStatus, invoke_wasm_plugin, validate_wasm_binary,
+    DEFAULT_WASM_FUEL_BUDGET, WasmLimits, WasmStatus, extract_manifest_from_wasm,
+    invoke_wasm_plugin, validate_wasm_binary,
 };
 
 use crate::blobs::BlobStore;
@@ -695,15 +696,33 @@ pub async fn plugin_uninstall(
 pub async fn plugin_install_wasm(
     Valid(form): Valid<InstallWasmInput>,
 ) -> laravel::Result<Response> {
-    let (Some(manifest_file), Some(wasm_file)) = (form.manifest_file, form.wasm_file) else {
+    let Some(wasm_file) = form.wasm_file else {
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Choose both a veda-plugin.toml manifest and a .wasm binary.",
+            "Choose a .wasm plugin binary to install.",
         )
             .into_response());
     };
-    let manifest_bytes = manifest_file.bytes().await?;
     let wasm_bytes = wasm_file.bytes().await?;
+    if let Err(msg) = validate_wasm_binary(&wasm_bytes) {
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
+    }
+
+    let manifest_bytes: Vec<u8> = if let Some(mf) = form.manifest_file {
+        mf.bytes().await?
+    } else {
+        match extract_manifest_from_wasm(&wasm_bytes) {
+            Ok(Some(embedded)) => embedded.into_bytes(),
+            Ok(None) => {
+                return Ok((
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "This .wasm file does not contain an embedded veda_manifest custom section. Pack it with `veda plugin pack` first.",
+                )
+                    .into_response());
+            }
+            Err(msg) => return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response()),
+        }
+    };
     let Ok(manifest_text) = std::str::from_utf8(&manifest_bytes) else {
         return Ok((
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -728,9 +747,6 @@ pub async fn plugin_install_wasm(
             "Plugin ID collides with a built-in VEDA plugin ID.",
         )
             .into_response());
-    }
-    if let Err(msg) = validate_wasm_binary(&wasm_bytes) {
-        return Ok((StatusCode::UNPROCESSABLE_ENTITY, msg).into_response());
     }
     let wasm_sha256 = data_pack_sha256(&wasm_bytes);
     if let Some(expected) = form

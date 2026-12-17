@@ -201,6 +201,110 @@ impl fmt::Display for CleanProcExit {
 impl std::error::Error for CleanProcExit {}
 impl wasmi::core::HostError for CleanProcExit {}
 
+/// Custom WASM section name carrying an embedded `veda-plugin.toml` manifest.
+pub const WASM_MANIFEST_SECTION_NAME: &str = "veda_manifest";
+
+fn push_uleb128(out: &mut Vec<u8>, mut val: usize) {
+    loop {
+        let mut byte = u8::try_from(val & 0x7f).unwrap_or(0);
+        val >>= 7;
+        if val != 0 {
+            byte |= 0x80;
+        }
+        out.push(byte);
+        if val == 0 {
+            break;
+        }
+    }
+}
+
+fn read_uleb128(bytes: &[u8], pos: &mut usize) -> Option<usize> {
+    let mut result: usize = 0;
+    let mut shift: u32 = 0;
+    loop {
+        let b = *bytes.get(*pos)?;
+        *pos += 1;
+        let low = usize::from(b & 0x7f);
+        result |= low.checked_shl(shift)?;
+        if b & 0x80 == 0 {
+            return Some(result);
+        }
+        shift += 7;
+        if shift >= usize::BITS {
+            return None;
+        }
+    }
+}
+
+/// Extracts an embedded UTF-8 `veda-plugin.toml` manifest from a WASM Custom
+/// Section named `"veda_manifest"`, if present.
+///
+/// # Errors
+///
+/// Returns an error if the WASM header/sections are truncated or the embedded
+/// manifest is not valid UTF-8.
+pub fn extract_manifest_from_wasm(wasm_bytes: &[u8]) -> Result<Option<String>, String> {
+    if wasm_bytes.len() < 8 || &wasm_bytes[..4] != b"\0asm" {
+        return Err("Input is not a valid WebAssembly binary.".to_owned());
+    }
+    let mut pos = 8usize;
+    while pos < wasm_bytes.len() {
+        let section_id = wasm_bytes[pos];
+        pos += 1;
+        let section_len = read_uleb128(wasm_bytes, &mut pos)
+            .ok_or_else(|| "Truncated WASM section.".to_owned())?;
+        let end = pos
+            .checked_add(section_len)
+            .filter(|&e| e <= wasm_bytes.len())
+            .ok_or_else(|| "Truncated WASM section payload.".to_owned())?;
+        if section_id == 0 {
+            let mut sec_pos = pos;
+            if let Some(name_len) = read_uleb128(wasm_bytes, &mut sec_pos)
+                && let Some(name_end) = sec_pos.checked_add(name_len)
+                && name_end <= end
+                && &wasm_bytes[sec_pos..name_end] == WASM_MANIFEST_SECTION_NAME.as_bytes()
+            {
+                let text = std::str::from_utf8(&wasm_bytes[name_end..end]).map_err(|_| {
+                    "Embedded veda_manifest custom section is not valid UTF-8.".to_owned()
+                })?;
+                return Ok(Some(text.to_owned()));
+            }
+        }
+        pos = end;
+    }
+    Ok(None)
+}
+
+/// Embeds a validated `veda-plugin.toml` manifest inside a standard WASM Custom
+/// Section named `"veda_manifest"`, producing a self-contained single-file `.wasm`.
+///
+/// # Errors
+///
+/// Returns an error if the manifest or WASM binary is invalid.
+pub fn embed_manifest_in_wasm(wasm_bytes: &[u8], manifest_toml: &str) -> Result<Vec<u8>, String> {
+    let manifest = crate::plugin::parse_manifest_toml(manifest_toml)?;
+    if manifest.tier != crate::plugin::PluginTier::Wasm {
+        return Err("Only tier = \"wasm\" manifests can be packed into a .wasm file.".to_owned());
+    }
+    validate_wasm_binary(wasm_bytes)?;
+
+    let name_bytes = WASM_MANIFEST_SECTION_NAME.as_bytes();
+    let payload_bytes = manifest_toml.as_bytes();
+    let mut section_body = Vec::with_capacity(name_bytes.len() + payload_bytes.len() + 8);
+    push_uleb128(&mut section_body, name_bytes.len());
+    section_body.extend_from_slice(name_bytes);
+    section_body.extend_from_slice(payload_bytes);
+
+    let mut out = Vec::with_capacity(wasm_bytes.len() + section_body.len() + 8);
+    out.extend_from_slice(wasm_bytes);
+    out.push(0x00); // Custom section ID
+    push_uleb128(&mut out, section_body.len());
+    out.extend_from_slice(&section_body);
+
+    validate_wasm_binary(&out)?;
+    Ok(out)
+}
+
 /// Validates that `wasm_bytes` is a structurally valid WebAssembly module
 /// within [`MAX_WASM_BINARY_BYTES`].
 ///
