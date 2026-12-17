@@ -1561,6 +1561,7 @@ struct UiWidgets {
     top_bar: Text,
     compact_tabs: Text,
     launcher_view: View,
+    launcher_splash: View,
     launcher_hdr: Text,
     launcher_list: Text,
     workbench_view: View,
@@ -1652,7 +1653,8 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         .bg(palette.surface_2)
         .height(1)
         .visible(false);
-    let (launcher_view, launcher_hdr, launcher_list) = build_launcher_view(app, palette);
+    let (launcher_view, launcher_splash, launcher_hdr, launcher_list) =
+        build_launcher_view(app, palette);
     let (left_pane, left_hdr, channel_col_hdr, channel_list) = build_left_pane(app, palette);
     let right = build_right_pane(app, palette);
 
@@ -1685,6 +1687,7 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         top_bar,
         compact_tabs,
         launcher_view,
+        launcher_splash,
         launcher_hdr,
         launcher_list,
         workbench_view,
@@ -1847,22 +1850,90 @@ fn build_right_pane(app: &App, palette: Palette) -> RightPaneWidgets {
     }
 }
 
-fn build_launcher_view(app: &App, palette: Palette) -> (View, Text, Text) {
+fn build_launcher_view(app: &App, palette: Palette) -> (View, View, Text, Text) {
+    let bezel = Color::rgb(0x2e, 0x3b, 0x4e);
+    let ascii_rows: [(&str, Color); 18] = [
+        ("   .:====================================:.", bezel),
+        (" .=----------------------------------------=.", bezel),
+        (" :                                          :", bezel),
+        (
+            " :   @@@@@@@                    @@@@@@@     :",
+            Color::rgb(0xe0, 0xf6, 0xff),
+        ),
+        (
+            " :   %%%%%%%                    %%%%%%%     :",
+            Color::rgb(0x8a, 0xe0, 0xff),
+        ),
+        (" :                                          :", bezel),
+        (
+            " :     #######                #######       :",
+            Color::rgb(0x5a, 0xc8, 0xfa),
+        ),
+        (
+            " :     *******                *******       :",
+            Color::rgb(0x38, 0x9d, 0xff),
+        ),
+        (" :                                          :", bezel),
+        (
+            " :       *******            *******         :",
+            Color::rgb(0x38, 0x9d, 0xff),
+        ),
+        (
+            " :         +++++++        +++++++           :",
+            Color::rgb(0x0a, 0x84, 0xff),
+        ),
+        (" :                                          :", bezel),
+        (
+            " :           +++++++    +++++++             :",
+            Color::rgb(0x0a, 0x84, 0xff),
+        ),
+        (
+            " :              ############                :",
+            Color::rgb(0x08, 0x69, 0xcb),
+        ),
+        (" :                                          :", bezel),
+        (
+            " :    ===  ===  ===  ===  ===  %%%  %%%     :",
+            Color::rgb(0x64, 0xd2, 0xff),
+        ),
+        (" '=----------------------------------------='", bezel),
+        ("   ':====================================:'", bezel),
+    ];
+
+    let mut bg_inner = View::new(app)
+        .column()
+        .align_items(Align::Center)
+        .justify(Justify::Center)
+        .grow(1.0);
+    for (line, color) in ascii_rows {
+        let row = Text::new(app, line).fg(color).height(1);
+        bg_inner = bg_inner.child(&row);
+    }
+    let launcher_splash = View::new(app)
+        .column()
+        .absolute()
+        .width(Length::percent(100.0))
+        .height(Length::percent(100.0))
+        .child(&bg_inner);
+
     let launcher_hdr = Text::new(app, "")
         .fg(palette.text)
         .bg(palette.surface_active)
         .height(1);
-    let launcher_list = Text::new(app, "")
-        .fg(palette.text_2)
-        .bg(palette.bg)
-        .grow(1.0);
+    let launcher_list = Text::new(app, "").fg(palette.text_2).grow(1.0);
+    let fg_col = View::new(app)
+        .column()
+        .grow(1.0)
+        .child(&launcher_hdr)
+        .child(&launcher_list);
+
     let launcher_view = View::new(app)
         .column()
         .grow(1.0)
         .bg(palette.bg)
-        .child(&launcher_hdr)
-        .child(&launcher_list);
-    (launcher_view, launcher_hdr, launcher_list)
+        .child(&launcher_splash)
+        .child(&fg_col);
+    (launcher_view, launcher_splash, launcher_hdr, launcher_list)
 }
 
 fn build_help_group_block(app: &App, palette: Palette, group_name: &str) -> View {
@@ -2192,6 +2263,9 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
     let is_compact_wb = !is_launcher && metrics.tier == LayoutTier::Compact;
     widgets.compact_tabs.visible(is_compact_wb);
     widgets.launcher_view.visible(is_launcher);
+    widgets
+        .launcher_splash
+        .visible(is_launcher && metrics.cols >= 90 && metrics.rows >= 18);
     widgets.workbench_view.visible(!is_launcher);
 
     if is_launcher {

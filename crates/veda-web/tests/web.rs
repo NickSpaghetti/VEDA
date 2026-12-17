@@ -1098,7 +1098,14 @@ async fn unified_sidebar_shell_and_right_tool_rail_endpoints(
         .assert_see("veda-shell")
         .assert_see("veda-left-nav")
         .assert_see("veda-tool-rail")
-        .assert_see("veda-cmdk");
+        .assert_see("veda-cmdk")
+        .assert_see("/favicon.svg");
+
+    app.get(web::FAVICON_SVG)
+        .await
+        .assert_ok()
+        .assert_see("shape-rendering=\"crispEdges\"");
+    app.get(web::FAVICON_PNG).await.assert_ok();
 
     app.get("/tools/dtc-lookup?q=P0171")
         .await

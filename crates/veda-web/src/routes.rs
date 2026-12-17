@@ -69,6 +69,10 @@ pub mod web {
     pub const ASSET_UPLOT_CSS: &str = "/assets/uplot.min.css";
     /// Embedded HTMX JS asset.
     pub const ASSET_HTMX_JS: &str = "/assets/htmx.min.js";
+    /// Embedded Ice-Cyan VFD SVG browser favicon and brand mark.
+    pub const FAVICON_SVG: &str = "/favicon.svg";
+    /// Embedded 32x32 Ice-Cyan VFD PNG browser favicon.
+    pub const FAVICON_PNG: &str = "/favicon.png";
     /// Home session library route.
     pub const HOME: &str = "/";
     /// Vehicles list and store route.
