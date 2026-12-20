@@ -7,6 +7,8 @@ import { API_ENDPOINTS } from "../models/locator-models.js";
 /**
  * @typedef {import("../models/locator-models.js").ArchetypeSceneSpec} ArchetypeSceneSpec
  * @typedef {import("../models/locator-models.js").RankedLocatorPlan} RankedLocatorPlan
+ * @typedef {import("../models/locator-models.js").SchematicSummary} SchematicSummary
+ * @typedef {import("../models/locator-models.js").SchematicApiResponse} SchematicApiResponse
  */
 
 /**
@@ -70,5 +72,64 @@ export class LocatorApiBroker {
             throw new Error(`Failed to load locator plan (${response.status})`);
         }
         return /** @type {Promise<RankedLocatorPlan>} */ (response.json());
+    }
+
+    /**
+     * Resolves the base URL for the schematic catalog and detail endpoints.
+     *
+     * @returns {string}
+     */
+    resolveSchematicsBaseUrl() {
+        if (this.baseUrl === API_ENDPOINTS.BASE) {
+            return API_ENDPOINTS.SCHEMATICS;
+        }
+        return `${this.baseUrl}/schematics`;
+    }
+
+    /**
+     * Fetches the catalog of available pure-Rust 2D wiring schematics.
+     *
+     * @returns {Promise<Array<SchematicSummary>>}
+     */
+    async fetchSchematicCatalog() {
+        const url = this.resolveSchematicsBaseUrl();
+        const response = await this.fetchImpl(url, {
+            headers: { Accept: "application/json" },
+        });
+        if (!response.ok) {
+            throw new Error(`Failed to load schematic catalog (${response.status})`);
+        }
+        const payload = /** @type {unknown} */ (await response.json());
+        if (Array.isArray(payload)) {
+            return /** @type {Array<SchematicSummary>} */ (payload);
+        }
+        if (
+            payload &&
+            typeof payload === "object" &&
+            Array.isArray(/** @type {{ schematics?: unknown }} */ (payload).schematics)
+        ) {
+            return /** @type {Array<SchematicSummary>} */ (
+                /** @type {{ schematics: Array<SchematicSummary> }} */ (payload).schematics
+            );
+        }
+        return [];
+    }
+
+    /**
+     * Fetches a single pure-Rust 2D schematic with both register SVGs, pinouts, and fault models.
+     *
+     * @param {string} slug
+     * @returns {Promise<SchematicApiResponse>}
+     */
+    async fetchSchematic(slug) {
+        const encodedSlug = encodeURIComponent(String(slug || "").trim());
+        const url = `${this.resolveSchematicsBaseUrl()}/${encodedSlug}`;
+        const response = await this.fetchImpl(url, {
+            headers: { Accept: "application/json" },
+        });
+        if (!response.ok) {
+            throw new Error(`Failed to load schematic (${response.status})`);
+        }
+        return /** @type {Promise<SchematicApiResponse>} */ (response.json());
     }
 }

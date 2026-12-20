@@ -86,6 +86,7 @@ pub mod lttb;
 pub mod plugin;
 pub mod plugin_ui;
 pub mod report;
+pub mod schematics;
 pub mod session;
 pub mod tc;
 pub mod tc_sanitize;

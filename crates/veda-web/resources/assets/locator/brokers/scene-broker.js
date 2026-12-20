@@ -1,10 +1,12 @@
 /**
- * @fileoverview Generic, 100% data-driven 3D Canvas renderer broker for the
- * Engine and Wiring Locator. Consumes `ArchetypeSceneSpec` and precomputed
- * visual overlays with zero diagnostic policy or foundation-service imports.
+ * @fileoverview Hardware-accelerated Three.js WebGL 3D Scene Broker for the
+ * Engine and Wiring Locator. Consumes declarative `ArchetypeSceneSpec` and
+ * precomputed visual overlays with zero diagnostic policy or foundation imports.
  */
 
+import * as THREE from "/assets/vendor/three.module.min.js";
 import {
+    BOX_SHAPES,
     CUSTOM_EVENTS,
     DEFAULT_VISIBLE_LAYERS,
     DRAG_MODES,
@@ -14,7 +16,7 @@ import {
     MARKER_KINDS,
     PROJECTIONS,
     REGISTERS,
-    SCENE_PRIMITIVE_TYPES,
+    SCENE_ORIENTATION_LABELS,
     SMOKE_PARTICLE_KINDS,
     THEMES,
     WIRING_LAYER_ID,
@@ -32,7 +34,6 @@ import {
  * @typedef {import("../models/locator-models.js").ThemeMode} ThemeMode
  * @typedef {import("../models/locator-models.js").DragMode} DragMode
  * @typedef {import("../models/locator-models.js").HitRegion} HitRegion
- * @typedef {import("../models/locator-models.js").SceneMarker} SceneMarker
  */
 
 /**
@@ -41,6 +42,35 @@ import {
  * @property {ThemeMode} [initialTheme]
  * @property {(zoom: number) => number} [clampZoom]
  */
+
+/**
+ * @typedef {Object} BoxEntry
+ * @property {THREE.Mesh} mesh
+ * @property {THREE.MeshStandardMaterial} material
+ * @property {THREE.LineSegments} edges
+ * @property {THREE.LineBasicMaterial} edgeMaterial
+ * @property {BoxSpec} spec
+ * @property {number} layer
+ */
+
+/**
+ * @typedef {Object} TubeEntry
+ * @property {THREE.Mesh} mesh
+ * @property {THREE.MeshStandardMaterial} material
+ * @property {TubeSpec} spec
+ * @property {number} layer
+ */
+
+/**
+ * @typedef {Object} CalloutDomEntry
+ * @property {HTMLDivElement} root
+ * @property {HTMLSpanElement} badge
+ * @property {HTMLSpanElement} stem
+ */
+
+const BASE_CAMERA_DISTANCE = 560;
+const BASE_FRUSTUM_HALF = 200;
+const MAX_SMOKE_INSTANCES = 512;
 
 /**
  * Escapes HTML special characters for tooltip content.
@@ -57,7 +87,7 @@ function escapeHtml(text) {
 }
 
 /**
- * Generic 3D Canvas Scene Broker driven purely by `ArchetypeSceneSpec` and
+ * Generic 3D WebGL Scene Broker driven purely by `ArchetypeSceneSpec` and
  * precomputed visual inputs from the orchestration layer.
  * @class
  */
@@ -75,8 +105,6 @@ export class SceneBroker {
         this.canvas = canvasEl;
         /** @type {HTMLElement} */
         this.pane = /** @type {HTMLElement} */ (canvasEl.parentElement);
-        /** @type {CanvasRenderingContext2D} */
-        this.ctx = /** @type {CanvasRenderingContext2D} */ (canvasEl.getContext("2d"));
         /** @type {HTMLElement | null} */
         this.tooltip = tooltipEl;
         /** @type {HTMLElement | null} */
@@ -85,9 +113,9 @@ export class SceneBroker {
         this.clampZoomFn = options.clampZoom || ((z) => z);
 
         /** @type {number} */
-        this.width = 0;
+        this.width = 10;
         /** @type {number} */
-        this.height = 0;
+        this.height = 10;
         /** @type {number} */
         this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -151,16 +179,375 @@ export class SceneBroker {
         this.lastPinchMid = null;
         /** @type {HitRegion | null} */
         this.hoveredPart = null;
-        /** @type {Array<HitRegion>} */
-        this.hitRegions = [];
 
         /** @type {number} */
         this.lastFrameTime = performance.now();
         /** @type {((partId: string) => void) | null} */
         this.onPartSelect = null;
 
+        /** @type {boolean} */
+        this.webglAvailable = false;
+        /** @type {THREE.WebGLRenderer | null} */
+        this.renderer = null;
+        /** @type {THREE.Scene} */
+        this.scene = new THREE.Scene();
+        /** @type {THREE.PerspectiveCamera} */
+        this.perspCamera = new THREE.PerspectiveCamera(38, 1, 1, 4000);
+        /** @type {THREE.OrthographicCamera} */
+        this.orthoCamera = new THREE.OrthographicCamera(
+            -BASE_FRUSTUM_HALF,
+            BASE_FRUSTUM_HALF,
+            BASE_FRUSTUM_HALF,
+            -BASE_FRUSTUM_HALF,
+            1,
+            4000,
+        );
+        /** @type {THREE.Group} */
+        this.archetypeGroup = new THREE.Group();
+        this.scene.add(this.archetypeGroup);
+
+        /** @type {Array<BoxEntry>} */
+        this.boxEntries = [];
+        /** @type {Array<TubeEntry>} */
+        this.tubeEntries = [];
+        /** @type {Array<THREE.Object3D>} */
+        this.pickableMeshes = [];
+
+        /** @type {THREE.Raycaster} */
+        this.raycaster = new THREE.Raycaster();
+        /** @type {THREE.Vector2} */
+        this.ndcPointer = new THREE.Vector2();
+        /** @type {THREE.Vector3} */
+        this.projVec = new THREE.Vector3();
+        /** @type {THREE.Vector3} */
+        this.camRightVec = new THREE.Vector3();
+        /** @type {THREE.Vector3} */
+        this.camUpVec = new THREE.Vector3();
+        /** @type {THREE.Vector3} */
+        this.camForwardVec = new THREE.Vector3();
+        /** @type {THREE.Vector3} */
+        this.camTargetVec = new THREE.Vector3();
+        /** @type {THREE.Matrix4} */
+        this.smokeDummyMatrix = new THREE.Matrix4();
+        /** @type {THREE.Vector3} */
+        this.smokePosVec = new THREE.Vector3();
+        /** @type {THREE.Vector3} */
+        this.smokeScaleVec = new THREE.Vector3();
+        /** @type {THREE.Quaternion} */
+        this.smokeQuat = new THREE.Quaternion();
+        /** @type {THREE.Color} */
+        this.smokeColor = new THREE.Color();
+
+        /** @type {THREE.AmbientLight} */
+        this.ambientLight = new THREE.AmbientLight(0xffffff, 0.72);
+        /** @type {THREE.DirectionalLight} */
+        this.keyLight = new THREE.DirectionalLight(0xffffff, 0.85);
+        /** @type {THREE.DirectionalLight} */
+        this.fillLight = new THREE.DirectionalLight(0xd8e2f0, 0.32);
+
+        /** @type {THREE.LineBasicMaterial | null} */
+        this.gridMaterial = null;
+        /** @type {THREE.LineBasicMaterial | null} */
+        this.axisMaterial = null;
+        /** @type {THREE.LineBasicMaterial | null} */
+        this.firewallMaterial = null;
+
+        /** @type {THREE.InstancedMesh | null} */
+        this.smokeMesh = null;
+
+        /** @type {HTMLDivElement} */
+        this.overlayLayer = document.createElement("div");
+        /** @type {Array<{ el: HTMLSpanElement, pos: readonly [number, number, number] }>} */
+        this.orientEls = [];
+        /** @type {Array<CalloutDomEntry>} */
+        this.calloutPool = [];
+
+        this.initWebGL();
+        this.initLightsAndReferenceGrid();
+        this.initSmokeInstancedMesh();
+        this.initOverlayLayer();
+        this.applyThemeLighting();
         this.bindEvents();
         this.resize();
+    }
+
+    /**
+     * Initializes the WebGL renderer with graceful fallback if WebGL is unavailable.
+     *
+     * @returns {void}
+     */
+    initWebGL() {
+        try {
+            const renderer = new THREE.WebGLRenderer({
+                canvas: this.canvas,
+                antialias: true,
+                alpha: true,
+                powerPreference: "high-performance",
+            });
+            renderer.setPixelRatio(this.dpr);
+            renderer.setClearColor(0x000000, 0);
+            this.renderer = renderer;
+            this.webglAvailable = true;
+        } catch {
+            this.renderer = null;
+            this.webglAvailable = false;
+        }
+    }
+
+    /**
+     * Sets up matte studio lighting, ground CAD grid, and firewall reference outline.
+     *
+     * @returns {void}
+     */
+    initLightsAndReferenceGrid() {
+        this.keyLight.position.set(220, 340, 260);
+        this.fillLight.position.set(-240, 120, -180);
+        this.scene.add(this.ambientLight);
+        this.scene.add(this.keyLight);
+        this.scene.add(this.fillLight);
+
+        const gridSize = 210;
+        const step = 35;
+        const gridY = -62;
+        /** @type {Array<number>} */
+        const gridPositions = [];
+        /** @type {Array<number>} */
+        const axisPositions = [];
+
+        for (let i = -gridSize; i <= gridSize; i += step) {
+            if (i === 0) {
+                axisPositions.push(i, gridY, -gridSize, i, gridY, gridSize);
+                axisPositions.push(-gridSize, gridY, i, gridSize, gridY, i);
+            } else {
+                gridPositions.push(i, gridY, -gridSize, i, gridY, gridSize);
+                gridPositions.push(-gridSize, gridY, i, gridSize, gridY, i);
+            }
+        }
+
+        const gridGeom = new THREE.BufferGeometry();
+        gridGeom.setAttribute("position", new THREE.Float32BufferAttribute(gridPositions, 3));
+        this.gridMaterial = new THREE.LineBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.06,
+        });
+        this.scene.add(new THREE.LineSegments(gridGeom, this.gridMaterial));
+
+        const axisGeom = new THREE.BufferGeometry();
+        axisGeom.setAttribute("position", new THREE.Float32BufferAttribute(axisPositions, 3));
+        this.axisMaterial = new THREE.LineBasicMaterial({
+            color: 0x479ec2,
+            transparent: true,
+            opacity: 0.22,
+        });
+        this.scene.add(new THREE.LineSegments(axisGeom, this.axisMaterial));
+
+        const fwPositions = [
+            -125, -62, -135, 125, -62, -135, 125, -62, -135, 125, 48, -135, 125, 48, -135, -125, 48,
+            -135, -125, 48, -135, -125, -62, -135,
+        ];
+        const fwGeom = new THREE.BufferGeometry();
+        fwGeom.setAttribute("position", new THREE.Float32BufferAttribute(fwPositions, 3));
+        this.firewallMaterial = new THREE.LineBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.1,
+        });
+        this.scene.add(new THREE.LineSegments(fwGeom, this.firewallMaterial));
+    }
+
+    /**
+     * Initializes a single `THREE.InstancedMesh` for 1-draw-call smoke particles.
+     *
+     * @returns {void}
+     */
+    initSmokeInstancedMesh() {
+        const sphereGeom = new THREE.SphereGeometry(1, 8, 6);
+        const smokeMat = new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.62,
+            depthWrite: false,
+        });
+        const mesh = new THREE.InstancedMesh(sphereGeom, smokeMat, MAX_SMOKE_INSTANCES);
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        mesh.count = 0;
+        mesh.visible = false;
+        mesh.frustumCulled = false;
+        this.scene.add(mesh);
+        this.smokeMesh = mesh;
+    }
+
+    /**
+     * Creates the lightweight 2D HTML overlay layer for razor-sharp labels and callouts.
+     *
+     * @returns {void}
+     */
+    initOverlayLayer() {
+        this.overlayLayer.className = "loc-scene-overlay";
+        this.pane.appendChild(this.overlayLayer);
+
+        for (const item of SCENE_ORIENTATION_LABELS) {
+            const span = document.createElement("span");
+            span.className = "loc-orient-label mono";
+            span.textContent = item.text;
+            span.style.display = "none";
+            this.overlayLayer.appendChild(span);
+            this.orientEls.push({ el: span, pos: item.pos });
+        }
+    }
+
+    /**
+     * Synchronizes lighting and reference grid colors with the active light/dark theme.
+     *
+     * @returns {void}
+     */
+    applyThemeLighting() {
+        const isLight = this.theme === THEMES.LIGHT;
+        this.ambientLight.intensity = isLight ? 0.88 : 0.72;
+        this.keyLight.intensity = isLight ? 0.74 : 0.85;
+        this.fillLight.intensity = isLight ? 0.34 : 0.32;
+
+        if (this.gridMaterial) {
+            this.gridMaterial.color.setHex(isLight ? 0x16171a : 0xffffff);
+            this.gridMaterial.opacity = isLight ? 0.08 : 0.05;
+        }
+        if (this.axisMaterial) {
+            this.axisMaterial.color.setHex(isLight ? 0x0869cb : 0x479ec2);
+            this.axisMaterial.opacity = isLight ? 0.2 : 0.24;
+        }
+        if (this.firewallMaterial) {
+            this.firewallMaterial.color.setHex(isLight ? 0x16171a : 0xffffff);
+            this.firewallMaterial.opacity = isLight ? 0.14 : 0.09;
+        }
+    }
+
+    /**
+     * Disposes existing archetype geometries and materials before loading a new scene spec.
+     *
+     * @returns {void}
+     */
+    clearArchetypeMeshes() {
+        for (const entry of this.boxEntries) {
+            this.archetypeGroup.remove(entry.mesh);
+            entry.mesh.geometry.dispose();
+            entry.material.dispose();
+            entry.edges.geometry.dispose();
+            entry.edgeMaterial.dispose();
+        }
+        for (const entry of this.tubeEntries) {
+            this.archetypeGroup.remove(entry.mesh);
+            entry.mesh.geometry.dispose();
+            entry.material.dispose();
+        }
+        this.boxEntries = [];
+        this.tubeEntries = [];
+        this.pickableMeshes = [];
+    }
+
+    /**
+     * Rebuilds Three.js box and tube meshes strictly from `this.sceneSpec`.
+     *
+     * @returns {void}
+     */
+    rebuildArchetypeMeshes() {
+        this.clearArchetypeMeshes();
+        if (!this.sceneSpec) {
+            return;
+        }
+
+        if (Array.isArray(this.sceneSpec.boxes)) {
+            for (const spec of this.sceneSpec.boxes) {
+                const layer = spec.layer || LAYER_IDS.BLOCK;
+                let geom;
+                if (spec.shape === BOX_SHAPES.TORUS) {
+                    const majorR = Math.max(4, Math.min(spec.w, spec.h) * 0.34);
+                    const tubeR = Math.max(2.5, Math.min(spec.d, Math.min(spec.w, spec.h)) * 0.28);
+                    geom = new THREE.TorusGeometry(majorR, tubeR, 14, 24);
+                } else if (spec.shape === BOX_SHAPES.CYLINDER) {
+                    const cylR = Math.max(2, Math.min(spec.w, spec.h) * 0.5);
+                    geom = new THREE.CylinderGeometry(cylR, cylR, Math.max(2, spec.d), 18);
+                    geom.rotateX(Math.PI * 0.5);
+                } else {
+                    geom = new THREE.BoxGeometry(spec.w, spec.h, spec.d);
+                }
+                const material = new THREE.MeshStandardMaterial({
+                    color: new THREE.Color(spec.color || "#808080"),
+                    roughness: 0.85,
+                    metalness: 0.12,
+                    transparent: true,
+                    opacity: 0.98,
+                });
+                const mesh = new THREE.Mesh(geom, material);
+                mesh.position.set(spec.cx, spec.cy, spec.cz);
+
+                const edgeGeom = new THREE.EdgesGeometry(geom);
+                const edgeMaterial = new THREE.LineBasicMaterial({
+                    color: 0x16171a,
+                    transparent: true,
+                    opacity: 0.25,
+                });
+                const edges = new THREE.LineSegments(edgeGeom, edgeMaterial);
+                mesh.add(edges);
+
+                mesh.userData = {
+                    partId: spec.id || "",
+                    layer,
+                    labelPlain: spec.label_plain || "",
+                    labelTech: spec.label_technical || "",
+                };
+
+                this.archetypeGroup.add(mesh);
+                this.boxEntries.push({ mesh, material, edges, edgeMaterial, spec, layer });
+                if (spec.id) {
+                    this.pickableMeshes.push(mesh);
+                }
+            }
+        }
+
+        if (Array.isArray(this.sceneSpec.tubes)) {
+            for (const spec of this.sceneSpec.tubes) {
+                if (!Array.isArray(spec.points) || spec.points.length < 2) {
+                    continue;
+                }
+                const layer = spec.layer || LAYER_IDS.INTAKE;
+                const curvePoints = spec.points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+                const curve = new THREE.CatmullRomCurve3(curvePoints);
+                const tubularSegments = Math.min(64, Math.max(12, spec.points.length * 10));
+                const radius = Math.max(1.0, (spec.radius || 3) * 0.5);
+                const geom = new THREE.TubeGeometry(curve, tubularSegments, radius, 10, false);
+                const material = new THREE.MeshStandardMaterial({
+                    color: new THREE.Color(spec.color || "#808080"),
+                    roughness: 0.82,
+                    metalness: 0.14,
+                    transparent: true,
+                    opacity: 0.98,
+                });
+                const mesh = new THREE.Mesh(geom, material);
+                mesh.userData = {
+                    partId: spec.id || "",
+                    layer,
+                    labelPlain: spec.label_plain || "",
+                    labelTech: spec.label_technical || "",
+                };
+
+                this.archetypeGroup.add(mesh);
+                this.tubeEntries.push({ mesh, material, spec, layer });
+                if (spec.id) {
+                    this.pickableMeshes.push(mesh);
+                }
+            }
+        }
+    }
+
+    /**
+     * Loads a new data-driven `ArchetypeSceneSpec` and rebuilds 3D meshes.
+     *
+     * @param {ArchetypeSceneSpec | null} sceneSpec
+     * @returns {void}
+     */
+    loadArchetype(sceneSpec) {
+        this.setSceneSpec(sceneSpec);
     }
 
     /**
@@ -173,6 +560,102 @@ export class SceneBroker {
         this.sceneSpec = sceneSpec;
         this.hoveredPart = null;
         this.hideTooltip();
+        this.rebuildArchetypeMeshes();
+    }
+
+    /**
+     * Sets the active UI theme (`dark` or `light`).
+     *
+     * @param {ThemeMode} theme
+     * @returns {void}
+     */
+    setTheme(theme) {
+        this.theme = theme === THEMES.LIGHT ? THEMES.LIGHT : THEMES.DARK;
+        this.applyThemeLighting();
+    }
+
+    /**
+     * Replaces the visible engine bay layer set.
+     *
+     * @param {Iterable<number>} layers
+     * @returns {void}
+     */
+    setVisibleLayers(layers) {
+        this.visibleLayers = new Set(layers);
+    }
+
+    /**
+     * Sets the active 3D projection mode (`persp` or `ortho`).
+     *
+     * @param {ProjectionMode} projection
+     * @returns {void}
+     */
+    setProjection(projection) {
+        this.projection = projection === PROJECTIONS.ORTHO ? PROJECTIONS.ORTHO : PROJECTIONS.PERSP;
+    }
+
+    /**
+     * Sets the target exploded-view factor (`0`..`1`).
+     *
+     * @param {number} value
+     * @returns {void}
+     */
+    setTargetExplode(value) {
+        this.targetExplode = Number.isFinite(value) ? value : 0;
+    }
+
+    /**
+     * Enables or disables X-Ray transparency mode.
+     *
+     * @param {boolean} enabled
+     * @returns {void}
+     */
+    setXray(enabled) {
+        this.xray = Boolean(enabled);
+    }
+
+    /**
+     * Updates smoke-test active state and optional smoke equipment callouts.
+     *
+     * @param {boolean} active
+     * @param {Array<SmokeEquipmentSpec>} [equipment]
+     * @returns {void}
+     */
+    setSmokeState(active, equipment) {
+        this.smokeActive = Boolean(active);
+        if (equipment !== undefined) {
+            this.setSmokeEquipment(equipment);
+        }
+    }
+
+    /**
+     * Sets the selected component part ID.
+     *
+     * @param {string} partId
+     * @returns {void}
+     */
+    setSelectedPart(partId) {
+        this.selectedPartId = partId || "";
+    }
+
+    /**
+     * Sets the selected wire net ID.
+     *
+     * @param {string} wireId
+     * @returns {void}
+     */
+    setSelectedWire(wireId) {
+        this.selectedWireId = wireId || "";
+    }
+
+    /**
+     * Sets the active language register (`plain` or `tech`).
+     *
+     * @param {LanguageRegister} register
+     * @returns {void}
+     */
+    setRegister(register) {
+        this.register = register === REGISTERS.TECH ? REGISTERS.TECH : REGISTERS.PLAIN;
     }
 
     /**
@@ -221,6 +704,16 @@ export class SceneBroker {
      * @param {number} factor
      * @returns {void}
      */
+    applyZoom(factor) {
+        this.applyZoomFactor(factor);
+    }
+
+    /**
+     * Multiplies target camera zoom by `factor`, clamped via the configured bounds.
+     *
+     * @param {number} factor
+     * @returns {void}
+     */
     applyZoomFactor(factor) {
         this.targetCam.zoom = this.clampZoomFn(this.targetCam.zoom * factor);
     }
@@ -242,6 +735,15 @@ export class SceneBroker {
      */
     getTargetZoom() {
         return this.targetCam.zoom;
+    }
+
+    /**
+     * Returns the current interpolated camera zoom multiplier.
+     *
+     * @returns {number}
+     */
+    getCurrentZoom() {
+        return this.cam.zoom;
     }
 
     /**
@@ -432,7 +934,7 @@ export class SceneBroker {
     }
 
     /**
-     * Resizes the canvas backing buffer to match its container and device pixel ratio.
+     * Resizes the WebGL renderer and frustum-matched cameras to fit the viewport pane.
      *
      * @returns {void}
      */
@@ -440,9 +942,90 @@ export class SceneBroker {
         const rect = this.pane.getBoundingClientRect();
         this.width = Math.max(10, rect.width);
         this.height = Math.max(10, rect.height);
-        this.canvas.width = Math.floor(this.width * this.dpr);
-        this.canvas.height = Math.floor(this.height * this.dpr);
-        this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        if (this.renderer) {
+            this.renderer.setPixelRatio(this.dpr);
+            this.renderer.setSize(this.width, this.height, false);
+        }
+        this.updateCameraFrustums();
+    }
+
+    /**
+     * Computes frustum-matched perspective and orthographic projection parameters.
+     *
+     * @returns {{ halfH: number, halfW: number }}
+     */
+    updateCameraFrustums() {
+        const aspect = this.width / this.height;
+        const halfH = aspect >= 1 ? BASE_FRUSTUM_HALF : BASE_FRUSTUM_HALF / aspect;
+        const halfW = halfH * aspect;
+
+        const perspFov = 2 * Math.atan(halfH / BASE_CAMERA_DISTANCE) * (180 / Math.PI);
+        this.perspCamera.fov = perspFov;
+        this.perspCamera.aspect = aspect;
+        this.perspCamera.zoom = this.cam.zoom;
+        this.perspCamera.updateProjectionMatrix();
+
+        this.orthoCamera.left = -halfW;
+        this.orthoCamera.right = halfW;
+        this.orthoCamera.top = halfH;
+        this.orthoCamera.bottom = -halfH;
+        this.orthoCamera.zoom = this.cam.zoom;
+        this.orthoCamera.updateProjectionMatrix();
+
+        return { halfH, halfW };
+    }
+
+    /**
+     * Returns the currently active Three.js camera (`PerspectiveCamera` or `OrthographicCamera`).
+     *
+     * @returns {THREE.Camera}
+     */
+    getActiveCamera() {
+        return this.projection === PROJECTIONS.ORTHO ? this.orthoCamera : this.perspCamera;
+    }
+
+    /**
+     * Synchronizes both cameras' orbital pose and screen-space pan with `this.cam`.
+     *
+     * @returns {void}
+     */
+    syncCameraTransform() {
+        const { halfH } = this.updateCameraFrustums();
+        const cy = Math.cos(this.cam.yaw);
+        const sy = Math.sin(this.cam.yaw);
+        const cp = Math.cos(this.cam.pitch);
+        const sp = Math.sin(this.cam.pitch);
+
+        // Direction from origin toward the orbital camera
+        const dirX = sy * cp;
+        const dirY = sp;
+        const dirZ = cy * cp;
+
+        this.camForwardVec.set(-dirX, -dirY, -dirZ).normalize();
+        this.camRightVec.set(cy, 0, -sy).normalize();
+        this.camUpVec.crossVectors(this.camRightVec, this.camForwardVec).normalize();
+
+        const worldUnitsPerPixel = (2 * halfH) / (this.height * Math.max(0.05, this.cam.zoom));
+        this.camTargetVec
+            .set(0, 0, 0)
+            .addScaledVector(this.camRightVec, -this.cam.panX * worldUnitsPerPixel)
+            .addScaledVector(this.camUpVec, this.cam.panY * worldUnitsPerPixel);
+
+        const posX = this.camTargetVec.x + dirX * BASE_CAMERA_DISTANCE;
+        const posY = this.camTargetVec.y + dirY * BASE_CAMERA_DISTANCE;
+        const posZ = this.camTargetVec.z + dirZ * BASE_CAMERA_DISTANCE;
+
+        this.perspCamera.position.set(posX, posY, posZ);
+        this.perspCamera.up.copy(this.camUpVec);
+        this.perspCamera.lookAt(this.camTargetVec);
+        this.perspCamera.updateMatrixWorld();
+
+        this.orthoCamera.position.set(posX, posY, posZ);
+        this.orthoCamera.up.copy(this.camUpVec);
+        this.orthoCamera.lookAt(this.camTargetVec);
+        this.orthoCamera.updateMatrixWorld();
     }
 
     /**
@@ -454,40 +1037,6 @@ export class SceneBroker {
         if (this.tooltip) {
             this.tooltip.style.display = "none";
         }
-    }
-
-    /**
-     * Projects a 3D world point into 2D screen coordinates.
-     *
-     * @param {number} x
-     * @param {number} y
-     * @param {number} z
-     * @returns {{ x: number, y: number, z: number, scale: number }}
-     */
-    project(x, y, z) {
-        const cy = Math.cos(this.cam.yaw);
-        const sy = Math.sin(this.cam.yaw);
-        const cp = Math.cos(this.cam.pitch);
-        const sp = Math.sin(this.cam.pitch);
-
-        const rx = x * cy - z * sy;
-        const rz = x * sy + z * cy;
-        const ry = y * cp - rz * sp;
-        const tz = y * sp + rz * cp;
-
-        const baseScale = (Math.min(this.width, this.height) / 440) * this.cam.zoom;
-        let scale = baseScale;
-        if (this.projection === PROJECTIONS.PERSP) {
-            const fov = 760;
-            scale = (fov / (fov - tz + 260)) * baseScale * 1.25;
-        }
-
-        return {
-            x: this.width * 0.5 + this.cam.panX + rx * scale,
-            y: this.height * 0.5 + this.cam.panY - ry * scale,
-            z: tz,
-            scale,
-        };
     }
 
     /**
@@ -532,33 +1081,6 @@ export class SceneBroker {
     }
 
     /**
-     * Shades a 6-digit hex color by a flat matte luminance multiplier.
-     *
-     * @param {string} hex
-     * @param {number} factor
-     * @returns {string}
-     */
-    shadeHex(hex, factor) {
-        const h = String(hex || "#808080").replace("#", "");
-        if (h.length !== 6) {
-            return hex;
-        }
-        const r = Math.min(
-            255,
-            Math.max(0, Math.round(Number.parseInt(h.slice(0, 2), 16) * factor)),
-        );
-        const g = Math.min(
-            255,
-            Math.max(0, Math.round(Number.parseInt(h.slice(2, 4), 16) * factor)),
-        );
-        const b = Math.min(
-            255,
-            Math.max(0, Math.round(Number.parseInt(h.slice(4, 6), 16) * factor)),
-        );
-        return `rgb(${r},${g},${b})`;
-    }
-
-    /**
      * Formats a component label with optional suspect rank prefix.
      *
      * @param {string | undefined} id
@@ -576,249 +1098,226 @@ export class SceneBroker {
     }
 
     /**
-     * Adds a projected box primitive from a `BoxSpec` to the painter's list.
+     * Synchronizes mesh visibility, exploded offsets, X-Ray opacity, and selection/wire colors.
      *
-     * @param {Array<Object>} faces
-     * @param {BoxSpec} spec
      * @returns {void}
      */
-    addBox(faces, spec) {
-        const layer = spec.layer || LAYER_IDS.BLOCK;
-        if (!this.isLayerRendered(layer)) {
-            return;
-        }
-
-        const [ox, oy, oz] = this.layerOffset(layer);
-        const x0 = spec.cx + ox - spec.w / 2;
-        const x1 = spec.cx + ox + spec.w / 2;
-        const y0 = spec.cy + oy - spec.h / 2;
-        const y1 = spec.cy + oy + spec.h / 2;
-        const z0 = spec.cz + oz - spec.d / 2;
-        const z1 = spec.cz + oz + spec.d / 2;
-
-        const verts = [
-            [x0, y0, z0],
-            [x1, y0, z0],
-            [x1, y1, z0],
-            [x0, y1, z0],
-            [x0, y0, z1],
-            [x1, y0, z1],
-            [x1, y1, z1],
-            [x0, y1, z1],
-        ].map((v) => this.project(v[0], v[1], v[2]));
-
-        const quads = [
-            { idx: [4, 5, 6, 7], shade: 1.06 },
-            { idx: [1, 0, 3, 2], shade: 0.78 },
-            { idx: [3, 2, 6, 7], shade: 1.16 },
-            { idx: [0, 1, 5, 4], shade: 0.64 },
-            { idx: [5, 1, 2, 6], shade: 0.92 },
-            { idx: [0, 4, 7, 3], shade: 0.84 },
-        ];
-
+    syncSceneMeshes() {
         const isLight = this.theme === THEMES.LIGHT;
-        const isSelected = Boolean(spec.id && spec.id === this.selectedPartId);
-        const isHovered = Boolean(spec.id && this.hoveredPart && spec.id === this.hoveredPart.id);
-        const isSmokeTractLayer = layer === LAYER_IDS.INTAKE || layer === LAYER_IDS.EXHAUST;
-        const isXray = this.xray || (this.smokeActive && isSmokeTractLayer);
-        const accentCol = isLight ? "#0869cb" : "#0a84ff";
-        const baseEdge = isLight ? "rgba(22,23,26,0.16)" : "rgba(255,255,255,0.12)";
-
-        for (const q of quads) {
-            const pts = q.idx.map((i) => verts[i]);
-            const avgZ = (pts[0].z + pts[1].z + pts[2].z + pts[3].z) * 0.25;
-            let strokeColor = baseEdge;
-            if (isSelected) {
-                strokeColor = accentCol;
-            } else if (isHovered) {
-                strokeColor = isLight ? "#16171a" : "#f2f3f5";
-            }
-            faces.push({
-                type: SCENE_PRIMITIVE_TYPES.POLY,
-                pts,
-                z: avgZ,
-                color: spec.color,
-                shade: q.shade,
-                stroke: strokeColor,
-                lineWidth: isSelected ? 2 : 0.8,
-                alpha: isXray ? 0.22 : 0.96,
-            });
-        }
-
-        if (spec.id) {
-            const center = this.project(spec.cx + ox, spec.cy + oy, spec.cz + oz);
-            const layerTitle = LAYER_LABELS[layer] ? `Layer: ${LAYER_LABELS[layer]}` : "";
-            this.hitRegions.push({
-                id: spec.id,
-                label: this.formatLabel(spec.id, spec.label_plain, spec.label_technical),
-                layerName: layerTitle,
-                x: center.x,
-                y: center.y,
-                r: Math.max(
-                    18,
-                    Math.min(54, Math.max(spec.w, spec.h, spec.d) * center.scale * 0.55),
-                ),
-            });
-        }
-    }
-
-    /**
-     * Adds a projected tube primitive from a `TubeSpec` to the painter's list.
-     *
-     * @param {Array<Object>} faces
-     * @param {TubeSpec} spec
-     * @returns {void}
-     */
-    addTube(faces, spec) {
-        const layer = spec.layer || LAYER_IDS.INTAKE;
+        const accentHex = isLight ? 0x0869cb : 0x0a84ff;
+        const hoverHex = isLight ? 0x16171a : 0xf2f3f5;
+        const baseEdgeHex = isLight ? 0x16171a : 0x0c0d10;
         const wiringVisible = this.visibleLayers.has(WIRING_LAYER_ID) || this.explode > 0.1;
-        if (spec.reveal_with_wiring && !wiringVisible) {
-            return;
-        }
-        if (!this.isLayerRendered(layer)) {
-            return;
-        }
-        if (!Array.isArray(spec.points) || spec.points.length < 2) {
-            return;
+
+        for (const entry of this.boxEntries) {
+            const visible = this.isLayerRendered(entry.layer);
+            entry.mesh.visible = visible;
+            if (!visible) {
+                continue;
+            }
+
+            const [ox, oy, oz] = this.layerOffset(entry.layer);
+            entry.mesh.position.set(entry.spec.cx + ox, entry.spec.cy + oy, entry.spec.cz + oz);
+
+            const isSelected = Boolean(entry.spec.id && entry.spec.id === this.selectedPartId);
+            const isHovered = Boolean(
+                entry.spec.id && this.hoveredPart && entry.spec.id === this.hoveredPart.id,
+            );
+            const isSmokeTract =
+                entry.layer === LAYER_IDS.INTAKE || entry.layer === LAYER_IDS.EXHAUST;
+            const isXray = this.xray || (this.smokeActive && isSmokeTract);
+
+            entry.material.opacity = isXray ? 0.22 : 0.98;
+            entry.material.depthWrite = !isXray;
+
+            if (isSelected) {
+                entry.edgeMaterial.color.setHex(accentHex);
+                entry.edgeMaterial.opacity = 1.0;
+            } else if (isHovered) {
+                entry.edgeMaterial.color.setHex(hoverHex);
+                entry.edgeMaterial.opacity = 0.85;
+            } else {
+                entry.edgeMaterial.color.setHex(baseEdgeHex);
+                entry.edgeMaterial.opacity = isXray ? 0.22 : 0.38;
+            }
         }
 
-        const [ox, oy, oz] = this.layerOffset(layer);
-        const isSelected = Boolean(
-            (spec.id && spec.id === this.selectedPartId) ||
-                (spec.wire_id && spec.wire_id === this.selectedWireId),
-        );
-        const isSmokeTractLayer = layer === LAYER_IDS.INTAKE || layer === LAYER_IDS.EXHAUST;
-        const isXray = this.xray || (this.smokeActive && isSmokeTractLayer && !spec.solid_in_smoke);
-        const color = (spec.wire_id && this.wireColorOverrides.get(spec.wire_id)) || spec.color;
-        const zBias = layer === WIRING_LAYER_ID ? 10 : 0;
+        for (const entry of this.tubeEntries) {
+            const hideForWiring = Boolean(entry.spec.reveal_with_wiring) && !wiringVisible;
+            const visible = !hideForWiring && this.isLayerRendered(entry.layer);
+            entry.mesh.visible = visible;
+            if (!visible) {
+                continue;
+            }
 
-        const projected = spec.points.map((p) => this.project(p[0] + ox, p[1] + oy, p[2] + oz));
-        for (let i = 0; i < projected.length - 1; i++) {
-            const a = projected[i];
-            const b = projected[i + 1];
-            faces.push({
-                type: SCENE_PRIMITIVE_TYPES.TUBE,
-                a,
-                b,
-                z: (a.z + b.z) * 0.5 + zBias,
-                width: Math.max(2.2, spec.radius * ((a.scale + b.scale) * 0.5)),
-                color,
-                selected: isSelected,
-                xray: isXray,
-            });
-        }
+            const [ox, oy, oz] = this.layerOffset(entry.layer);
+            entry.mesh.position.set(ox, oy, oz);
 
-        if (spec.id) {
-            const mid = projected[Math.floor(projected.length / 2)];
-            const layerTitle = LAYER_LABELS[layer] ? `Layer: ${LAYER_LABELS[layer]}` : "";
-            this.hitRegions.push({
-                id: spec.id,
-                label: this.formatLabel(spec.id, spec.label_plain, spec.label_technical),
-                layerName: layerTitle,
-                x: mid.x,
-                y: mid.y,
-                r: Math.max(18, Math.min(46, spec.radius * mid.scale * 1.4)),
-            });
+            const isSelected = Boolean(
+                (entry.spec.id && entry.spec.id === this.selectedPartId) ||
+                    (entry.spec.wire_id && entry.spec.wire_id === this.selectedWireId),
+            );
+            const isSmokeTract =
+                entry.layer === LAYER_IDS.INTAKE || entry.layer === LAYER_IDS.EXHAUST;
+            const isXray =
+                this.xray || (this.smokeActive && isSmokeTract && !entry.spec.solid_in_smoke);
+
+            if (isSelected) {
+                entry.material.color.setHex(accentHex);
+            } else {
+                const overrideColor = entry.spec.wire_id
+                    ? this.wireColorOverrides.get(entry.spec.wire_id)
+                    : undefined;
+                entry.material.color.set(overrideColor || entry.spec.color || "#808080");
+            }
+            entry.material.opacity = isXray ? 0.26 : 0.98;
+            entry.material.depthWrite = !isXray;
         }
     }
 
     /**
-     * Builds the entire 3D scene strictly from `this.sceneSpec`.
+     * Updates the single `THREE.InstancedMesh` buffer for all active smoke particles.
      *
-     * @param {Array<Object>} faces
-     * @param {Array<SceneMarker>} markers
+     * @param {ReadonlyArray<SmokeParticle>} particles
      * @returns {void}
      */
-    buildScene(faces, markers) {
-        this.hitRegions = [];
-        const isLight = this.theme === THEMES.LIGHT;
-        const isTech = this.register === REGISTERS.TECH;
-
-        const gridColor = isLight ? "rgba(22,23,26,0.06)" : "rgba(255,255,255,0.045)";
-        const axisColor = isLight ? "rgba(8,105,203,0.18)" : "rgba(71,158,194,0.22)";
-        const fwColor = isLight ? "rgba(22,23,26,0.12)" : "rgba(255,255,255,0.08)";
-
-        // Generic Ground CAD Reference Grid
-        const gridSize = 210;
-        const step = 35;
-        for (let i = -gridSize; i <= gridSize; i += step) {
-            const p1 = this.project(i, -62, -gridSize);
-            const p2 = this.project(i, -62, gridSize);
-            faces.push({
-                type: SCENE_PRIMITIVE_TYPES.LINE,
-                a: p1,
-                b: p2,
-                z: -900,
-                color: i === 0 ? axisColor : gridColor,
-                width: 1,
-            });
-
-            const q1 = this.project(-gridSize, -62, i);
-            const q2 = this.project(gridSize, -62, i);
-            faces.push({
-                type: SCENE_PRIMITIVE_TYPES.LINE,
-                a: q1,
-                b: q2,
-                z: -900,
-                color: i === 0 ? axisColor : gridColor,
-                width: 1,
-            });
+    syncSmokeParticles(particles) {
+        if (!this.smokeMesh) {
+            return;
         }
-
-        // Generic Firewall Reference Outline
-        const fw = [
-            [-125, -62, -135],
-            [125, -62, -135],
-            [125, 48, -135],
-            [-125, 48, -135],
-        ].map((p) => this.project(p[0], p[1], p[2]));
-        for (let i = 0; i < 4; i++) {
-            faces.push({
-                type: SCENE_PRIMITIVE_TYPES.LINE,
-                a: fw[i],
-                b: fw[(i + 1) % 4],
-                z: -850,
-                color: fwColor,
-                width: 1,
-            });
-        }
-
-        if (!this.sceneSpec) {
+        const count = Math.min(particles.length, MAX_SMOKE_INSTANCES);
+        if (count === 0) {
+            this.smokeMesh.count = 0;
+            this.smokeMesh.visible = false;
             return;
         }
 
-        if (Array.isArray(this.sceneSpec.boxes)) {
-            for (const box of this.sceneSpec.boxes) {
-                this.addBox(faces, box);
-            }
+        const isLight = this.theme === THEMES.LIGHT;
+        const tractHex = isLight ? 0x0869cb : 0x5ac8fa;
+        const leakHex = isLight ? 0x5a6676 : 0xe8eef5;
+
+        for (let i = 0; i < count; i++) {
+            const p = particles[i];
+            const isTract = p.kind === SMOKE_PARTICLE_KINDS.TRACT;
+            const lifeNorm = isTract
+                ? Math.min(1, Math.max(0, p.t || 0))
+                : Math.min(1, Math.max(0, p.life / Math.max(0.01, p.maxLife)));
+            const envelope = Math.sin(lifeNorm * Math.PI);
+            const scale = Math.max(
+                0.6,
+                p.size * (isTract ? 0.72 : 0.85) * (0.35 + 0.65 * envelope),
+            );
+
+            this.smokePosVec.set(p.x, p.y, p.z);
+            this.smokeScaleVec.set(scale, scale, scale);
+            this.smokeDummyMatrix.compose(this.smokePosVec, this.smokeQuat, this.smokeScaleVec);
+            this.smokeMesh.setMatrixAt(i, this.smokeDummyMatrix);
+
+            this.smokeColor.setHex(isTract ? tractHex : leakHex);
+            this.smokeMesh.setColorAt(i, this.smokeColor);
         }
 
-        if (Array.isArray(this.sceneSpec.tubes)) {
-            for (const tube of this.sceneSpec.tubes) {
-                this.addTube(faces, tube);
+        this.smokeMesh.count = count;
+        this.smokeMesh.visible = true;
+        this.smokeMesh.instanceMatrix.needsUpdate = true;
+        if (this.smokeMesh.instanceColor) {
+            this.smokeMesh.instanceColor.needsUpdate = true;
+        }
+    }
+
+    /**
+     * Projects a 3D world point to 2D CSS pixel coordinates inside the viewport pane.
+     *
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     * @param {THREE.Camera} camera
+     * @returns {{ x: number, y: number, visible: boolean }}
+     */
+    projectToScreen(x, y, z, camera) {
+        this.projVec.set(x, y, z).project(camera);
+        const visible = this.projVec.z >= -1 && this.projVec.z <= 1;
+        return {
+            x: (this.projVec.x * 0.5 + 0.5) * this.width,
+            y: (-this.projVec.y * 0.5 + 0.5) * this.height,
+            visible,
+        };
+    }
+
+    /**
+     * Returns or creates a pooled DOM callout element at `index`.
+     *
+     * @param {number} index
+     * @returns {CalloutDomEntry}
+     */
+    getCalloutEntry(index) {
+        if (index < this.calloutPool.length) {
+            return this.calloutPool[index];
+        }
+        const root = document.createElement("div");
+        root.className = "loc-callout";
+        const badge = document.createElement("span");
+        badge.className = "loc-callout-badge mono";
+        const stem = document.createElement("span");
+        stem.className = "loc-callout-stem";
+        root.appendChild(badge);
+        root.appendChild(stem);
+        this.overlayLayer.appendChild(root);
+        const entry = { root, badge, stem };
+        this.calloutPool.push(entry);
+        return entry;
+    }
+
+    /**
+     * Updates the 2D HTML overlay with ground orientation labels and part/smoke callouts.
+     *
+     * @param {THREE.Camera} camera
+     * @returns {void}
+     */
+    syncOverlayLabels(camera) {
+        for (const item of this.orientEls) {
+            const pt = this.projectToScreen(item.pos[0], item.pos[1], item.pos[2], camera);
+            if (!pt.visible) {
+                item.el.style.display = "none";
+                continue;
             }
+            item.el.style.display = "block";
+            item.el.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
         }
 
-        if (Array.isArray(this.sceneSpec.markers)) {
+        const isTech = this.register === REGISTERS.TECH;
+        let usedCount = 0;
+
+        if (this.sceneSpec && Array.isArray(this.sceneSpec.markers)) {
             for (const m of this.sceneSpec.markers) {
                 const layer = m?.layer || LAYER_IDS.BLOCK;
                 if (!m || !Array.isArray(m.pos) || !this.isLayerRendered(layer)) {
                     continue;
                 }
                 const [ox, oy, oz] = this.layerOffset(layer);
+                const pt = this.projectToScreen(
+                    m.pos[0] + ox,
+                    m.pos[1] + oy,
+                    m.pos[2] + oz,
+                    camera,
+                );
+                if (!pt.visible) {
+                    continue;
+                }
+                const entry = this.getCalloutEntry(usedCount);
+                usedCount += 1;
+
                 const tag = this.suspectRanks.has(m.id)
                     ? `#${this.suspectRanks.get(m.id)}`
                     : m.tag || "";
                 const name = isTech
                     ? m.label_technical || m.label_plain
                     : m.label_plain || m.label_technical;
-                markers.push({
-                    id: m.id,
-                    tag,
-                    name: name || m.id,
-                    type: MARKER_KINDS.CALLOUT,
-                    pos: this.project(m.pos[0] + ox, m.pos[1] + oy, m.pos[2] + oz),
-                });
+                entry.badge.textContent = tag ? `${tag} ${name || m.id}` : name || m.id;
+                entry.root.className =
+                    m.id === this.selectedPartId ? "loc-callout is-selected" : "loc-callout";
+                entry.root.style.display = "flex";
+                entry.root.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
             }
         }
 
@@ -828,17 +1327,32 @@ export class SceneBroker {
                     continue;
                 }
                 const [ox, oy, oz] = this.layerOffset(eq.layer || LAYER_IDS.INTAKE);
+                const pt = this.projectToScreen(
+                    eq.pos[0] + ox,
+                    eq.pos[1] + oy,
+                    eq.pos[2] + oz,
+                    camera,
+                );
+                if (!pt.visible) {
+                    continue;
+                }
+                const entry = this.getCalloutEntry(usedCount);
+                usedCount += 1;
+
                 const name = isTech
                     ? eq.label_technical || eq.label_plain
                     : eq.label_plain || eq.label_technical;
-                markers.push({
-                    id: eq.id,
-                    tag: eq.tag || "",
-                    name: name || eq.id,
-                    type: eq.kind || MARKER_KINDS.CONE,
-                    pos: this.project(eq.pos[0] + ox, eq.pos[1] + oy, eq.pos[2] + oz),
-                });
+                entry.badge.textContent = eq.tag ? `${eq.tag} ${name || eq.id}` : name || eq.id;
+                const kindClass =
+                    eq.kind === MARKER_KINDS.PLUG ? "loc-callout is-plug" : "loc-callout is-cone";
+                entry.root.className = kindClass;
+                entry.root.style.display = "flex";
+                entry.root.style.transform = `translate3d(${pt.x.toFixed(1)}px, ${pt.y.toFixed(1)}px, 0)`;
             }
+        }
+
+        for (let i = usedCount; i < this.calloutPool.length; i++) {
+            this.calloutPool[i].root.style.display = "none";
         }
     }
 
@@ -858,23 +1372,47 @@ export class SceneBroker {
     }
 
     /**
-     * Finds the closest interactive component hit region under `(x, y)`.
+     * Performs Three.js raycasting to find the closest visible component under `(x, y)`.
      *
      * @param {number} x
      * @param {number} y
      * @returns {HitRegion | null}
      */
     hitTest(x, y) {
-        let best = null;
-        let bestDist = Number.POSITIVE_INFINITY;
-        for (const r of this.hitRegions) {
-            const d = Math.hypot(x - r.x, y - r.y);
-            if (d <= r.r && d < bestDist) {
-                best = r;
-                bestDist = d;
-            }
+        if (!this.webglAvailable || this.width <= 0 || this.height <= 0) {
+            return null;
         }
-        return best;
+        const visibleTargets = this.pickableMeshes.filter((mesh) => mesh.visible);
+        if (visibleTargets.length === 0) {
+            return null;
+        }
+
+        this.ndcPointer.set((x / this.width) * 2 - 1, -(y / this.height) * 2 + 1);
+        this.raycaster.setFromCamera(this.ndcPointer, this.getActiveCamera());
+        const hits = this.raycaster.intersectObjects(visibleTargets, false);
+        if (hits.length === 0) {
+            return null;
+        }
+
+        const hitMesh = hits[0].object;
+        const data =
+            /** @type {{ partId?: string, layer?: number, labelPlain?: string, labelTech?: string }} */ (
+                hitMesh.userData || {}
+            );
+        if (!data.partId) {
+            return null;
+        }
+
+        const layerNum = data.layer || LAYER_IDS.BLOCK;
+        const layerTitle = LAYER_LABELS[layerNum] ? `Layer: ${LAYER_LABELS[layerNum]}` : "";
+        return {
+            id: data.partId,
+            label: this.formatLabel(data.partId, data.labelPlain, data.labelTech),
+            layerName: layerTitle,
+            x,
+            y,
+            r: 0,
+        };
     }
 
     /**
@@ -925,152 +1463,20 @@ export class SceneBroker {
     }
 
     /**
-     * Draws one flat matte 3D frame including pre-stepped smoke particles and callout markers.
+     * Renders one matte WebGL 3D frame including instanced smoke particles and 2D overlays.
      *
      * @param {ReadonlyArray<SmokeParticle>} particles
      * @returns {void}
      */
     renderFrame(particles) {
-        const ctx = this.ctx;
-        const isLight = this.theme === THEMES.LIGHT;
-        ctx.clearRect(0, 0, this.width, this.height);
+        this.syncCameraTransform();
+        this.syncSceneMeshes();
+        this.syncSmokeParticles(particles);
 
-        const frontLbl = this.project(0, -62, 185);
-        const rearLbl = this.project(0, -62, -172);
-        const leftLbl = this.project(-145, -62, 0);
-        const rightLbl = this.project(145, -62, 0);
-
-        /** @type {Array<any>} */
-        const faces = [];
-        /** @type {Array<SceneMarker>} */
-        const markers = [];
-        this.buildScene(faces, markers);
-
-        faces.sort((a, b) => a.z - b.z);
-
-        const accentCol = isLight ? "#0869cb" : "#0a84ff";
-
-        for (const f of faces) {
-            if (f.type === SCENE_PRIMITIVE_TYPES.LINE) {
-                ctx.beginPath();
-                ctx.moveTo(f.a.x, f.a.y);
-                ctx.lineTo(f.b.x, f.b.y);
-                ctx.strokeStyle = f.color;
-                ctx.lineWidth = f.width;
-                ctx.stroke();
-            } else if (f.type === SCENE_PRIMITIVE_TYPES.POLY) {
-                ctx.save();
-                ctx.globalAlpha = f.alpha;
-                ctx.beginPath();
-                ctx.moveTo(f.pts[0].x, f.pts[0].y);
-                for (let i = 1; i < f.pts.length; i++) {
-                    ctx.lineTo(f.pts[i].x, f.pts[i].y);
-                }
-                ctx.closePath();
-                ctx.fillStyle = this.shadeHex(f.color, f.shade);
-                ctx.fill();
-                ctx.strokeStyle = f.stroke;
-                ctx.lineWidth = f.lineWidth;
-                ctx.stroke();
-                ctx.restore();
-            } else if (f.type === SCENE_PRIMITIVE_TYPES.TUBE) {
-                ctx.save();
-                ctx.globalAlpha = f.xray ? 0.3 : 0.96;
-                ctx.lineCap = "round";
-                ctx.beginPath();
-                ctx.moveTo(f.a.x, f.a.y);
-                ctx.lineTo(f.b.x, f.b.y);
-                ctx.strokeStyle = f.selected ? accentCol : f.color;
-                ctx.lineWidth = f.selected ? f.width + 2 : f.width;
-                ctx.stroke();
-                ctx.restore();
-            }
+        const activeCamera = this.getActiveCamera();
+        if (this.renderer && this.webglAvailable) {
+            this.renderer.render(this.scene, activeCamera);
         }
-
-        // Generic Bay Orientation Labels
-        ctx.save();
-        ctx.font = "600 10px ui-monospace, monospace";
-        ctx.fillStyle = isLight ? "rgba(78, 82, 94, 0.55)" : "rgba(164, 168, 179, 0.45)";
-        ctx.textAlign = "center";
-        ctx.fillText("FRONT", frontLbl.x, frontLbl.y);
-        ctx.fillText("FIREWALL", rearLbl.x, rearLbl.y);
-        ctx.fillText("LEFT", leftLbl.x, leftLbl.y);
-        ctx.fillText("RIGHT", rightLbl.x, rightLbl.y);
-        ctx.restore();
-
-        // 2-Stage Pressurized Smoke Particles (flat matte circles)
-        for (const p of particles) {
-            const sp = this.project(p.x, p.y, p.z);
-            const t = p.life / p.maxLife;
-            const r = Math.max(2, p.size * sp.scale * 1.15);
-            ctx.save();
-            if (p.kind === SMOKE_PARTICLE_KINDS.TRACT) {
-                const alpha = Math.sin(Math.min(1, p.t || 0) * Math.PI) * 0.55;
-                ctx.fillStyle = isLight
-                    ? `rgba(8, 105, 203, ${alpha.toFixed(3)})`
-                    : `rgba(90, 200, 250, ${alpha.toFixed(3)})`;
-                ctx.beginPath();
-                ctx.arc(sp.x, sp.y, r * 0.85, 0, Math.PI * 2);
-                ctx.fill();
-            } else {
-                const alpha = Math.sin(Math.min(1, t) * Math.PI) * 0.52;
-                ctx.fillStyle = isLight
-                    ? `rgba(90, 102, 118, ${alpha.toFixed(3)})`
-                    : `rgba(232, 238, 245, ${alpha.toFixed(3)})`;
-                ctx.beginPath();
-                ctx.arc(sp.x, sp.y, r, 0, Math.PI * 2);
-                ctx.fill();
-            }
-            ctx.restore();
-        }
-
-        // Flat Matte Callout Markers
-        for (const m of markers) {
-            const isSelected = m.id === this.selectedPartId;
-            ctx.save();
-            let bg = isLight ? "#e9eaef" : "#24262b";
-            let textCol = isLight ? "#16171a" : "#f2f3f5";
-            let tickCol = isLight ? "#626673" : "#8b909d";
-
-            if (m.type === MARKER_KINDS.CONE) {
-                bg = accentCol;
-                textCol = "#ffffff";
-                tickCol = accentCol;
-            } else if (m.type === MARKER_KINDS.PLUG) {
-                bg = isLight ? "#c9343a" : "#e5484d";
-                textCol = "#ffffff";
-                tickCol = bg;
-            } else if (isSelected) {
-                bg = accentCol;
-                textCol = "#ffffff";
-                tickCol = accentCol;
-            }
-
-            ctx.font = "600 10.5px ui-monospace, monospace";
-            const label = m.tag ? `${m.tag} ${m.name}` : m.name;
-            const tw = ctx.measureText(label).width;
-            const pw = tw + 14;
-            const ph = 20;
-            const rx = m.pos.x - pw / 2;
-            const ry = m.pos.y - ph - 8;
-
-            ctx.beginPath();
-            ctx.moveTo(m.pos.x, m.pos.y);
-            ctx.lineTo(m.pos.x, ry + ph);
-            ctx.strokeStyle = tickCol;
-            ctx.lineWidth = 1.4;
-            ctx.stroke();
-
-            ctx.beginPath();
-            ctx.roundRect(rx, ry, pw, ph, 6);
-            ctx.fillStyle = bg;
-            ctx.fill();
-
-            ctx.fillStyle = textCol;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(label, m.pos.x, ry + ph / 2 + 0.5);
-            ctx.restore();
-        }
+        this.syncOverlayLabels(activeCamera);
     }
 }

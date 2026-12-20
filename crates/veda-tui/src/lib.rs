@@ -9,6 +9,7 @@
 pub mod app;
 pub mod keymap;
 pub mod launcher;
+pub mod locator;
 pub mod palette;
 pub mod render;
 
@@ -24,6 +25,11 @@ pub use keymap::{HelpEntry, TuiAction, build_neovim_keymap, help_entries};
 pub use launcher::{
     LauncherEntry, PathSuggestion, apply_bash_tab, common_prefix, expand_tilde,
     list_launcher_entries, suggest_paths,
+};
+#[doc(inline)]
+pub use locator::{
+    SchematicCanvas, circuit_tab_options, component_kind_color, fault_severity_color,
+    format_fault_guidance, pin_table_columns, pin_table_rows, wire_role_color,
 };
 #[doc(inline)]
 pub use palette::{

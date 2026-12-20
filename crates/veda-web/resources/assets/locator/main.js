@@ -24,10 +24,8 @@ async function bootstrapLocatorWorkbench() {
     const canvasEl = /** @type {HTMLCanvasElement | null} */ (
         document.getElementById("scene-canvas")
     );
-    const svgEl = /** @type {SVGSVGElement | null} */ (
-        /** @type {unknown} */ (document.getElementById("wiring-svg"))
-    );
-    if (!shellEl || !canvasEl || !svgEl) {
+    const schematicHostEl = document.getElementById("schematic-svg-host");
+    if (!shellEl || !canvasEl || !schematicHostEl) {
         return;
     }
 
@@ -54,7 +52,7 @@ async function bootstrapLocatorWorkbench() {
     );
 
     const schematicBroker = new SchematicDomBroker(
-        svgEl,
+        schematicHostEl,
         document.getElementById("schematic-fault-tag"),
         document.getElementById("schematic-fault-dot"),
         document.getElementById("schematic-fault-label"),

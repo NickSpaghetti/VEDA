@@ -8,6 +8,7 @@ import {
     CAMERA_PRESETS,
     DEFAULT_ARCHETYPE_SLUG,
     DEFAULT_FAULT_KEY,
+    DEFAULT_SCHEMATIC_SLUG,
     DEFAULT_VISIBLE_LAYERS,
     ISLAND_TABS,
     LAYER_IDS,
@@ -23,7 +24,11 @@ import {
  * @typedef {import("../../models/locator-models.js").RankedLocatorPlan} RankedLocatorPlan
  * @typedef {import("../../models/locator-models.js").NodeSpec} NodeSpec
  * @typedef {import("../../models/locator-models.js").RankedSuspectSpec} RankedSuspectSpec
+ * @typedef {import("../../models/locator-models.js").PinoutRowSpec} PinoutRowSpec
  * @typedef {import("../../models/locator-models.js").FaultModelSpec} FaultModelSpec
+ * @typedef {import("../../models/locator-models.js").SchematicSummary} SchematicSummary
+ * @typedef {import("../../models/locator-models.js").SchematicDiagramSpec} SchematicDiagramSpec
+ * @typedef {import("../../models/locator-models.js").SchematicApiResponse} SchematicApiResponse
  * @typedef {import("../../models/locator-models.js").SmokeProfileSpec} SmokeProfileSpec
  * @typedef {import("../../models/locator-models.js").SmokeParticle} SmokeParticle
  * @typedef {import("../../models/locator-models.js").SvgWireVisual} SvgWireVisual
@@ -95,6 +100,14 @@ export class LocatorOrchestrationService {
         this.particles = [];
         /** @type {number} */
         this.loadGeneration = 0;
+        /** @type {number} */
+        this.schematicGeneration = 0;
+        /** @type {Array<SchematicSummary>} */
+        this.schematicCatalog = [];
+        /** @type {SchematicApiResponse | null} */
+        this.activeSchematicData = null;
+        /** @type {string} */
+        this.mountedSvgMarkup = "";
 
         const normalizedTheme = initialTheme === THEMES.LIGHT ? THEMES.LIGHT : THEMES.DARK;
 
@@ -113,6 +126,7 @@ export class LocatorOrchestrationService {
             theme: normalizedTheme,
             selectedPart: "",
             selectedWire: "",
+            activeSchematic: DEFAULT_SCHEMATIC_SLUG,
             activeFault: DEFAULT_FAULT_KEY,
             activeTab: ISLAND_TABS.PROBE,
             loading: false,
@@ -158,17 +172,29 @@ export class LocatorOrchestrationService {
             }
         }
 
-        this.sceneBroker.visibleLayers = new Set(this.state.layers);
-        this.sceneBroker.targetExplode = this.state.explode ? 1 : 0;
-        this.sceneBroker.xray = this.state.xray;
-        this.sceneBroker.smokeActive = this.state.smokeTest;
-        this.sceneBroker.projection = this.state.projection;
-        this.sceneBroker.register = this.state.register;
-        this.sceneBroker.theme = this.state.theme;
-        this.sceneBroker.selectedPartId = this.state.selectedPart;
-        this.sceneBroker.selectedWireId = this.state.selectedWire;
+        this.sceneBroker.setVisibleLayers(this.state.layers);
+        this.sceneBroker.setTargetExplode(this.state.explode ? 1 : 0);
+        this.sceneBroker.setXray(this.state.xray);
+        this.sceneBroker.setSmokeState(
+            this.state.smokeTest,
+            smokeProfile ? smokeProfile.equipment : [],
+        );
+        this.sceneBroker.setProjection(this.state.projection);
+        this.sceneBroker.setRegister(this.state.register);
+        this.sceneBroker.setTheme(this.state.theme);
+        this.sceneBroker.setSelectedPart(this.state.selectedPart);
+        this.sceneBroker.setSelectedWire(this.state.selectedWire);
         this.sceneBroker.setWireColorOverrides(wireColorOverrides);
-        this.sceneBroker.setSmokeEquipment(smokeProfile ? smokeProfile.equipment : []);
+
+        if (this.activeSchematicData) {
+            const nextSvg = isTech
+                ? this.activeSchematicData.svg_technical || this.activeSchematicData.svg_plain
+                : this.activeSchematicData.svg_plain || this.activeSchematicData.svg_technical;
+            if (nextSvg && nextSvg !== this.mountedSvgMarkup) {
+                this.schematicBroker.mountSvg(nextSvg);
+                this.mountedSvgMarkup = nextSvg;
+            }
+        }
 
         /** @type {Map<string, SvgWireVisual>} */
         const svgVisuals = new Map();
@@ -191,7 +217,8 @@ export class LocatorOrchestrationService {
     }
 
     /**
-     * Hydrates scene specification and ranked diagnostic plan from the API.
+     * Hydrates schematic catalog, scene specification, ranked diagnostic plan,
+     * and the initial node-matched pure-Rust 2D schematic from the API.
      *
      * @param {string} sessionId
      * @param {string} archetypeSlug
@@ -201,7 +228,76 @@ export class LocatorOrchestrationService {
     async initialize(sessionId, archetypeSlug, initialFocus = "") {
         this.state.sessionId = sessionId || "";
         const slug = archetypeSlug || DEFAULT_ARCHETYPE_SLUG;
-        await this.loadArchetypeAndPlan(slug, initialFocus);
+        const [catalog] = await Promise.all([
+            this.apiBroker.fetchSchematicCatalog().catch(() => []),
+            this.loadArchetypeAndPlan(slug, initialFocus),
+        ]);
+        this.schematicCatalog = Array.isArray(catalog) ? catalog : [];
+        const matchedSlug =
+            this.resolveSchematicSlugForNode(this.state.selectedPart) || DEFAULT_SCHEMATIC_SLUG;
+        await this.selectSchematic(matchedSlug);
+    }
+
+    /**
+     * Resolves a schematic slug whose `node_ids` include `nodeId`, or `null` if none match.
+     *
+     * @param {string} nodeId
+     * @returns {string | null}
+     */
+    resolveSchematicSlugForNode(nodeId) {
+        if (!nodeId || !Array.isArray(this.schematicCatalog)) {
+            return null;
+        }
+        for (const item of this.schematicCatalog) {
+            if (item && Array.isArray(item.node_ids) && item.node_ids.includes(nodeId)) {
+                return item.slug;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Loads a pure-Rust 2D schematic by slug, mounts its register-matched SVG,
+     * updates pinouts and fault models, and re-renders the workbench.
+     *
+     * @param {string} slug
+     * @returns {Promise<void>}
+     */
+    async selectSchematic(slug) {
+        const cleanSlug = String(slug || "").trim();
+        if (!cleanSlug) {
+            return;
+        }
+        const generation = ++this.schematicGeneration;
+        try {
+            const response = await this.apiBroker.fetchSchematic(cleanSlug);
+            if (generation !== this.schematicGeneration) {
+                return;
+            }
+            this.activeSchematicData = response;
+            this.state.activeSchematic = response?.diagram?.slug || cleanSlug;
+
+            const activePinouts = this.getActivePinouts();
+            const hasSelectedWire = activePinouts.some(
+                (row) => row && row.wire_id === this.state.selectedWire,
+            );
+            if (!hasSelectedWire && activePinouts.length > 0) {
+                this.state.selectedWire = activePinouts[0].wire_id;
+            }
+
+            const defaultFault = this.faultSimService.resolveFaultModel(
+                this.buildFaultModelContainer(),
+                DEFAULT_FAULT_KEY,
+            );
+            this.state.activeFault = defaultFault ? defaultFault.key : DEFAULT_FAULT_KEY;
+            this.mountedSvgMarkup = "";
+            this.emit();
+        } catch {
+            if (generation !== this.schematicGeneration) {
+                return;
+            }
+            this.emit();
+        }
     }
 
     /**
@@ -286,7 +382,7 @@ export class LocatorOrchestrationService {
             }
         }
 
-        this.sceneBroker.setSceneSpec(sceneSpec);
+        this.sceneBroker.loadArchetype(sceneSpec);
         this.sceneBroker.setSuspectRanks(rankMap);
 
         const firstSuspect =
@@ -519,6 +615,10 @@ export class LocatorOrchestrationService {
                 this.sceneBroker.setTargetCamera(pose);
             }
         }
+        const mappedSlug = this.resolveSchematicSlugForNode(partId);
+        if (mappedSlug && mappedSlug !== this.state.activeSchematic) {
+            this.selectSchematic(mappedSlug).catch(() => undefined);
+        }
         this.emit();
     }
 
@@ -544,13 +644,16 @@ export class LocatorOrchestrationService {
     }
 
     /**
-     * Activates a What-If fault model from `plan.fault_models`.
+     * Activates a What-If fault model from the active schematic or plan.
      *
      * @param {string} faultKey
      * @returns {void}
      */
     setFault(faultKey) {
-        const model = this.faultSimService.resolveFaultModel(this.plan, faultKey);
+        const model = this.faultSimService.resolveFaultModel(
+            this.buildFaultModelContainer(),
+            faultKey,
+        );
         this.state.activeFault = model ? model.key : faultKey;
         this.state.layers.add(WIRING_LAYER_ID);
         if (model?.highlighted_wire_id) {
@@ -653,12 +756,80 @@ export class LocatorOrchestrationService {
     }
 
     /**
-     * Returns the active `FaultModelSpec` from the hydrated plan.
+     * Returns the catalog of available 2D schematics.
+     *
+     * @returns {ReadonlyArray<SchematicSummary>}
+     */
+    getSchematicCatalog() {
+        return this.schematicCatalog;
+    }
+
+    /**
+     * Returns the active schematic diagram metadata, if loaded.
+     *
+     * @returns {SchematicDiagramSpec | SchematicSummary | null}
+     */
+    getActiveSchematicMeta() {
+        if (this.activeSchematicData?.diagram) {
+            return this.activeSchematicData.diagram;
+        }
+        const match = this.schematicCatalog.find((s) => s && s.slug === this.state.activeSchematic);
+        return match || null;
+    }
+
+    /**
+     * Returns the active pinout rows (from the active schematic, falling back to `plan.pinouts`).
+     *
+     * @returns {Array<PinoutRowSpec>}
+     */
+    getActivePinouts() {
+        if (
+            this.activeSchematicData &&
+            Array.isArray(this.activeSchematicData.pinouts) &&
+            this.activeSchematicData.pinouts.length > 0
+        ) {
+            return this.activeSchematicData.pinouts;
+        }
+        return this.plan && Array.isArray(this.plan.pinouts) ? this.plan.pinouts : [];
+    }
+
+    /**
+     * Returns the active fault models (from the active schematic, falling back to `plan.fault_models`).
+     *
+     * @returns {Array<FaultModelSpec>}
+     */
+    getActiveFaultModels() {
+        if (
+            this.activeSchematicData &&
+            Array.isArray(this.activeSchematicData.fault_models) &&
+            this.activeSchematicData.fault_models.length > 0
+        ) {
+            return this.activeSchematicData.fault_models;
+        }
+        return this.plan && Array.isArray(this.plan.fault_models) ? this.plan.fault_models : [];
+    }
+
+    /**
+     * Builds a lightweight container matching `FaultSimService.resolveFaultModel`.
+     *
+     * @returns {RankedLocatorPlan}
+     */
+    buildFaultModelContainer() {
+        return /** @type {RankedLocatorPlan} */ (
+            /** @type {unknown} */ ({ fault_models: this.getActiveFaultModels() })
+        );
+    }
+
+    /**
+     * Returns the active `FaultModelSpec` from the active schematic or hydrated plan.
      *
      * @returns {FaultModelSpec | null}
      */
     getActiveFaultModel() {
-        return this.faultSimService.resolveFaultModel(this.plan, this.state.activeFault);
+        return this.faultSimService.resolveFaultModel(
+            this.buildFaultModelContainer(),
+            this.state.activeFault,
+        );
     }
 
     /**
@@ -671,14 +842,14 @@ export class LocatorOrchestrationService {
     }
 
     /**
-     * Resolves a human-readable circuit label for a wire ID from `plan.pinouts`.
+     * Resolves a human-readable circuit label for a wire ID from active pinouts.
      *
      * @param {string} wireId
      * @returns {string}
      */
     getWireLabel(wireId) {
         const isTech = this.state.register === REGISTERS.TECH;
-        const pinouts = this.plan && Array.isArray(this.plan.pinouts) ? this.plan.pinouts : [];
+        const pinouts = this.getActivePinouts();
         const row = pinouts.find((p) => p && p.wire_id === wireId);
         if (row) {
             const circuit = isTech

@@ -1,9 +1,10 @@
 /**
  * @fileoverview Pure DOM broker for the 2D Interactive SVG Wiring Schematic.
- * Contains zero diagnostic or fault-simulation policy.
+ * Mounts server-rendered pure-Rust SVG markup into `#schematic-svg-host`,
+ * re-caches wire/flow/pin nodes, and applies visual state with zero diagnostic policy.
  */
 
-import { STATUS_CODES } from "../models/locator-models.js";
+import { SCHEMATIC_SELECTORS, STATUS_CODES } from "../models/locator-models.js";
 
 /**
  * @typedef {import("../models/locator-models.js").SvgWireVisual} SvgWireVisual
@@ -11,7 +12,7 @@ import { STATUS_CODES } from "../models/locator-models.js";
  */
 
 /**
- * Broker encapsulating 2D SVG net highlighting, pin click binding,
+ * Broker encapsulating 2D SVG mounting, net highlighting, pin click binding,
  * register text synchronization, wire visual overrides, and fault badge DOM updates.
  * @class
  */
@@ -19,14 +20,16 @@ export class SchematicDomBroker {
     /**
      * Creates a new `SchematicDomBroker`.
      *
-     * @param {SVGSVGElement} svgEl
+     * @param {HTMLElement} hostEl
      * @param {HTMLElement | null} faultTagEl
      * @param {HTMLElement | null} faultDotEl
      * @param {HTMLElement | null} faultLabelEl
      */
-    constructor(svgEl, faultTagEl, faultDotEl, faultLabelEl) {
-        /** @type {SVGSVGElement} */
-        this.svg = svgEl;
+    constructor(hostEl, faultTagEl, faultDotEl, faultLabelEl) {
+        /** @type {HTMLElement} */
+        this.host = hostEl;
+        /** @type {SVGSVGElement | null} */
+        this.svg = null;
         /** @type {HTMLElement | null} */
         this.faultTag = faultTagEl;
         /** @type {HTMLElement | null} */
@@ -34,15 +37,64 @@ export class SchematicDomBroker {
         /** @type {HTMLElement | null} */
         this.faultLabel = faultLabelEl;
         /** @type {Array<SVGElement>} */
-        this.wires = Array.from(svgEl.querySelectorAll(".loc-wire-path"));
+        this.wires = [];
         /** @type {Array<SVGElement>} */
-        this.pins = Array.from(svgEl.querySelectorAll(".loc-pin-node"));
+        this.flows = [];
+        /** @type {Array<SVGElement>} */
+        this.pins = [];
         /** @type {Map<string, string>} */
         this.baseStrokes = new Map();
+        /** @type {((wireId: string) => void) | null} */
+        this.wireClickHandler = null;
+
+        this.cacheElements();
+    }
+
+    /**
+     * Injects server-rendered pure-Rust SVG markup into the host container,
+     * re-caches `.wire-base`/`.wire-flow`/`.pin-node` elements, and re-binds click handlers.
+     *
+     * @param {string} svgMarkup
+     * @returns {void}
+     */
+    mountSvg(svgMarkup) {
+        this.host.innerHTML = svgMarkup || "";
+        this.cacheElements();
+        if (this.wireClickHandler) {
+            this.attachClickListeners(this.wireClickHandler);
+        }
+    }
+
+    /**
+     * Re-queries and caches interactive SVG elements and their original wire strokes.
+     *
+     * @returns {void}
+     */
+    cacheElements() {
+        const foundSvg = this.host.querySelector("svg");
+        this.svg = /** @type {SVGSVGElement | null} */ (/** @type {unknown} */ (foundSvg));
+        this.wires = [];
+        this.flows = [];
+        this.pins = [];
+        this.baseStrokes.clear();
+
+        if (!this.svg) {
+            return;
+        }
+
+        this.wires = /** @type {Array<SVGElement>} */ (
+            Array.from(this.svg.querySelectorAll(SCHEMATIC_SELECTORS.WIRE))
+        );
+        this.flows = /** @type {Array<SVGElement>} */ (
+            Array.from(this.svg.querySelectorAll(SCHEMATIC_SELECTORS.FLOW))
+        );
+        this.pins = /** @type {Array<SVGElement>} */ (
+            Array.from(this.svg.querySelectorAll(SCHEMATIC_SELECTORS.PIN))
+        );
 
         for (const wire of this.wires) {
-            const wireId = wire.dataset.wire;
-            const stroke = wire.getAttribute("stroke");
+            const wireId = wire.dataset.wire || wire.getAttribute("data-wire") || "";
+            const stroke = wire.getAttribute("stroke") || "";
             if (wireId && stroke) {
                 this.baseStrokes.set(wireId, stroke);
             }
@@ -59,23 +111,36 @@ export class SchematicDomBroker {
     }
 
     /**
-     * Binds click listeners on every SVG wire trace and pin node.
+     * Registers and attaches click listeners on every mounted SVG wire trace and pin node.
      *
      * @param {(wireId: string) => void} handler
      * @returns {void}
      */
     bindWireClicks(handler) {
+        this.wireClickHandler = handler;
+        this.attachClickListeners(handler);
+    }
+
+    /**
+     * Attaches click listeners to the currently cached wire and pin SVG elements.
+     *
+     * @param {(wireId: string) => void} handler
+     * @returns {void}
+     */
+    attachClickListeners(handler) {
         for (const wire of this.wires) {
             wire.addEventListener("click", () => {
-                if (wire.dataset.wire) {
-                    handler(wire.dataset.wire);
+                const wireId = wire.dataset.wire || wire.getAttribute("data-wire");
+                if (wireId) {
+                    handler(wireId);
                 }
             });
         }
         for (const pin of this.pins) {
             pin.addEventListener("click", () => {
-                if (pin.dataset.wire) {
-                    handler(pin.dataset.wire);
+                const wireId = pin.dataset.wire || pin.getAttribute("data-wire");
+                if (wireId) {
+                    handler(wireId);
                 }
             });
         }
@@ -89,10 +154,12 @@ export class SchematicDomBroker {
      */
     syncHighlight(selectedWireId) {
         for (const wire of this.wires) {
-            wire.classList.toggle("selected", wire.dataset.wire === selectedWireId);
+            const wireId = wire.dataset.wire || wire.getAttribute("data-wire") || "";
+            wire.classList.toggle("selected", wireId === selectedWireId);
         }
         for (const pin of this.pins) {
-            pin.classList.toggle("selected", pin.dataset.wire === selectedWireId);
+            const wireId = pin.dataset.wire || pin.getAttribute("data-wire") || "";
+            pin.classList.toggle("selected", wireId === selectedWireId);
         }
     }
 
@@ -103,7 +170,10 @@ export class SchematicDomBroker {
      * @returns {void}
      */
     syncRegisterLabels(isTech) {
-        for (const el of this.svg.querySelectorAll("[data-plain][data-tech]")) {
+        if (!this.svg) {
+            return;
+        }
+        for (const el of this.svg.querySelectorAll(SCHEMATIC_SELECTORS.REGISTER_LABEL)) {
             const htmlEl = /** @type {HTMLElement} */ (/** @type {unknown} */ (el));
             htmlEl.textContent = isTech ? htmlEl.dataset.tech || "" : htmlEl.dataset.plain || "";
         }
@@ -116,14 +186,38 @@ export class SchematicDomBroker {
      * @returns {void}
      */
     applyWireVisuals(visualsByWireId) {
+        if (!this.svg) {
+            return;
+        }
         for (const [wireId, visual] of visualsByWireId.entries()) {
-            const wireEl = this.svg.querySelector(`#wire-${wireId}`);
-            const flowEl = this.svg.querySelector(`#flow-${wireId}`);
-            if (wireEl) {
-                wireEl.setAttribute("stroke", visual.stroke);
+            let matchedWire = false;
+            for (const wire of this.wires) {
+                const id = wire.dataset.wire || wire.getAttribute("data-wire") || "";
+                if (id === wireId || wire.id === `wire-${wireId}`) {
+                    wire.setAttribute("stroke", visual.stroke);
+                    matchedWire = true;
+                }
             }
-            if (flowEl) {
-                flowEl.classList.toggle("stopped", visual.stopFlow);
+            if (!matchedWire) {
+                const fallbackWire = this.svg.querySelector(`#wire-${wireId}`);
+                if (fallbackWire) {
+                    fallbackWire.setAttribute("stroke", visual.stroke);
+                }
+            }
+
+            let matchedFlow = false;
+            for (const flow of this.flows) {
+                const id = flow.dataset.wire || flow.getAttribute("data-wire") || "";
+                if (id === wireId || flow.id === `flow-${wireId}`) {
+                    flow.classList.toggle("stopped", visual.stopFlow);
+                    matchedFlow = true;
+                }
+            }
+            if (!matchedFlow) {
+                const fallbackFlow = this.svg.querySelector(`#flow-${wireId}`);
+                if (fallbackFlow) {
+                    fallbackFlow.classList.toggle("stopped", visual.stopFlow);
+                }
             }
         }
     }

@@ -472,14 +472,14 @@ pub fn builtin_plugin_manifests() -> Vec<PluginManifest> {
             ui_panels: vec![PluginPanelSpec {
                 id: "locator-rail".to_owned(),
                 title: "Engine Locator".to_owned(),
-                icon: "cpu".to_owned(),
+                icon: "engine-search".to_owned(),
                 scope: PluginPanelScope::Session,
                 subscribes_to_cursor: false,
             }],
             ui_pages: vec![PluginPageSpec {
                 slug: "workbench".to_owned(),
                 title: "Engine Locator".to_owned(),
-                icon: "cpu".to_owned(),
+                icon: "engine-search".to_owned(),
             }],
             default_enabled: false,
         },

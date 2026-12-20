@@ -76,10 +76,16 @@ pub mod web {
     pub const ASSET_HTMX_JS: &str = "/assets/htmx.min.js";
     /// Embedded Engine and Wiring Locator ES module asset prefix.
     pub const ASSET_LOCATOR_MODULE: &str = "/assets/locator/{*path}";
+    /// Embedded pre-compressed Three.js ES module asset.
+    pub const ASSET_THREE_JS: &str = "/assets/vendor/three.module.min.js";
     /// Plugin API route returning a declarative 3D engine archetype spec.
     pub const API_LOCATOR_ARCHETYPE: &str = "/api/v1/plugins/engine-locator/archetypes/{slug}";
     /// Plugin API route returning a deterministic ranked locator plan.
     pub const API_LOCATOR_PLAN: &str = "/api/v1/plugins/engine-locator/plan";
+    /// Plugin API route listing all clean-room 2D schematic summaries.
+    pub const API_LOCATOR_SCHEMATICS: &str = "/api/v1/plugins/engine-locator/schematics";
+    /// Plugin API route returning one rendered pure-Rust 2D schematic and metadata.
+    pub const API_LOCATOR_SCHEMATIC: &str = "/api/v1/plugins/engine-locator/schematics/{slug}";
     /// Embedded Ice-Cyan VFD SVG browser favicon and brand mark.
     pub const FAVICON_SVG: &str = "/favicon.svg";
     /// Embedded 32x32 Ice-Cyan VFD PNG browser favicon.

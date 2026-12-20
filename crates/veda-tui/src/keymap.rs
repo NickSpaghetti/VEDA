@@ -74,6 +74,14 @@ pub enum TuiAction {
     OpenLauncher,
     /// Open the interactive launcher in comparison mode via `c` or `:compare`.
     OpenCompareLauncher,
+    /// Open the native wiring and circuit locator via `W`, `:locator`, or `:schematic`.
+    OpenLocator,
+    /// Cycle What-If fault simulation outcomes on the wiring locator via `f`.
+    CycleLocatorFault,
+    /// Switch to the previous wiring circuit on the locator via `[`.
+    PrevLocatorCircuit,
+    /// Switch to the next wiring circuit on the locator via `]`.
+    NextLocatorCircuit,
     /// Toggle the `?`, `:help`, or `<leader>h` keybinding overlay.
     ToggleHelp,
     /// Toggle the `i` inline sensor glossary info card for the selected channel.
@@ -178,6 +186,11 @@ pub const fn help_entries() -> &'static [HelpEntry] {
         },
         HelpEntry {
             group: "Files & Reports",
+            keys: "W / :locator",
+            description: "Open wiring and circuit locator",
+        },
+        HelpEntry {
+            group: "Files & Reports",
             keys: "? / Esc / q",
             description: "Toggle help / close overlay / quit",
         },
@@ -234,6 +247,8 @@ where
         ("view.bins", "b", TuiAction::CycleBinView),
         ("view.launcher", "<leader>o", TuiAction::OpenLauncher),
         ("view.compare", "c", TuiAction::OpenCompareLauncher),
+        ("view.locator", "shift+w", TuiAction::OpenLocator),
+        ("locator.fault", "f", TuiAction::CycleLocatorFault),
         ("view.help", "?", TuiAction::ToggleHelp),
         ("view.help_leader", "<leader>h", TuiAction::ToggleHelp),
         ("view.sensor_info", "i", TuiAction::ToggleSensorInfo),

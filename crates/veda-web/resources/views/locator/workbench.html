@@ -32,6 +32,11 @@
     font-family: var(--loc-font-sans);
     font-size: 13px;
     line-height: 1.45;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    container-type: inline-size;
+    container-name: locator;
     padding: 2px;
     gap: 10px;
     overflow: hidden;
@@ -61,8 +66,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px;
+    padding: 3px 4px;
     min-height: 36px;
+    max-width: 100%;
+    min-width: 0;
     background: transparent;
     flex-shrink: 0;
     flex-wrap: wrap;
@@ -71,7 +79,9 @@
   .loc-top-group {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
     flex-wrap: wrap;
   }
 
@@ -96,16 +106,30 @@
 
   .loc-vehicle-select {
     appearance: none;
+    border: none;
     background: var(--island-muted);
     color: var(--text);
     border-radius: var(--loc-radius-ctrl);
-    padding: 6px 26px 6px 10px;
+    padding: 6px 28px 6px 10px;
     font-size: 12px;
     font-weight: 500;
+    min-width: 280px;
+    max-width: 340px;
+    white-space: nowrap;
     cursor: pointer;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b909d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 9px center;
+  }
+
+  .loc-vehicle-select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .loc-vehicle-select option {
+    background: var(--island);
+    color: var(--text);
   }
 
   .loc-vehicle-select:hover {
@@ -196,6 +220,8 @@
     flex: 1;
     display: flex;
     gap: 10px;
+    min-width: 0;
+    max-width: 100%;
     min-height: 0;
     overflow: hidden;
   }
@@ -573,6 +599,83 @@
     cursor: grabbing;
   }
 
+  /* 3D Overlay: Crisp 2D HTML Labels & Callouts Projected via Three.js */
+  .loc-scene-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 12;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .loc-orient-label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    opacity: 0.58;
+    white-space: nowrap;
+    will-change: transform;
+  }
+
+  .loc-callout {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    transform-origin: bottom center;
+    margin-left: 0;
+    margin-top: 0;
+    will-change: transform;
+  }
+
+  .loc-callout-badge {
+    transform: translate(-50%, -100%);
+    margin-top: -8px;
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 10.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .loc-callout-stem {
+    position: absolute;
+    top: -8px;
+    left: -1px;
+    width: 2px;
+    height: 8px;
+    background: var(--text-3);
+  }
+
+  .loc-callout.is-selected .loc-callout-badge,
+  .loc-callout.is-cone .loc-callout-badge {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .loc-callout.is-selected .loc-callout-stem,
+  .loc-callout.is-cone .loc-callout-stem {
+    background: var(--accent);
+  }
+
+  .loc-callout.is-plug .loc-callout-badge {
+    background: var(--c-fault);
+    color: #ffffff;
+  }
+
+  .loc-callout.is-plug .loc-callout-stem {
+    background: var(--c-fault);
+  }
+
   /* 3D Overlay: Top-Left Context Label */
   .loc-viewport-label {
     position: absolute;
@@ -813,6 +916,26 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .loc-select {
+    appearance: none;
+    border: none;
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 4px 24px 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b909d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+  }
+
+  .loc-select:hover {
+    background-color: var(--surface-active);
   }
 
   .loc-schematic-legend {
@@ -848,13 +971,14 @@
     background: var(--surface-inset);
   }
 
-  #wiring-svg {
+  #schematic-svg-host svg {
     width: 100%;
-    max-width: 720px;
+    max-width: 760px;
     height: auto;
     max-height: 100%;
   }
 
+  .wire-base,
   .loc-wire-path {
     fill: none;
     stroke-width: 3;
@@ -864,14 +988,17 @@
     transition: stroke-width 0.14s ease;
   }
 
+  .wire-base:hover,
   .loc-wire-path:hover {
     stroke-width: 4.5;
   }
 
+  .wire-base.selected,
   .loc-wire-path.selected {
     stroke-width: 5;
   }
 
+  .wire-flow,
   .loc-wire-flow {
     fill: none;
     stroke-width: 2;
@@ -882,10 +1009,12 @@
     opacity: 0.85;
   }
 
+  .wire-flow.reverse,
   .loc-wire-flow.reverse {
     animation-direction: reverse;
   }
 
+  .wire-flow.stopped,
   .loc-wire-flow.stopped {
     animation: none;
     opacity: 0;
@@ -897,10 +1026,12 @@
     }
   }
 
+  .pin-node,
   .loc-pin-node {
     cursor: pointer;
   }
 
+  .pin-node.selected circle,
   .loc-pin-node.selected circle {
     fill: var(--accent);
     stroke: var(--text);
@@ -1390,6 +1521,35 @@
     cursor: pointer;
   }
 
+  @container locator (max-width: 1140px) {
+    .loc-left-island {
+      width: 232px;
+    }
+    .loc-right-island {
+      width: 268px;
+    }
+  }
+
+  @container locator (max-width: 860px) {
+    .locator-shell {
+      height: auto;
+      min-height: calc(100dvh - 40px);
+      overflow-y: auto;
+    }
+    .loc-workbench-row {
+      flex-direction: column;
+      overflow: visible;
+    }
+    .loc-left-island,
+    .loc-right-island {
+      width: 100%;
+      flex-shrink: 0;
+    }
+    .loc-center-island {
+      min-height: 400px;
+    }
+  }
+
   @media (max-width: 1180px) {
     .loc-left-island {
       width: 244px;
@@ -1652,6 +1812,7 @@
       <section class="loc-viewport-pane hidden" id="schematic-pane" aria-label="2D Interactive Wiring Schematic">
         <div class="loc-schematic-header">
           <div class="loc-schematic-title">
+            <select id="schematic-select" class="loc-select" aria-label="Circuit schematic"></select>
             <span id="schematic-title-text" data-plain="Upstream Oxygen Sensor and 5-Volt Reference Bus" data-tech="Heated O2 (B1S1) &amp; 5V Reference Bus">Upstream Oxygen Sensor and 5-Volt Reference Bus</span>
             <span class="loc-status-badge" id="schematic-fault-tag">
               <span class="loc-status-dot signal-ok" id="schematic-fault-dot"></span>
@@ -1665,111 +1826,7 @@
             <span class="loc-legend-chip"><span class="loc-legend-swatch" style="background:var(--c-trim)"></span><span data-plain="Heater Control" data-tech="Heater PWM">Heater Control</span></span>
           </div>
         </div>
-        <div class="loc-schematic-svg-wrap">
-          <svg id="wiring-svg" viewBox="0 0 680 440" xmlns="http://www.w3.org/2000/svg">
-            <!-- Flat Matte Sheet Background -->
-            <rect id="svg-sheet-bg" x="10" y="10" width="660" height="420" rx="10" fill="var(--island)" />
-            <text id="svg-sheet-title" x="24" y="32" fill="var(--text-3)" font-size="10" font-family="ui-monospace, monospace" data-plain="SHEET 01  REFERENCE SCHEMATIC  ENGINE COMPUTER TO UPSTREAM OXYGEN SENSOR" data-tech="SHEET 01  REFERENCE SCHEMATIC  PCM C1-01 TO B1S1 HO2S &amp; 5V REF">SHEET 01  REFERENCE SCHEMATIC  ENGINE COMPUTER TO UPSTREAM OXYGEN SENSOR</text>
-
-            <!-- Main Relay / 12V Fuse Box -->
-            <g id="node-relay">
-              <rect x="36" y="54" width="144" height="66" rx="8" fill="var(--island-muted)" />
-              <text x="48" y="74" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-relay-title">Main Relay and Fuse</text>
-              <text x="48" y="90" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-relay-sub" data-plain="15 Amp Engine Fuse" data-tech="ENG BAR 15A (KOEO)">15 Amp Engine Fuse</text>
-              <text x="48" y="105" fill="var(--c-fault)" font-size="10" font-family="ui-monospace, monospace">12.6 Volts Switched</text>
-            </g>
-
-            <!-- Engine Computer Block -->
-            <g id="node-ecu">
-              <rect x="36" y="148" width="144" height="236" rx="8" fill="var(--island-muted)" />
-              <text x="48" y="170" fill="var(--text)" font-size="12" font-weight="700" id="svg-ecu-title" data-plain="Engine Computer" data-tech="PCM / ECU">Engine Computer</text>
-              <text x="48" y="185" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">Connector C1-01</text>
-
-              <text x="48" y="218" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-3c" data-plain="3C  Heater Control" data-tech="3C  HTR CTRL (PWM)">3C  Heater Control</text>
-              <text x="48" y="262" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2n" data-plain="2N  Sensor Signal" data-tech="2N  B1S1 O2 SIG">2N  Sensor Signal</text>
-              <text x="48" y="302" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2d" data-plain="2D  Sensor Return" data-tech="2D  SENS RTN GND">2D  Sensor Return</text>
-              <text x="48" y="352" fill="var(--c-map)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2k" data-plain="2K  5-Volt Reference" data-tech="2K  5V REF SUPPLY">2K  5-Volt Reference</text>
-            </g>
-
-            <!-- Upstream Oxygen Sensor 4-Pin Housing -->
-            <g id="node-b1s1">
-              <rect x="444" y="68" width="198" height="222" rx="8" fill="var(--island-muted)" />
-              <text x="458" y="90" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-o2-title" data-plain="Upstream Oxygen Sensor" data-tech="B1S1 HEATED O2">Upstream Oxygen Sensor</text>
-              <text x="458" y="105" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">Connector X-14 (4-Pin)</text>
-
-              <!-- Internal Heater Resistor Symbol -->
-              <rect x="562" y="122" width="66" height="64" rx="6" fill="var(--surface-inset)" />
-              <path d="M595 128 v10 l-6 4 l12 6 l-12 6 l12 6 l-6 4 v14" fill="none" stroke="var(--c-trim)" stroke-width="1.8" />
-              <text x="595" y="198" text-anchor="middle" fill="var(--text-3)" font-size="9" font-family="ui-monospace, monospace">5.8 Ohm</text>
-
-              <!-- Internal Sensor Cell Symbol -->
-              <rect x="562" y="210" width="66" height="62" rx="6" fill="var(--surface-inset)" />
-              <circle cx="595" cy="241" r="14" fill="none" stroke="var(--c-lam)" stroke-width="1.8" />
-              <text x="595" y="241" text-anchor="middle" dominant-baseline="central" fill="var(--text-2)" font-size="8.5" font-family="ui-monospace, monospace" id="svg-cell-lbl" data-plain="CELL" data-tech="O2">CELL</text>
-
-              <text x="462" y="138" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin3-lbl" data-plain="Pin 3  Heater 12-Volt" data-tech="Pin 3  HTR B+ (W/R)">Pin 3  Heater 12-Volt</text>
-              <text x="462" y="182" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin4-lbl" data-plain="Pin 4  Heater Control" data-tech="Pin 4  HTR PWM (Y/B)">Pin 4  Heater Control</text>
-              <text x="462" y="230" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin1-lbl" data-plain="Pin 1  Signal" data-tech="Pin 1  O2 SIG (G/W)">Pin 1  Signal</text>
-              <text x="462" y="268" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin2-lbl" data-plain="Pin 2  Return" data-tech="Pin 2  SIG RTN (B/L)">Pin 2  Return</text>
-            </g>
-
-            <!-- Shared 5-Volt Reference Sensors -->
-            <g id="node-5v-rail">
-              <rect x="444" y="318" width="198" height="84" rx="8" fill="var(--island-muted)" />
-              <text x="458" y="338" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-5v-title" data-plain="5-Volt Sensor Rail" data-tech="5V REF SENSOR RAIL">5-Volt Sensor Rail</text>
-              <text x="458" y="354" fill="var(--c-map)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-5v-sub" data-plain="Airflow and Throttle Sensors" data-tech="MAF PIN C + TPS PIN 1">Airflow and Throttle Sensors</text>
-              <text x="458" y="372" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace">Splice S104 (5.00 Volts)</text>
-              <text x="458" y="388" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">G101 Intake Ground</text>
-            </g>
-
-            <!-- Interactive Wire Traces -->
-            <path id="wire-pin3" class="loc-wire-path" data-wire="pin3" d="M 180 88 H 320 V 134 H 444" stroke="var(--c-fault)" />
-            <path id="flow-pin3" class="loc-wire-flow" d="M 180 88 H 320 V 134 H 444" stroke="#ffffff" />
-            <text x="234" y="81" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w3-lbl" data-plain="White/Red  12.6 Volts" data-tech="W/R  12.6V HTR B+">White/Red  12.6 Volts</text>
-
-            <path id="wire-pin4" class="loc-wire-path" data-wire="pin4" d="M 180 214 H 296 V 178 H 444" stroke="var(--c-trim)" />
-            <path id="flow-pin4" class="loc-wire-flow reverse" d="M 180 214 H 296 V 178 H 444" stroke="#ffffff" />
-            <text x="308" y="170" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w4-lbl" data-plain="Yellow/Black  Heater" data-tech="Y/B  HTR PWM CTRL">Yellow/Black  Heater</text>
-
-            <path id="wire-pin1" class="loc-wire-path" data-wire="pin1" d="M 180 258 H 338 V 226 H 444" stroke="var(--c-lam)" />
-            <path id="flow-pin1" class="loc-wire-flow reverse" d="M 180 258 H 338 V 226 H 444" stroke="#ffffff" />
-            <text x="218" y="250" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w1-lbl" data-plain="Green/White  0.1 to 0.9 Volts" data-tech="G/W  O2 SIG (0.1-0.9V)">Green/White  0.1 to 0.9 Volts</text>
-
-            <path id="wire-pin2" class="loc-wire-path" data-wire="pin2" d="M 180 298 H 362 V 264 H 444" stroke="var(--text-3)" />
-            <path id="flow-pin2" class="loc-wire-flow" d="M 180 298 H 362 V 264 H 444" stroke="var(--text)" />
-            <text x="218" y="291" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w2-lbl" data-plain="Black/Blue  Return under 0.05 Volts" data-tech="B/L  SENS RTN (&lt;0.05V)">Black/Blue  Return under 0.05 Volts</text>
-
-            <path id="wire-ref5v" class="loc-wire-path" data-wire="ref5v" d="M 180 348 H 444" stroke="var(--c-map)" />
-            <path id="flow-ref5v" class="loc-wire-flow" d="M 180 348 H 444" stroke="#ffffff" />
-            <text x="228" y="340" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w5-lbl" data-plain="Light Green/Red  5.00 Volts Reference" data-tech="LG/R  5.00V REF BUS">Light Green/Red  5.00 Volts Reference</text>
-
-            <!-- Ground Symbol G101 -->
-            <path d="M 362 298 V 396 M 348 396 H 376 M 353 402 H 371 M 358 408 H 366" stroke="var(--text-3)" stroke-width="1.6" fill="none" />
-            <text x="382" y="402" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace">G101</text>
-
-            <!-- Clickable Pin Nodes -->
-            <g class="loc-pin-node" data-wire="pin3">
-              <circle cx="444" cy="134" r="7" fill="var(--island)" stroke="var(--c-fault)" stroke-width="2" />
-              <text x="441" y="137" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">3</text>
-            </g>
-            <g class="loc-pin-node" data-wire="pin4">
-              <circle cx="444" cy="178" r="7" fill="var(--island)" stroke="var(--c-trim)" stroke-width="2" />
-              <text x="441" y="181" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">4</text>
-            </g>
-            <g class="loc-pin-node" data-wire="pin1">
-              <circle cx="444" cy="226" r="7" fill="var(--island)" stroke="var(--c-lam)" stroke-width="2" />
-              <text x="441" y="229" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">1</text>
-            </g>
-            <g class="loc-pin-node" data-wire="pin2">
-              <circle cx="444" cy="264" r="7" fill="var(--island)" stroke="var(--text-3)" stroke-width="2" />
-              <text x="441" y="267" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">2</text>
-            </g>
-            <g class="loc-pin-node" data-wire="ref5v">
-              <circle cx="444" cy="348" r="7" fill="var(--island)" stroke="var(--c-map)" stroke-width="2" />
-              <text x="439" y="351" fill="var(--text)" font-size="7.5" font-family="ui-monospace, monospace">5V</text>
-            </g>
-          </svg>
-        </div>
+        <div class="loc-schematic-svg-wrap" id="schematic-svg-host"></div>
       </section>
 
     </main>

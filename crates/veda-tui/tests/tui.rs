@@ -632,3 +632,101 @@ fn tui_ex_commands_verify_and_preview_wasm_plugins() -> Result<(), Box<dyn std::
 
     Ok(())
 }
+
+#[test]
+fn wiring_locator_loads_all_circuits_cycles_pins_faults_register_and_returns_on_escape()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (name, session) = load_session_in_process(&fixture("sample_lsx9.tc"))?;
+    let app = TestApp::new(120, 36);
+    let state = build_tui(&app, TuiState::new(name, session));
+
+    assert_eq!(state.borrow().screen, Screen::Workbench);
+    assert_eq!(state.borrow().locator_diagrams.len(), 10);
+
+    app.press(":");
+    app.type_text("schematic can-bus");
+    app.press("return");
+    assert_eq!(state.borrow().screen, Screen::Locator);
+    assert_eq!(
+        state.borrow().active_schematic().map(|d| d.slug.as_str()),
+        Some("can-bus")
+    );
+
+    let can_tech = app.render().text();
+    assert!(can_tech.contains("WIRING LOCATOR"));
+    assert!(can_tech.contains("can-bus"));
+    assert!(can_tech.contains("DLC Pin 6 CAN-H"));
+    assert!(can_tech.contains("KOEO"));
+    assert!(can_tech.contains("KOER"));
+    assert!(can_tech.contains("Key-Off"));
+    assert!(can_tech.contains("[OK]"));
+
+    assert_eq!(state.borrow().locator_pin, 0);
+    app.press("j");
+    assert_eq!(state.borrow().locator_pin, 1);
+    app.press("k");
+    assert_eq!(state.borrow().locator_pin, 0);
+    app.press("k");
+    assert_eq!(state.borrow().locator_pin, 3);
+    app.press("j");
+    assert_eq!(state.borrow().locator_pin, 0);
+
+    assert_eq!(state.borrow().locator_fault, 0);
+    app.press("f");
+    assert_eq!(state.borrow().locator_fault, 1);
+    let fault_screen = app.render().text();
+    assert!(fault_screen.contains("[U0001]"));
+    assert!(fault_screen.contains("Stop Driving"));
+
+    app.press("r");
+    assert_eq!(state.borrow().register, Register::Plain);
+    let plain_screen = app.render().text();
+    assert!(plain_screen.contains("High-Speed Controller Area Network Bus"));
+    assert!(plain_screen.contains("Key On Engine Off"));
+    assert!(plain_screen.contains("Network High Terminal"));
+
+    let cur_idx = state.borrow().locator_circuit;
+    app.press("]");
+    assert_eq!(state.borrow().locator_circuit, (cur_idx + 1) % 10);
+    assert_eq!(state.borrow().locator_pin, 0);
+    assert_eq!(state.borrow().locator_fault, 0);
+    app.press("[");
+    assert_eq!(state.borrow().locator_circuit, cur_idx);
+
+    app.press("l");
+    assert_eq!(state.borrow().locator_circuit, (cur_idx + 1) % 10);
+    app.press("h");
+    assert_eq!(state.borrow().locator_circuit, cur_idx);
+
+    app.press(":");
+    app.type_text("schematic power-ground-tree");
+    app.press("return");
+    assert_eq!(
+        state.borrow().active_schematic().map(|d| d.slug.as_str()),
+        Some("power-ground-tree")
+    );
+    let pgt_screen = app.render().text();
+    assert!(pgt_screen.contains("power-ground-tree"));
+
+    app.press("escape");
+    assert_eq!(state.borrow().screen, Screen::Workbench);
+
+    app.press("shift+w");
+    assert_eq!(state.borrow().screen, Screen::Locator);
+    app.press("escape");
+    assert_eq!(state.borrow().screen, Screen::Workbench);
+
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let launcher_app = TestApp::new(110, 32);
+    let launcher_state = build_tui(&launcher_app, TuiState::launcher(repo_root));
+    assert_eq!(launcher_state.borrow().screen, Screen::Launcher);
+    launcher_app.press(":");
+    launcher_app.type_text("locator");
+    launcher_app.press("return");
+    assert_eq!(launcher_state.borrow().screen, Screen::Locator);
+    let _ = launcher_app.render();
+    launcher_app.press("escape");
+    assert_eq!(launcher_state.borrow().screen, Screen::Launcher);
+
+    Ok(())
+}
