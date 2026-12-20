@@ -1,0 +1,59 @@
+{
+    "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
+    "files": {
+        "includes": ["crates/veda-web/resources/assets/locator/**/*.js"]
+    },
+    "formatter": {
+        "enabled": true,
+        "indentStyle": "space",
+        "indentWidth": 4,
+        "lineWidth": 100
+    },
+    "javascript": {
+        "formatter": {
+            "quoteStyle": "double",
+            "semicolons": "always",
+            "trailingCommas": "all",
+            "arrowParentheses": "always"
+        }
+    },
+    "linter": {
+        "enabled": true,
+        "rules": {
+            "preset": "recommended",
+            "complexity": {
+                "noForEach": "error",
+                "noUselessSwitchCase": "error"
+            },
+            "correctness": {
+                "noUnusedImports": "error",
+                "noUnusedVariables": "error",
+                "noUndeclaredVariables": "error",
+                "noUnreachable": "error"
+            },
+            "nursery": {
+          "noFloatingPromises": "error",
+          "noMisusedPromises": "error"
+        },
+        "security": {
+                "noGlobalEval": "error"
+            },
+            "style": {
+                "noNestedTernary": "error",
+                "noParameterAssign": "error",
+                "useBlockStatements": "error",
+                "useConst": "error",
+                "useDefaultSwitchClause": "error",
+                "useNumberNamespace": "error",
+                "useSingleVarDeclarator": "error"
+            },
+            "suspicious": {
+                "noConsole": "error",
+                "noDoubleEquals": "error",
+                "noFallthroughSwitchClause": "error",
+                "noShadowRestrictedNames": "error",
+                "noVar": "error"
+            }
+        }
+    }
+}

@@ -1,0 +1,42 @@
+<div class="tool-pane">
+  <div class="tool-card">
+    <div class="tool-card-head">
+      <span class="tool-card-title" style="margin:0;">{{ plan.headline_plain }}</span>
+      <span class="tool-badge">{{ plan.status_label }}</span>
+    </div>
+    <p class="tool-card-body">{{ plan.summary_plain }}</p>
+    <div style="margin-top:0.6rem;">
+      <a class="btn" style="width:100%;justify-content:center;" href="{{ workbench_href }}">
+        Open 3D Workbench
+      </a>
+    </div>
+  </div>
+
+  <div class="tool-list" style="margin-top:0.6rem;">
+    {% for s in top_suspects %}
+    <article class="tool-card">
+      <div class="tool-card-head">
+        <span class="mono tool-code">#{{ s.rank }}</span>
+        <span class="tool-badge mono">{{ s.share_pct }}%</span>
+      </div>
+      <div class="tool-card-title">{{ s.title_plain }}</div>
+      <p class="tool-card-body">{{ s.rationale_plain }}</p>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.4rem;margin-top:0.5rem;font-size:0.74rem;">
+        <div style="background:var(--surface-inset);padding:0.35rem 0.5rem;border-radius:6px;">
+          <div class="dim">Key On, Off</div>
+          <div class="mono">{{ s.probe.koeo_expected }}</div>
+        </div>
+        <div style="background:var(--surface-inset);padding:0.35rem 0.5rem;border-radius:6px;">
+          <div class="dim">Running</div>
+          <div class="mono">{{ s.probe.koer_expected }}</div>
+        </div>
+      </div>
+      <div style="margin-top:0.5rem;">
+        <a class="btn btn-ghost" style="width:100%;justify-content:center;font-size:0.76rem;" href="{{ workbench_href }}{% if session_id %}&{% else %}?{% endif %}focus={{ s.node_id }}">
+          Locate in 3D
+        </a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</div>

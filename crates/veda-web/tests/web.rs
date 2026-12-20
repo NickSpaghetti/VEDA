@@ -1178,3 +1178,85 @@ async fn tier2_wasm_ui_plugin_sidebar_panel_action_and_full_page_flow(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn builtin_engine_locator_plugin_toggle_workbench_and_session_rail_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    app.get("/p/engine-locator/workbench")
+        .await
+        .assert_status(403);
+    app.get(web::TOOLS_ENGINE_LOCATOR_PANEL)
+        .await
+        .assert_status(403);
+    app.get("/api/v1/plugins/engine-locator/archetypes/inline4-na")
+        .await
+        .assert_status(403);
+    app.get(web::API_LOCATOR_PLAN).await.assert_status(403);
+
+    app.get("/assets/locator/main.js")
+        .await
+        .assert_ok()
+        .assert_see("LocatorApiBroker")
+        .assert_see("LocatorOrchestrationService");
+    app.get("/assets/locator/brokers/scene-broker.js")
+        .await
+        .assert_ok()
+        .assert_see("SceneBroker");
+    app.get("/assets/locator/does-not-exist.js")
+        .await
+        .assert_status(404);
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("Engine and Wiring Locator");
+
+    app.post("/settings/plugins/engine-locator/toggle")
+        .await
+        .assert_redirect();
+
+    app.get(web::TOOLS_NAV_PLUGINS)
+        .await
+        .assert_ok()
+        .assert_see("Engine Locator")
+        .assert_see("/p/engine-locator/workbench");
+
+    let global_rail = app.get(web::TOOLS_RAIL).await.assert_ok().text();
+    assert!(!global_rail.contains("/tools/engine-locator/panel"));
+
+    let session_rail = app
+        .get("/tools/rail?session=ses_demo_123")
+        .await
+        .assert_ok()
+        .text();
+    assert!(session_rail.contains("Engine Locator"));
+    assert!(session_rail.contains("/tools/engine-locator/panel?session=ses_demo_123"));
+
+    app.get("/api/v1/plugins/engine-locator/archetypes/inline4-turbo")
+        .await
+        .assert_ok()
+        .assert_see("intercooler")
+        .assert_see("smoke_profiles");
+
+    app.get("/api/v1/plugins/engine-locator/plan?archetype=inline4-na")
+        .await
+        .assert_ok()
+        .assert_see("intake-boot")
+        .assert_see("fault_models")
+        .assert_see("\"attached\":false");
+
+    app.get("/p/engine-locator/workbench")
+        .await
+        .assert_ok()
+        .assert_see("veda-shell")
+        .assert_see("/assets/locator/main.js");
+
+    app.get("/tools/engine-locator/panel")
+        .await
+        .assert_ok()
+        .assert_see("Open 3D Workbench")
+        .assert_see("Locate in 3D");
+
+    Ok(())
+}

@@ -126,14 +126,17 @@ compile: ${DEV_DEP} ## Compile all Rust workspace targets
 test: ${DEV_DEP} ## Run all Rust unit and integration tests
 	@$(DOCKER_RUN) mise exec -- cargo test --workspace
 
-lint: ${DEV_DEP} ## Run Clippy across all workspace targets with warnings denied
+lint: ${DEV_DEP} ## Run Clippy and Biome across all workspace targets with warnings denied
 	@$(DOCKER_RUN) mise exec -- cargo clippy --workspace --all-targets -- -D warnings
+	@$(DOCKER_RUN) mise exec -- biome lint --error-on-warnings crates/veda-web/resources/assets/locator
 
-fmt: ${DEV_DEP} ## Format all Rust code in place
+fmt: ${DEV_DEP} ## Format all Rust and authored JavaScript code in place
 	@$(DOCKER_RUN) mise exec -- cargo fmt --all
+	@$(DOCKER_RUN) mise exec -- biome format --write crates/veda-web/resources/assets/locator
 
-fmt-check: ${DEV_DEP} ## Check formatting without modifying files
+fmt-check: ${DEV_DEP} ## Check Rust and authored JavaScript formatting without modifying files
 	@$(DOCKER_RUN) mise exec -- cargo fmt --all -- --check
+	@$(DOCKER_RUN) mise exec -- biome format crates/veda-web/resources/assets/locator
 
 audit: ${DEV_DEP} ## Check Cargo.lock for known security advisories
 	@$(DOCKER_RUN) mise exec -- cargo audit --db /tmp/advisory-db

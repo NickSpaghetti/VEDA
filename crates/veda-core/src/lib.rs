@@ -81,6 +81,7 @@ pub mod frame;
 pub mod glossary;
 pub mod health;
 pub mod inspect;
+pub mod locator;
 pub mod lttb;
 pub mod plugin;
 pub mod plugin_ui;

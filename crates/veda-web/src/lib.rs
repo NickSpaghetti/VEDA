@@ -12,6 +12,7 @@ pub mod blobs;
 pub mod charts;
 pub mod handlers;
 pub mod inspector;
+pub mod locator;
 pub mod plugins;
 pub mod profiles;
 pub mod public_id;
@@ -38,6 +39,9 @@ fn web_routes(route: &mut Router) {
     route.get(web::ASSET_UPLOT_JS, handlers::asset_uplot_js);
     route.get(web::ASSET_UPLOT_CSS, handlers::asset_uplot_css);
     route.get(web::ASSET_HTMX_JS, handlers::asset_htmx_js);
+    route.get(web::ASSET_LOCATOR_MODULE, locator::asset_locator_module);
+    route.get(web::API_LOCATOR_ARCHETYPE, locator::api_locator_archetype);
+    route.get(web::API_LOCATOR_PLAN, locator::api_locator_plan);
     route.get(web::FAVICON_SVG, handlers::asset_favicon_svg);
     route.get(web::FAVICON_PNG, handlers::asset_favicon_png);
     route.get(web::HOME, handlers::home);
@@ -69,6 +73,10 @@ fn web_routes(route: &mut Router) {
     route.post(web::PLUGIN_PAGE_ACTION, plugins::plugin_page_action);
     route.get(web::TOOLS_DTC_LOOKUP, handlers::tools_dtc_lookup);
     route.get(web::TOOLS_CALCULATORS, handlers::tools_calculators);
+    route.get(
+        web::TOOLS_ENGINE_LOCATOR_PANEL,
+        locator::tools_engine_locator_panel,
+    );
     route.get(web::TOOLS_QUICK_JUMP, handlers::tools_quick_jump);
     route.get(web::SESSION_EXPORT, handlers::sessions_export);
     route.get(web::REPORT_SHOW, handlers::reports_show);

@@ -40,6 +40,10 @@ pub mod views {
     pub const TOOLS_DTC_LOOKUP: &str = "veda::tools._dtc_lookup";
     /// Right tool rail native automotive unit calculators fragment.
     pub const TOOLS_CALCULATORS: &str = "veda::tools._calculators";
+    /// Right tool rail compact Engine and Wiring Locator drawer fragment.
+    pub const TOOLS_ENGINE_LOCATOR_PANEL: &str = "veda::tools._engine_locator_panel";
+    /// Full-page Engine and Wiring Locator workbench.
+    pub const LOCATOR_WORKBENCH: &str = "veda::locator.workbench";
     /// Command palette Quick Jump dialog results fragment.
     pub const TOOLS_QUICK_JUMP: &str = "veda::tools._quick_jump";
 }
@@ -70,6 +74,12 @@ pub mod web {
     pub const ASSET_UPLOT_CSS: &str = "/assets/uplot.min.css";
     /// Embedded HTMX JS asset.
     pub const ASSET_HTMX_JS: &str = "/assets/htmx.min.js";
+    /// Embedded Engine and Wiring Locator ES module asset prefix.
+    pub const ASSET_LOCATOR_MODULE: &str = "/assets/locator/{*path}";
+    /// Plugin API route returning a declarative 3D engine archetype spec.
+    pub const API_LOCATOR_ARCHETYPE: &str = "/api/v1/plugins/engine-locator/archetypes/{slug}";
+    /// Plugin API route returning a deterministic ranked locator plan.
+    pub const API_LOCATOR_PLAN: &str = "/api/v1/plugins/engine-locator/plan";
     /// Embedded Ice-Cyan VFD SVG browser favicon and brand mark.
     pub const FAVICON_SVG: &str = "/favicon.svg";
     /// Embedded 32x32 Ice-Cyan VFD PNG browser favicon.
@@ -166,6 +176,8 @@ pub mod web {
     pub const TOOLS_DTC_LOOKUP: &str = "/tools/dtc-lookup";
     /// Right tool rail native unit calculators panel route.
     pub const TOOLS_CALCULATORS: &str = "/tools/calculators";
+    /// Right tool rail compact Engine and Wiring Locator session panel route.
+    pub const TOOLS_ENGINE_LOCATOR_PANEL: &str = "/tools/engine-locator/panel";
     /// Command palette Quick Jump search route.
     pub const TOOLS_QUICK_JUMP: &str = "/tools/quick-jump";
 

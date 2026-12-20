@@ -7,12 +7,12 @@
 
 use std::collections::BTreeMap;
 
-use laravel::axum::extract::{Form, Path as RoutePath};
+use laravel::axum::extract::{Form, Path as RoutePath, Query};
 use laravel::db::{self, FromRow, Values, col};
 use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode, UploadedFile};
 use laravel::validation::Valid;
 use laravel::view::{View, data, view};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use veda_core::build_profile::VehicleBuildProfile;
 use veda_core::data_pack::{
     DataPack, MAX_DATA_PACK_BYTES, OemDtcPackEntry, data_pack_sha256, parse_data_pack_toml,
@@ -331,12 +331,26 @@ pub struct RailToolButtonView {
     pub is_third_party: bool,
 }
 
-fn builtin_panel_url(plugin_id: &str, panel_id: &str) -> Option<String> {
+fn builtin_panel_url(plugin_id: &str, panel_id: &str, session_id: Option<&str>) -> Option<String> {
     match (plugin_id, panel_id) {
         ("dtc-lookup", "dtc-lookup") => Some(web::TOOLS_DTC_LOOKUP.to_owned()),
         ("unit-calculators", "calculators") => Some(web::TOOLS_CALCULATORS.to_owned()),
+        ("engine-locator", "locator-rail") => Some(match session_id {
+            Some(pid) if !pid.is_empty() => {
+                format!("{}?session={pid}", web::TOOLS_ENGINE_LOCATOR_PANEL)
+            }
+            _ => web::TOOLS_ENGINE_LOCATOR_PANEL.to_owned(),
+        }),
         _ => None,
     }
+}
+
+/// Optional query parameters for `GET /tools/rail`.
+#[derive(Debug, Default, Deserialize)]
+pub struct ToolsRailQuery {
+    /// Active session public ID when rendering inside a session workbench.
+    #[serde(default)]
+    pub session: Option<String>,
 }
 
 async fn load_installed_plugin_manifest(
@@ -373,8 +387,13 @@ pub struct NavPluginPageView {
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if querying `installed_plugins` fails.
-pub async fn tools_rail_fragment() -> laravel::Result<View> {
+pub async fn tools_rail_fragment(Query(query): Query<ToolsRailQuery>) -> laravel::Result<View> {
     ensure_builtin_plugins_seeded().await?;
+    let active_session = query
+        .session
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
     let rows = db::table(installed_plugins::TABLE)
         .select([
@@ -403,11 +422,15 @@ pub async fn tools_rail_fragment() -> laravel::Result<View> {
             continue;
         };
         for panel in &manifest.ui_panels {
-            if panel.scope != PluginPanelScope::Global {
+            let include_panel = match panel.scope {
+                PluginPanelScope::Global => true,
+                PluginPanelScope::Session => active_session.is_some(),
+            };
+            if !include_panel {
                 continue;
             }
             let url = if manifest.tier == PluginTier::Builtin {
-                let Some(u) = builtin_panel_url(&manifest.id, &panel.id) else {
+                let Some(u) = builtin_panel_url(&manifest.id, &panel.id, active_session) else {
                     continue;
                 };
                 u
@@ -717,14 +740,19 @@ pub async fn plugin_panel_action(
     }
 }
 
-/// Renders a Tier-2 WASM plugin page for `GET /p/{plugin_id}/{page_slug}`.
+/// Renders a built-in or Tier-2 WASM plugin page for `GET /p/{plugin_id}/{page_slug}`.
 ///
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if querying plugin storage fails.
 pub async fn plugin_page_show(
     RoutePath((plugin_id, page_slug)): RoutePath<(String, String)>,
+    Query(query): Query<crate::locator::LocatorWorkbenchQuery>,
 ) -> laravel::Result<Response> {
+    if plugin_id == "engine-locator" && page_slug == "workbench" {
+        return crate::locator::locator_workbench_page(query).await;
+    }
+
     let loaded = match load_enabled_wasm_ui_plugin(&plugin_id).await? {
         Ok(v) => v,
         Err((status, msg)) => return Ok((status, msg).into_response()),
