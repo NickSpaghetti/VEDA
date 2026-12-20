@@ -1,0 +1,282 @@
+#![forbid(unsafe_code)]
+
+//! Handlers and plugin API endpoints for the built-in Engine and Wiring Locator.
+//!
+//! Serves deterministic suspect plans, declarative 3D archetype specifications,
+//! modular ES-module frontend assets, the compact zero-WebGL session drawer,
+//! and the full-page matte Floating Islands workbench.
+
+use laravel::axum::extract::{Path as RoutePath, Query};
+use laravel::axum::http::{HeaderValue, header};
+use laravel::http::{IntoResponse, Response, StatusCode};
+use laravel::view::{data, view};
+use serde::Deserialize;
+use veda_core::dtc::parse_dtc;
+use veda_core::health::evaluate_first_look_health;
+use veda_core::locator::{
+    EngineArchetype, RankedLocatorPlan, archetype_scene_spec, infer_archetype, rank_suspects,
+};
+
+use crate::handlers::load_session_and_analysis;
+use crate::plugins::is_plugin_enabled;
+use crate::routes::views;
+
+const MOD_MODELS: &str = include_str!("../resources/assets/locator/models/locator-models.js");
+const MOD_API_BROKER: &str =
+    include_str!("../resources/assets/locator/brokers/locator-api-broker.js");
+const MOD_SCENE_BROKER: &str = include_str!("../resources/assets/locator/brokers/scene-broker.js");
+const MOD_SCHEMATIC_BROKER: &str =
+    include_str!("../resources/assets/locator/brokers/schematic-dom-broker.js");
+const MOD_CAMERA_SVC: &str =
+    include_str!("../resources/assets/locator/services/foundations/camera-focus-service.js");
+const MOD_SMOKE_SVC: &str =
+    include_str!("../resources/assets/locator/services/foundations/smoke-test-service.js");
+const MOD_FAULT_SVC: &str =
+    include_str!("../resources/assets/locator/services/foundations/fault-sim-service.js");
+const MOD_ORCHESTRATION_SVC: &str = include_str!(
+    "../resources/assets/locator/services/orchestrations/locator-orchestration-service.js"
+);
+const MOD_VIEW_EXPOSER: &str =
+    include_str!("../resources/assets/locator/exposers/workbench-view-exposer.js");
+const MOD_MAIN: &str = include_str!("../resources/assets/locator/main.js");
+
+/// Query parameters accepted by `GET /p/engine-locator/workbench` and the plan API.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocatorWorkbenchQuery {
+    /// Optional session public ID used to rank suspects from live telemetry.
+    #[serde(default)]
+    pub session: Option<String>,
+    /// Optional engine archetype slug override.
+    #[serde(default)]
+    pub archetype: Option<String>,
+    /// Optional initial component node ID to focus.
+    #[serde(default)]
+    pub focus: Option<String>,
+}
+
+/// Query parameters accepted by `GET /tools/engine-locator/panel`.
+#[derive(Debug, Default, Deserialize)]
+pub struct LocatorPanelQuery {
+    /// Optional session public ID for the compact Right Tool Rail drawer.
+    #[serde(default)]
+    pub session: Option<String>,
+}
+
+/// Serves one embedded ES module file under `/assets/locator/{*path}`.
+pub async fn asset_locator_module(
+    RoutePath(rel_path): RoutePath<String>,
+) -> laravel::axum::response::Response {
+    let normalized = rel_path.trim_start_matches('/');
+    let content = match normalized {
+        "models/locator-models.js" => Some(MOD_MODELS),
+        "brokers/locator-api-broker.js" => Some(MOD_API_BROKER),
+        "brokers/scene-broker.js" => Some(MOD_SCENE_BROKER),
+        "brokers/schematic-dom-broker.js" => Some(MOD_SCHEMATIC_BROKER),
+        "services/foundations/camera-focus-service.js" => Some(MOD_CAMERA_SVC),
+        "services/foundations/smoke-test-service.js" => Some(MOD_SMOKE_SVC),
+        "services/foundations/fault-sim-service.js" => Some(MOD_FAULT_SVC),
+        "services/orchestrations/locator-orchestration-service.js" => Some(MOD_ORCHESTRATION_SVC),
+        "exposers/workbench-view-exposer.js" => Some(MOD_VIEW_EXPOSER),
+        "main.js" => Some(MOD_MAIN),
+        _ => None,
+    };
+
+    let Some(js) = content else {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            "Locator module not found.",
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::NOT_FOUND;
+        return resp;
+    };
+
+    let mut response = laravel::axum::response::Response::new(laravel::axum::body::Body::from(js));
+    let _ = response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/javascript; charset=utf-8"),
+    );
+    let _ = response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
+}
+
+async fn resolve_plan(
+    session_public_id: Option<&str>,
+    archetype_slug: Option<&str>,
+) -> laravel::Result<(RankedLocatorPlan, Option<String>, Option<String>)> {
+    if let Some(pid) = session_public_id.map(str::trim).filter(|s| !s.is_empty())
+        && let Ok((row, session, analysis)) = load_session_and_analysis(pid).await
+    {
+        let inferred = infer_archetype(None, Some(&row.title));
+        let archetype = archetype_slug
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map_or(inferred, EngineArchetype::from_slug);
+        let health = evaluate_first_look_health(&session, &analysis);
+        let dtcs: Vec<_> = session
+            .faults()
+            .iter()
+            .filter_map(|f| parse_dtc(f.code()))
+            .collect();
+        let mut plan = rank_suspects(archetype, Some(&analysis), &health, &dtcs);
+        plan.metrics.session_label = Some(row.title.clone());
+        return Ok((plan, Some(row.public_id), Some(row.title)));
+    }
+
+    let archetype = archetype_slug
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or(EngineArchetype::Inline4Na, EngineArchetype::from_slug);
+    let plan = rank_suspects(archetype, None, &[], &[]);
+    Ok((plan, None, None))
+}
+
+/// Returns the declarative 3D scene specification JSON for one engine archetype.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state fails.
+pub async fn api_locator_archetype(
+    RoutePath(slug): RoutePath<String>,
+) -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::FORBIDDEN;
+        let _ = resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Ok(resp);
+    }
+
+    let archetype = EngineArchetype::from_slug(&slug);
+    let spec = archetype_scene_spec(archetype);
+    let body = serde_json::to_string(&spec).unwrap_or_else(|_| "{}".to_owned());
+
+    let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(body));
+    let _ = resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    let _ = resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=3600"),
+    );
+    Ok(resp)
+}
+
+/// Returns the deterministic [`RankedLocatorPlan`] JSON for an optional session and archetype.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state or loading session data fails.
+pub async fn api_locator_plan(
+    Query(query): Query<LocatorWorkbenchQuery>,
+) -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::FORBIDDEN;
+        let _ = resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Ok(resp);
+    }
+
+    let (plan, _, _) = resolve_plan(query.session.as_deref(), query.archetype.as_deref()).await?;
+    let body = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_owned());
+
+    let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(body));
+    let _ = resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    let _ = resp
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(resp)
+}
+
+/// Renders the full-page Engine and Wiring Locator workbench.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state or loading session data fails.
+pub async fn locator_workbench_page(query: LocatorWorkbenchQuery) -> laravel::Result<Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            "Engine and Wiring Locator is disabled. Enable it in Settings -> Plugins.",
+        )
+            .into_response());
+    }
+
+    let (plan, session_id, session_title) =
+        resolve_plan(query.session.as_deref(), query.archetype.as_deref()).await?;
+
+    let initial_focus = query
+        .focus
+        .filter(|f| plan.nodes.iter().any(|n| n.id == *f))
+        .or_else(|| plan.suspects.first().map(|s| s.node_id.clone()))
+        .unwrap_or_else(|| "intake-boot".to_owned());
+
+    let archetypes: Vec<(&'static str, &'static str, &'static str)> = EngineArchetype::all()
+        .into_iter()
+        .map(|a| (a.slug(), a.label_plain(), a.label_technical()))
+        .collect();
+
+    Ok(view(
+        views::LOCATOR_WORKBENCH,
+        data! {
+            plan => plan,
+            initial_focus => initial_focus,
+            session_id => session_id.unwrap_or_default(),
+            session_title => session_title.unwrap_or_default(),
+            archetypes => archetypes,
+            active_archetype => plan.archetype.slug()
+        },
+    )
+    .into_response())
+}
+
+/// Renders the compact zero-WebGL Right Tool Rail drawer for a session.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state or loading session data fails.
+pub async fn tools_engine_locator_panel(
+    Query(query): Query<LocatorPanelQuery>,
+) -> laravel::Result<Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        return Ok((
+            StatusCode::FORBIDDEN,
+            "Engine and Wiring Locator is disabled. Enable it in Settings -> Plugins.",
+        )
+            .into_response());
+    }
+
+    let (plan, session_id, session_title) = resolve_plan(query.session.as_deref(), None).await?;
+    let top_suspects: Vec<_> = plan.suspects.iter().take(3).cloned().collect();
+    let workbench_href = if let Some(pid) = session_id.as_deref() {
+        format!("/p/engine-locator/workbench?session={pid}")
+    } else {
+        "/p/engine-locator/workbench".to_owned()
+    };
+
+    Ok(view(
+        views::TOOLS_ENGINE_LOCATOR_PANEL,
+        data! {
+            plan => plan,
+            top_suspects => top_suspects,
+            session_id => session_id.unwrap_or_default(),
+            session_title => session_title.unwrap_or_default(),
+            workbench_href => workbench_href
+        },
+    )
+    .into_response())
+}

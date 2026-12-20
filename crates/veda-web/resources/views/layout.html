@@ -17,10 +17,11 @@
           root.setAttribute("data-theme", savedTheme);
         }
         var savedNav = localStorage.getItem("veda-nav-collapsed");
-        var isWorkbench = window.location.pathname.indexOf("/sessions/") === 0 &&
+        var isWorkbench = (window.location.pathname.indexOf("/sessions/") === 0 &&
           window.location.pathname !== "/sessions/new" &&
           window.location.pathname.indexOf("/compare-baseline") === -1 &&
-          window.location.pathname.indexOf("/inspector") === -1;
+          window.location.pathname.indexOf("/inspector") === -1) ||
+          window.location.pathname.indexOf("/p/engine-locator/") === 0;
         if (savedNav === "true" || (savedNav === null && isWorkbench)) {
           root.setAttribute("data-nav-collapsed", "true");
         }
@@ -985,6 +986,7 @@
         id="veda-tool-rail"
         aria-label="Tool rail"
         hx-get="/tools/rail"
+        hx-vals='js:{session: (window.location.pathname.indexOf("/sessions/") === 0 && window.location.pathname !== "/sessions/new") ? window.location.pathname.split("/")[2] : ""}'
         hx-trigger="load"
         hx-swap="innerHTML"
       ></aside>

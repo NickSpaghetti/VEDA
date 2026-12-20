@@ -1,0 +1,1929 @@
+{% extends "veda::layout" %}
+{% block title %}Engine and Wiring Locator{% endblock %}
+{% block main_class %}is-workbench{% endblock %}
+{% block head_extra %}
+<style>
+  main.site-main {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .locator-shell {
+    --c-fault: #e5484d;
+    --c-fault-bg: rgba(229, 72, 77, 0.16);
+    --c-warn-bg: rgba(205, 172, 8, 0.16);
+    --c-ok-bg: rgba(38, 164, 57, 0.14);
+    --loc-radius-island: 12px;
+    --loc-radius-card: 10px;
+    --loc-radius-ctrl: 8px;
+    --loc-radius-pill: 999px;
+    --loc-font-sans: Inter, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    --loc-font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: calc(100dvh - 24px);
+    background: var(--canvas);
+    color: var(--text);
+    font-family: var(--loc-font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    padding: 2px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  [data-theme="light"] .locator-shell {
+    --c-fault: #c9343a;
+    --c-fault-bg: rgba(201, 52, 58, 0.12);
+    --c-warn-bg: rgba(181, 137, 0, 0.14);
+    --c-ok-bg: rgba(38, 164, 57, 0.12);
+  }
+
+  .locator-shell button,
+  .locator-shell select,
+  .locator-shell input {
+    font-family: inherit;
+    border: none;
+    margin-bottom: 0;
+  }
+
+  .locator-shell select {
+    width: auto;
+  }
+
+  /* Transparent Top Header Bar on --canvas */
+  .loc-top-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 36px;
+    background: transparent;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .loc-top-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .loc-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--island-muted);
+    color: var(--text-2);
+    text-decoration: none;
+    border-radius: var(--loc-radius-ctrl);
+    padding: 6px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .loc-back-link:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-vehicle-select {
+    appearance: none;
+    background: var(--island-muted);
+    color: var(--text);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 6px 26px 6px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b909d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+  }
+
+  .loc-vehicle-select:hover {
+    background-color: var(--surface-2);
+  }
+
+  /* Matte Segmented Control */
+  .loc-seg-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 3px;
+  }
+
+  .loc-seg-btn {
+    appearance: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .loc-seg-btn:hover {
+    color: var(--text);
+    background: var(--wash);
+  }
+
+  .loc-seg-btn.active {
+    background: var(--surface-active);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .loc-seg-btn.active-signal {
+    background: var(--c-warn-bg);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* Status Pill (Dot + Plain Text Label) */
+  .loc-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--island-muted);
+    color: var(--text);
+    border-radius: var(--loc-radius-pill);
+    padding: 5px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .loc-status-pill.compact {
+    padding: 2px 8px;
+    font-size: 10.5px;
+  }
+
+  .loc-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: var(--text-3);
+  }
+
+  .loc-status-dot.signal-warn {
+    background: var(--c-trim);
+  }
+
+  .loc-status-dot.signal-fault {
+    background: var(--c-fault);
+  }
+
+  .loc-status-dot.signal-ok {
+    background: var(--c-lam);
+  }
+
+  /* Three-Island Main Row */
+  .loc-workbench-row {
+    flex: 1;
+    display: flex;
+    gap: 10px;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  /* Left Island: Quiet Structured Navigator (272px) */
+  .loc-left-island {
+    width: 272px;
+    flex-shrink: 0;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-island);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .loc-island-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .loc-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .loc-section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+  }
+
+  .loc-section-meta {
+    font-size: 10.5px;
+    color: var(--text-3);
+  }
+
+  .loc-summary-card {
+    background: var(--island);
+    border-radius: var(--loc-radius-card);
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .loc-summary-headline {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .loc-summary-body {
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.48;
+  }
+
+  .loc-summary-metrics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .loc-summary-metric {
+    background: var(--surface-inset);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 6px 8px;
+  }
+
+  .loc-summary-metric-lbl {
+    font-size: 10px;
+    color: var(--text-3);
+  }
+
+  .loc-summary-metric-val {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+    margin-top: 1px;
+  }
+
+  .loc-summary-metric-val.anomaly {
+    color: var(--c-trim);
+  }
+
+  /* Ranked Suspect List */
+  .loc-suspect-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .loc-suspect-item {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 9px;
+    border-radius: var(--loc-radius-card);
+    background: var(--island);
+    color: var(--text);
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+
+  .loc-suspect-item:hover {
+    background: var(--surface-2);
+  }
+
+  .loc-suspect-item.active {
+    background: var(--surface-active);
+  }
+
+  .loc-suspect-rank {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 700;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+
+  .loc-suspect-item.active .loc-suspect-rank {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .loc-suspect-meta {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .loc-suspect-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .loc-suspect-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .loc-suspect-prob {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+
+  .loc-suspect-desc {
+    font-size: 11.5px;
+    color: var(--text-2);
+    margin-top: 2px;
+    line-height: 1.38;
+  }
+
+  /* Layer Visibility Toggles */
+  .loc-layer-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+
+  .loc-layer-btn {
+    appearance: none;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 8px;
+    border-radius: var(--loc-radius-ctrl);
+    background: var(--surface-inset);
+    color: var(--text-3);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .loc-layer-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-layer-btn.active {
+    background: var(--island);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .loc-layer-swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-3);
+    flex-shrink: 0;
+    opacity: 0.35;
+  }
+
+  .loc-layer-btn.active .loc-layer-swatch {
+    opacity: 1;
+  }
+
+  /* Left Island Smoke Control Card */
+  .loc-smoke-panel {
+    background: var(--island);
+    border-radius: var(--loc-radius-card);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .loc-smoke-panel.danger {
+    background: var(--c-fault-bg);
+  }
+
+  .loc-smoke-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .loc-smoke-status-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .loc-smoke-action-btn {
+    appearance: none;
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .loc-smoke-action-btn:hover {
+    background: var(--surface-active);
+  }
+
+  .loc-smoke-action-btn.running {
+    background: var(--accent);
+    color: #ffffff;
+  }
+
+  .loc-smoke-modes {
+    display: none;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .loc-smoke-modes.visible {
+    display: flex;
+  }
+
+  .loc-psi-btn {
+    appearance: none;
+    width: 100%;
+    text-align: left;
+    background: var(--surface-inset);
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 6px 8px;
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .loc-psi-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-psi-btn.active {
+    background: var(--surface-active);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .loc-psi-btn.evap.active {
+    background: var(--c-fault);
+    color: #ffffff;
+  }
+
+  .loc-smoke-guidance {
+    font-size: 11.5px;
+    color: var(--text-2);
+    line-height: 1.42;
+  }
+
+  .loc-smoke-guidance strong {
+    color: var(--text);
+  }
+
+  /* Center Island: Primary Working Surface (flex: 1) */
+  .loc-center-island {
+    flex: 1;
+    min-width: 0;
+    background: var(--island);
+    border-radius: var(--loc-radius-island);
+    display: flex;
+    gap: 10px;
+    overflow: hidden;
+    position: relative;
+  }
+
+  .loc-center-island.split-mode {
+    background: transparent;
+    border-radius: 0;
+  }
+
+  .loc-viewport-pane {
+    position: relative;
+    flex: 1;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--island);
+    border-radius: var(--loc-radius-island);
+  }
+
+  .loc-viewport-pane.hidden,
+  #pane-3d.hidden,
+  #schematic-pane.hidden {
+    display: none;
+  }
+
+  #pane-3d {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #scene-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  #scene-canvas:active {
+    cursor: grabbing;
+  }
+
+  /* 3D Overlay: Top-Left Context Label */
+  .loc-viewport-label {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    z-index: 15;
+    pointer-events: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+    letter-spacing: 0.03em;
+  }
+
+  /* 3D Overlay: Smoke Safe Pressure Banner */
+  .loc-smoke-banner {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-card);
+    padding: 7px 12px;
+    max-width: calc(100% - 220px);
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+
+  .loc-smoke-banner.visible {
+    display: flex;
+  }
+
+  .loc-smoke-banner.evap-danger {
+    background: var(--c-fault-bg);
+    color: var(--text);
+  }
+
+  .loc-smoke-banner strong {
+    color: var(--text);
+  }
+
+  /* 3D Overlay: Matte ViewCube & Camera Controls */
+  .loc-viewcube-dock {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 86px;
+  }
+
+  .loc-viewcube-wrap {
+    width: 86px;
+    height: 82px;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-card);
+    display: grid;
+    place-items: center;
+    perspective: 260px;
+  }
+
+  .loc-viewcube-3d {
+    width: 44px;
+    height: 44px;
+    position: relative;
+    transform-style: preserve-3d;
+    transition: transform 0.08s linear;
+  }
+
+  .loc-vc-face {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    backface-visibility: visible;
+  }
+
+  .loc-vc-face:hover {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-vc-front  { transform: translateZ(22px); background: var(--surface-2); }
+  .loc-vc-back   { transform: rotateY(180deg) translateZ(22px); background: var(--surface-inset); }
+  .loc-vc-right  { transform: rotateY(90deg) translateZ(22px); background: var(--island); }
+  .loc-vc-left   { transform: rotateY(-90deg) translateZ(22px); background: var(--island); }
+  .loc-vc-top    { transform: rotateX(90deg) translateZ(22px); background: var(--surface-2); }
+  .loc-vc-bottom { transform: rotateX(-90deg) translateZ(22px); background: var(--surface-inset); }
+
+  .loc-cam-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+  }
+
+  .loc-cam-btn {
+    appearance: none;
+    background: var(--island-muted);
+    color: var(--text-2);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 5px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+  }
+
+  .loc-cam-btn:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-cam-btn.active {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-zoom-dock {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-card);
+    padding: 7px 6px;
+    width: 100%;
+  }
+
+  .loc-zoom-dock-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    gap: 4px;
+  }
+
+  .loc-zoom-step-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .loc-zoom-step-btn:hover {
+    background: var(--surface-active);
+  }
+
+  .loc-zoom-pct {
+    font-size: 10.5px;
+    color: var(--text-2);
+  }
+
+  .locator-shell #zoom-slider {
+    width: 100%;
+    padding: 0;
+    background: transparent;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  /* 3D Hover Tooltip */
+  #scene-tooltip {
+    position: absolute;
+    z-index: 30;
+    pointer-events: none;
+    display: none;
+    background: var(--surface-2);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 6px 10px;
+    font-size: 11.5px;
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  #scene-tooltip .loc-tt-sub {
+    color: var(--text-2);
+    font-size: 10.5px;
+    display: block;
+  }
+
+  /* Viewport Footer Hint */
+  .loc-viewport-hint {
+    position: absolute;
+    bottom: 12px;
+    left: 14px;
+    z-index: 15;
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 4px 10px;
+    font-size: 11px;
+    color: var(--text-3);
+    pointer-events: none;
+  }
+
+  /* 2D Interactive SVG Schematic Pane */
+  #schematic-pane {
+    display: flex;
+    flex-direction: column;
+    background: var(--island);
+  }
+
+  .loc-schematic-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 14px;
+    background: var(--island-muted);
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+
+  .loc-schematic-title {
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .loc-schematic-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--text-2);
+    flex-wrap: wrap;
+  }
+
+  .loc-legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .loc-legend-swatch {
+    width: 12px;
+    height: 3px;
+    border-radius: 2px;
+  }
+
+  .loc-schematic-svg-wrap {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    overflow: auto;
+    background: var(--surface-inset);
+  }
+
+  #wiring-svg {
+    width: 100%;
+    max-width: 720px;
+    height: auto;
+    max-height: 100%;
+  }
+
+  .loc-wire-path {
+    fill: none;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    cursor: pointer;
+    transition: stroke-width 0.14s ease;
+  }
+
+  .loc-wire-path:hover {
+    stroke-width: 4.5;
+  }
+
+  .loc-wire-path.selected {
+    stroke-width: 5;
+  }
+
+  .loc-wire-flow {
+    fill: none;
+    stroke-width: 2;
+    stroke-dasharray: 6 12;
+    stroke-linecap: round;
+    pointer-events: none;
+    animation: locFlowDash 1.1s linear infinite;
+    opacity: 0.85;
+  }
+
+  .loc-wire-flow.reverse {
+    animation-direction: reverse;
+  }
+
+  .loc-wire-flow.stopped {
+    animation: none;
+    opacity: 0;
+  }
+
+  @keyframes locFlowDash {
+    to {
+      stroke-dashoffset: -18;
+    }
+  }
+
+  .loc-pin-node {
+    cursor: pointer;
+  }
+
+  .loc-pin-node.selected circle {
+    fill: var(--accent);
+    stroke: var(--text);
+    stroke-width: 2;
+  }
+
+  /* Right Island (328px) */
+  .loc-right-island {
+    width: 328px;
+    flex-shrink: 0;
+    background: var(--island);
+    border-radius: var(--loc-radius-island);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .loc-island-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 8px;
+    background: var(--island-muted);
+    flex-shrink: 0;
+  }
+
+  .loc-tab-btn {
+    appearance: none;
+    background: transparent;
+    color: var(--text-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 6px 4px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+  }
+
+  .loc-tab-btn:hover {
+    color: var(--text);
+    background: var(--wash);
+  }
+
+  .loc-tab-btn.active {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-tab-panel {
+    display: none;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+
+  .loc-tab-panel.active {
+    display: flex;
+  }
+
+  .loc-card {
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-card);
+    padding: 10px 11px;
+  }
+
+  .loc-card-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    margin-bottom: 7px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .loc-selected-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .loc-selected-sub {
+    font-size: 12px;
+    color: var(--text-2);
+    margin-top: 5px;
+    line-height: 1.46;
+  }
+
+  .loc-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: var(--loc-radius-pill);
+    background: var(--surface-2);
+    color: var(--text);
+    white-space: nowrap;
+  }
+
+  .loc-status-badge.fault {
+    background: var(--c-fault-bg);
+  }
+
+  .loc-status-badge.warn {
+    background: var(--c-warn-bg);
+  }
+
+  /* Normal vs Actual Inline Spec Bar */
+  .loc-spec-block {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .loc-spec-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .loc-spec-metric-name {
+    font-size: 11.5px;
+    color: var(--text-2);
+    font-weight: 500;
+  }
+
+  .loc-spec-actual-val {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .loc-spec-actual-val.anomaly {
+    color: var(--c-trim);
+  }
+
+  .loc-spec-actual-val.fault {
+    color: var(--c-fault);
+  }
+
+  .loc-spec-track {
+    position: relative;
+    height: 12px;
+    border-radius: 6px;
+    background: var(--surface-inset);
+    overflow: hidden;
+  }
+
+  .loc-spec-normal-band {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: var(--surface-2);
+    border-radius: 4px;
+  }
+
+  .loc-spec-marker {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    width: 4px;
+    border-radius: 2px;
+    background: var(--text);
+    transform: translateX(-50%);
+  }
+
+  .loc-spec-marker.anomaly {
+    background: var(--c-trim);
+  }
+
+  .loc-spec-marker.fault {
+    background: var(--c-fault);
+  }
+
+  .loc-spec-marker.ok {
+    background: var(--c-lam);
+  }
+
+  .loc-spec-scale {
+    display: flex;
+    justify-content: space-between;
+    font-size: 10px;
+    color: var(--text-3);
+  }
+
+  /* Multimeter Grid */
+  .loc-meter-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+
+  .loc-meter-cell {
+    background: var(--surface-inset);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 7px 6px;
+    text-align: center;
+  }
+
+  .loc-meter-label {
+    font-size: 9.5px;
+    font-weight: 600;
+    color: var(--text-3);
+    line-height: 1.25;
+  }
+
+  .loc-meter-val {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text);
+    margin-top: 4px;
+  }
+
+  .loc-meter-val.fault {
+    color: var(--c-fault);
+  }
+
+  /* Mini Oscilloscope (Flat Matte Plot + Neutral Spec Band) */
+  .loc-scope-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .loc-scope-box {
+    background: var(--surface-inset);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .loc-scope-stats {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    flex: 1;
+  }
+
+  .loc-scope-stat-line {
+    display: flex;
+    justify-content: space-between;
+    color: var(--text-2);
+  }
+
+  .loc-scope-stat-line span:last-child {
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  /* 4-Pin Connector Table (Zero Hairlines) */
+  .loc-pin-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 3px;
+    font-size: 11px;
+  }
+
+  .loc-pin-table th {
+    text-align: left;
+    font-size: 9.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-3);
+    padding: 2px 6px 4px;
+  }
+
+  .loc-pin-table td {
+    padding: 6px;
+    color: var(--text-2);
+    background: var(--surface-inset);
+  }
+
+  .loc-pin-table td:first-child {
+    border-radius: 6px 0 0 6px;
+  }
+
+  .loc-pin-table td:last-child {
+    border-radius: 0 6px 6px 0;
+  }
+
+  .loc-pin-table tbody tr {
+    cursor: pointer;
+    background: transparent;
+  }
+
+  .loc-pin-table tbody tr:hover td {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-pin-table tbody tr.active td {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-wire-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+
+  /* What-If Fault Pills */
+  .loc-fault-pills {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+
+  .loc-fault-pill {
+    appearance: none;
+    background: var(--surface-inset);
+    color: var(--text-2);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 9px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .loc-fault-pill:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+
+  .loc-fault-pill .loc-fp-sub {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+
+  .loc-fault-pill.active-normal {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-fault-pill.active-fault {
+    background: var(--c-fault-bg);
+    color: var(--text);
+  }
+
+  .loc-guidance-box {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--text-2);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .loc-guidance-box strong {
+    color: var(--text);
+  }
+
+  .loc-guidance-step {
+    padding: 8px 10px;
+    border-radius: var(--loc-radius-ctrl);
+    background: var(--surface-inset);
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+
+  .loc-guidance-step.fault {
+    background: var(--c-fault-bg);
+    color: var(--text);
+  }
+
+  /* Agent Chat Tab */
+  .loc-chat-feed {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+  }
+
+  .loc-chat-msg {
+    background: var(--island-muted);
+    border-radius: var(--loc-radius-card);
+    padding: 9px 10px;
+    font-size: 12px;
+    color: var(--text-2);
+    line-height: 1.48;
+  }
+
+  .loc-chat-msg.user {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .loc-chat-author {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .loc-verified-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 7px;
+  }
+
+  .loc-verified-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--surface-inset);
+    color: var(--text);
+  }
+
+  .loc-action-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 8px;
+  }
+
+  .loc-action-chip {
+    appearance: none;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 5px 9px;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+
+  .loc-action-chip:hover {
+    background: var(--surface-active);
+  }
+
+  .loc-chat-input-row {
+    display: flex;
+    gap: 6px;
+    padding-top: 4px;
+  }
+
+  .locator-shell .loc-chat-input {
+    flex: 1;
+    width: auto;
+    background: var(--surface-inset);
+    border-radius: var(--loc-radius-ctrl);
+    padding: 7px 10px;
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .loc-chat-send {
+    background: var(--accent);
+    color: #ffffff;
+    border-radius: var(--loc-radius-ctrl);
+    padding: 0 12px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  @media (max-width: 1180px) {
+    .loc-left-island {
+      width: 244px;
+    }
+    .loc-right-island {
+      width: 296px;
+    }
+  }
+
+  @media (max-width: 900px) {
+    .locator-shell {
+      height: auto;
+      min-height: calc(100dvh - 110px);
+      overflow: visible;
+    }
+    .loc-workbench-row {
+      flex-direction: column;
+      overflow: visible;
+    }
+    .loc-left-island,
+    .loc-right-island {
+      width: 100%;
+    }
+    .loc-center-island {
+      min-height: 420px;
+    }
+  }
+
+  @media print {
+    .locator-shell {
+      background: #ffffff;
+      color: #000000;
+      height: auto;
+      overflow: visible;
+    }
+    .loc-top-bar,
+    .loc-viewcube-dock,
+    .loc-viewport-hint,
+    .loc-chat-input-row {
+      display: none;
+    }
+    .loc-workbench-row {
+      display: block;
+    }
+    .loc-left-island,
+    .loc-center-island,
+    .loc-right-island,
+    .loc-card,
+    .loc-summary-card {
+      background: #ffffff;
+      width: 100%;
+      margin-bottom: 12px;
+    }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div
+  class="locator-shell"
+  id="locator-shell"
+  data-initial-focus="{{ initial_focus }}"
+  data-session-id="{{ session_id }}"
+  data-archetype="{{ active_archetype }}"
+>
+
+  <!-- Transparent Top Bar sitting directly on --canvas -->
+  <header class="loc-top-bar" id="top-bar">
+    <div class="loc-top-group">
+      {% if session_id %}
+      <a class="loc-back-link" href="/sessions/{{ session_id }}">Back to Session</a>
+      {% endif %}
+      <select class="loc-vehicle-select" id="archetype-select" aria-label="Engine Archetype">
+        {% for a in archetypes %}
+        <option value="{{ a.0 }}" data-plain="{{ a.1 }}" data-tech="{{ a.2 }}" {% if a.0 == active_archetype %}selected{% endif %}>{{ a.1 }}</option>
+        {% endfor %}
+      </select>
+      <div class="loc-status-pill" id="top-status-pill">
+        <span class="loc-status-dot {% if plan.status_code == 'danger' %}signal-fault{% elif plan.status_code == 'warn' %}signal-warn{% else %}signal-ok{% endif %}" id="top-status-dot"></span>
+        <span id="top-status-text">{{ plan.status_label }}</span>
+      </div>
+    </div>
+
+    <!-- Centered Mode Switcher -->
+    <div class="loc-seg-group" id="view-mode-group" aria-label="View Mode">
+      <button type="button" class="loc-seg-btn active" data-view="3d">3D Engine Bay</button>
+      <button type="button" class="loc-seg-btn" data-view="split">Split 3D + 2D</button>
+      <button type="button" class="loc-seg-btn" data-view="2d">2D Schematic</button>
+    </div>
+
+    <!-- Tools and Language Register -->
+    <div class="loc-top-group">
+      <div class="loc-seg-group" aria-label="Scene Tools">
+        <button type="button" class="loc-seg-btn" id="btn-smoke">Smoke Test</button>
+        <button type="button" class="loc-seg-btn" id="btn-explode">Explode</button>
+        <button type="button" class="loc-seg-btn" id="btn-xray">X-Ray</button>
+      </div>
+
+      <div class="loc-seg-group" id="register-group" aria-label="Language Register">
+        <button type="button" class="loc-seg-btn active" data-register="plain">Plain English</button>
+        <button type="button" class="loc-seg-btn" data-register="tech">Shop Tech</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Three Matte Floating Islands -->
+  <div class="loc-workbench-row">
+
+    <!-- Left Island (272px): What VEDA Found, Ranked Suspects, Layers, Smoke Controls -->
+    <aside class="loc-left-island" aria-label="Diagnostic Navigator">
+      <div class="loc-island-scroll">
+
+        <!-- What VEDA Found -->
+        <section>
+          <div class="loc-section-head">
+            <span class="loc-section-title">What VEDA Found</span>
+            <span class="loc-status-pill compact">
+              <span class="loc-status-dot {% if plan.status_code == 'danger' %}signal-fault{% elif plan.status_code == 'warn' %}signal-warn{% else %}signal-ok{% endif %}" id="finding-urgency-dot"></span>
+              <span id="finding-urgency">{{ plan.status_label }}</span>
+            </span>
+          </div>
+          <div class="loc-summary-card">
+            <div class="loc-summary-headline" id="summary-headline">{{ plan.headline_plain }}</div>
+            <div class="loc-summary-body" id="summary-body">{{ plan.summary_plain }}</div>
+            <div class="loc-summary-metrics">
+              <div class="loc-summary-metric">
+                <div class="loc-summary-metric-lbl" id="metric-idle-lbl">Idle Short-Term Fuel Trim</div>
+                <div class="loc-summary-metric-val" id="metric-idle-val">No session attached</div>
+              </div>
+              <div class="loc-summary-metric">
+                <div class="loc-summary-metric-lbl" id="metric-cruise-lbl">Cruise Short-Term Fuel Trim</div>
+                <div class="loc-summary-metric-val" id="metric-cruise-val">No session attached</div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Ranked Suspect Checklist -->
+        <section>
+          <div class="loc-section-head">
+            <span class="loc-section-title">Ranked Suspects</span>
+            <span class="loc-section-meta mono" id="suspect-code-tag">{{ plan.status_label }}</span>
+          </div>
+          <div class="loc-suspect-list" id="suspect-list">
+            {% for s in plan.suspects %}
+            <button type="button" class="loc-suspect-item {% if s.node_id == initial_focus %}active{% endif %}" data-suspect="{{ s.node_id }}">
+              <span class="loc-suspect-rank mono">#{{ s.rank }}</span>
+              <span class="loc-suspect-meta">
+                <span class="loc-suspect-row">
+                  <span class="loc-suspect-name" data-plain="{{ s.title_plain }}" data-tech="{{ s.title_technical }}">{{ s.title_plain }}</span>
+                  <span class="loc-suspect-prob mono">{{ s.share_pct }}%</span>
+                </span>
+                <span class="loc-suspect-desc" data-plain="{{ s.rationale_plain }}" data-tech="{{ s.rationale_technical }}">{{ s.rationale_plain }}</span>
+              </span>
+            </button>
+            {% endfor %}
+          </div>
+        </section>
+
+        <!-- Layer Visibility Toggles -->
+        <section>
+          <div class="loc-section-head">
+            <span class="loc-section-title">Engine Bay Layers</span>
+            <span class="loc-section-meta" id="layer-count-tag">5 of 7 shown</span>
+          </div>
+          <div class="loc-layer-grid" id="layer-pills" aria-label="Engine Layers">
+            <button type="button" class="loc-layer-btn active" data-layer="1"><span class="loc-layer-swatch" style="background:#8b95a5"></span>Block</button>
+            <button type="button" class="loc-layer-btn active" data-layer="2"><span class="loc-layer-swatch" style="background:#479ec2"></span>Intake</button>
+            <button type="button" class="loc-layer-btn active" data-layer="3"><span class="loc-layer-swatch" style="background:#9647bf"></span>Fuel</button>
+            <button type="button" class="loc-layer-btn active" data-layer="4"><span class="loc-layer-swatch" style="background:#7c6be0"></span>Ignition</button>
+            <button type="button" class="loc-layer-btn active" data-layer="5"><span class="loc-layer-swatch" style="background:#cdac08"></span>Exhaust</button>
+            <button type="button" class="loc-layer-btn" data-layer="6"><span class="loc-layer-swatch" style="background:#26a439"></span>Wiring</button>
+            <button type="button" class="loc-layer-btn" data-layer="7"><span class="loc-layer-swatch" style="background:#e5484d"></span>Grounds</button>
+          </div>
+        </section>
+
+        <!-- Smoke Test Controls -->
+        <section>
+          <div class="loc-section-head">
+            <span class="loc-section-title">Smoke Test Simulation</span>
+          </div>
+          <div class="loc-smoke-panel" id="smoke-panel">
+            <div class="loc-smoke-header">
+              <span class="loc-smoke-status-label" id="hud-smoke-status">Standby</span>
+              <button type="button" class="loc-smoke-action-btn" id="hud-smoke-btn">Start Smoke</button>
+            </div>
+            <div class="loc-smoke-modes" id="smoke-modes">
+              <button type="button" class="loc-psi-btn active" data-smoke-mode="intake">
+                <span data-plain="Intake Side" data-tech="Intake Tract">Intake Side</span>
+                <span class="mono" data-plain="1 to 5 pounds per square inch" data-tech="1-5 PSI">1 to 5 pounds per square inch</span>
+              </button>
+              <button type="button" class="loc-psi-btn" data-smoke-mode="boost">
+                <span data-plain="Turbo Charge Pipes" data-tech="Boost Tract">Turbo Charge Pipes</span>
+                <span class="mono" data-plain="10 to 15 pounds per square inch" data-tech="10-15 PSI">10 to 15 pounds per square inch</span>
+              </button>
+              <button type="button" class="loc-psi-btn evap" data-smoke-mode="evap">
+                <span data-plain="Fuel Vapor System" data-tech="EVAP System">Fuel Vapor System</span>
+                <span class="mono" data-plain="Under 1 pound per square inch" data-tech="&lt; 1 PSI">Under 1 pound per square inch</span>
+              </button>
+              <button type="button" class="loc-psi-btn" data-smoke-mode="exhaust">
+                <span data-plain="Cold Exhaust" data-tech="Cold Exhaust">Cold Exhaust</span>
+                <span class="mono" data-plain="1 to 3 pounds per square inch" data-tech="1-3 PSI">1 to 3 pounds per square inch</span>
+              </button>
+              <div class="loc-smoke-guidance" id="smoke-panel-text"></div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+
+    <!-- Center Island (flex: 1): 3D Engine Bay + 2D Interactive Schematic -->
+    <main class="loc-center-island" id="center-island">
+
+      <!-- 3D Viewport Pane -->
+      <section class="loc-viewport-pane" id="pane-3d" aria-label="3D Engine Bay Viewport">
+        <canvas id="scene-canvas"></canvas>
+        <div id="scene-tooltip"></div>
+
+        <div class="loc-viewport-label" id="viewport-label">Naturally Aspirated Four-Cylinder Reference</div>
+
+        <!-- Smoke Test Safe Pressure Banner -->
+        <div class="loc-smoke-banner" id="smoke-banner">
+          <span class="loc-status-dot signal-warn" id="smoke-banner-dot"></span>
+          <div id="smoke-banner-text"></div>
+        </div>
+
+        <!-- Clean Matte ViewCube + Camera & Zoom Controls -->
+        <div class="loc-viewcube-dock">
+          <div class="loc-viewcube-wrap" title="Click a face to snap camera">
+            <div class="loc-viewcube-3d" id="viewcube-3d">
+              <div class="loc-vc-face loc-vc-front" data-snap="front">FRONT</div>
+              <div class="loc-vc-face loc-vc-back" data-snap="back">REAR</div>
+              <div class="loc-vc-face loc-vc-right" data-snap="right">EXH</div>
+              <div class="loc-vc-face loc-vc-left" data-snap="left">INT</div>
+              <div class="loc-vc-face loc-vc-top" data-snap="top">TOP</div>
+              <div class="loc-vc-face loc-vc-bottom" data-snap="iso">ISO</div>
+            </div>
+          </div>
+          <div class="loc-cam-controls">
+            <button type="button" class="loc-cam-btn active" id="btn-proj">Perspective</button>
+            <button type="button" class="loc-cam-btn" id="btn-reset-cam">Reset</button>
+          </div>
+          <div class="loc-zoom-dock" title="Zoom 3D Camera">
+            <div class="loc-zoom-dock-row">
+              <button type="button" class="loc-zoom-step-btn" id="btn-zoom-out" aria-label="Zoom out">-</button>
+              <span class="loc-zoom-pct mono" id="zoom-pct">108%</span>
+              <button type="button" class="loc-zoom-step-btn" id="btn-zoom-in" aria-label="Zoom in">+</button>
+            </div>
+            <input type="range" id="zoom-slider" min="20" max="400" step="2" value="108" aria-label="Zoom slider" />
+          </div>
+        </div>
+
+        <div class="loc-viewport-hint" id="viewport-hint">
+          Drag to orbit   Middle or Shift-drag to pan   Scroll or pinch to zoom   Click part to inspect
+        </div>
+      </section>
+
+      <!-- 2D Interactive SVG Schematic Pane -->
+      <section class="loc-viewport-pane hidden" id="schematic-pane" aria-label="2D Interactive Wiring Schematic">
+        <div class="loc-schematic-header">
+          <div class="loc-schematic-title">
+            <span id="schematic-title-text" data-plain="Upstream Oxygen Sensor and 5-Volt Reference Bus" data-tech="Heated O2 (B1S1) &amp; 5V Reference Bus">Upstream Oxygen Sensor and 5-Volt Reference Bus</span>
+            <span class="loc-status-badge" id="schematic-fault-tag">
+              <span class="loc-status-dot signal-ok" id="schematic-fault-dot"></span>
+              <span id="schematic-fault-label">In Spec</span>
+            </span>
+          </div>
+          <div class="loc-schematic-legend" id="schematic-legend">
+            <span class="loc-legend-chip"><span class="loc-legend-swatch" style="background:var(--c-fault)"></span><span data-plain="12-Volt Power" data-tech="12V Ign">12-Volt Power</span></span>
+            <span class="loc-legend-chip"><span class="loc-legend-swatch" style="background:var(--c-map)"></span><span data-plain="5-Volt Reference" data-tech="5V Ref">5-Volt Reference</span></span>
+            <span class="loc-legend-chip"><span class="loc-legend-swatch" style="background:var(--c-lam)"></span><span data-plain="Sensor Signal" data-tech="O2 Signal">Sensor Signal</span></span>
+            <span class="loc-legend-chip"><span class="loc-legend-swatch" style="background:var(--c-trim)"></span><span data-plain="Heater Control" data-tech="Heater PWM">Heater Control</span></span>
+          </div>
+        </div>
+        <div class="loc-schematic-svg-wrap">
+          <svg id="wiring-svg" viewBox="0 0 680 440" xmlns="http://www.w3.org/2000/svg">
+            <!-- Flat Matte Sheet Background -->
+            <rect id="svg-sheet-bg" x="10" y="10" width="660" height="420" rx="10" fill="var(--island)" />
+            <text id="svg-sheet-title" x="24" y="32" fill="var(--text-3)" font-size="10" font-family="ui-monospace, monospace" data-plain="SHEET 01  REFERENCE SCHEMATIC  ENGINE COMPUTER TO UPSTREAM OXYGEN SENSOR" data-tech="SHEET 01  REFERENCE SCHEMATIC  PCM C1-01 TO B1S1 HO2S &amp; 5V REF">SHEET 01  REFERENCE SCHEMATIC  ENGINE COMPUTER TO UPSTREAM OXYGEN SENSOR</text>
+
+            <!-- Main Relay / 12V Fuse Box -->
+            <g id="node-relay">
+              <rect x="36" y="54" width="144" height="66" rx="8" fill="var(--island-muted)" />
+              <text x="48" y="74" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-relay-title">Main Relay and Fuse</text>
+              <text x="48" y="90" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-relay-sub" data-plain="15 Amp Engine Fuse" data-tech="ENG BAR 15A (KOEO)">15 Amp Engine Fuse</text>
+              <text x="48" y="105" fill="var(--c-fault)" font-size="10" font-family="ui-monospace, monospace">12.6 Volts Switched</text>
+            </g>
+
+            <!-- Engine Computer Block -->
+            <g id="node-ecu">
+              <rect x="36" y="148" width="144" height="236" rx="8" fill="var(--island-muted)" />
+              <text x="48" y="170" fill="var(--text)" font-size="12" font-weight="700" id="svg-ecu-title" data-plain="Engine Computer" data-tech="PCM / ECU">Engine Computer</text>
+              <text x="48" y="185" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">Connector C1-01</text>
+
+              <text x="48" y="218" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-3c" data-plain="3C  Heater Control" data-tech="3C  HTR CTRL (PWM)">3C  Heater Control</text>
+              <text x="48" y="262" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2n" data-plain="2N  Sensor Signal" data-tech="2N  B1S1 O2 SIG">2N  Sensor Signal</text>
+              <text x="48" y="302" fill="var(--text-2)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2d" data-plain="2D  Sensor Return" data-tech="2D  SENS RTN GND">2D  Sensor Return</text>
+              <text x="48" y="352" fill="var(--c-map)" font-size="10" font-family="ui-monospace, monospace" id="svg-ecu-2k" data-plain="2K  5-Volt Reference" data-tech="2K  5V REF SUPPLY">2K  5-Volt Reference</text>
+            </g>
+
+            <!-- Upstream Oxygen Sensor 4-Pin Housing -->
+            <g id="node-b1s1">
+              <rect x="444" y="68" width="198" height="222" rx="8" fill="var(--island-muted)" />
+              <text x="458" y="90" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-o2-title" data-plain="Upstream Oxygen Sensor" data-tech="B1S1 HEATED O2">Upstream Oxygen Sensor</text>
+              <text x="458" y="105" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">Connector X-14 (4-Pin)</text>
+
+              <!-- Internal Heater Resistor Symbol -->
+              <rect x="562" y="122" width="66" height="64" rx="6" fill="var(--surface-inset)" />
+              <path d="M595 128 v10 l-6 4 l12 6 l-12 6 l12 6 l-6 4 v14" fill="none" stroke="var(--c-trim)" stroke-width="1.8" />
+              <text x="595" y="198" text-anchor="middle" fill="var(--text-3)" font-size="9" font-family="ui-monospace, monospace">5.8 Ohm</text>
+
+              <!-- Internal Sensor Cell Symbol -->
+              <rect x="562" y="210" width="66" height="62" rx="6" fill="var(--surface-inset)" />
+              <circle cx="595" cy="241" r="14" fill="none" stroke="var(--c-lam)" stroke-width="1.8" />
+              <text x="595" y="241" text-anchor="middle" dominant-baseline="central" fill="var(--text-2)" font-size="8.5" font-family="ui-monospace, monospace" id="svg-cell-lbl" data-plain="CELL" data-tech="O2">CELL</text>
+
+              <text x="462" y="138" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin3-lbl" data-plain="Pin 3  Heater 12-Volt" data-tech="Pin 3  HTR B+ (W/R)">Pin 3  Heater 12-Volt</text>
+              <text x="462" y="182" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin4-lbl" data-plain="Pin 4  Heater Control" data-tech="Pin 4  HTR PWM (Y/B)">Pin 4  Heater Control</text>
+              <text x="462" y="230" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin1-lbl" data-plain="Pin 1  Signal" data-tech="Pin 1  O2 SIG (G/W)">Pin 1  Signal</text>
+              <text x="462" y="268" fill="var(--text)" font-size="10" font-family="ui-monospace, monospace" id="svg-pin2-lbl" data-plain="Pin 2  Return" data-tech="Pin 2  SIG RTN (B/L)">Pin 2  Return</text>
+            </g>
+
+            <!-- Shared 5-Volt Reference Sensors -->
+            <g id="node-5v-rail">
+              <rect x="444" y="318" width="198" height="84" rx="8" fill="var(--island-muted)" />
+              <text x="458" y="338" fill="var(--text)" font-size="11.5" font-weight="700" id="svg-5v-title" data-plain="5-Volt Sensor Rail" data-tech="5V REF SENSOR RAIL">5-Volt Sensor Rail</text>
+              <text x="458" y="354" fill="var(--c-map)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-5v-sub" data-plain="Airflow and Throttle Sensors" data-tech="MAF PIN C + TPS PIN 1">Airflow and Throttle Sensors</text>
+              <text x="458" y="372" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace">Splice S104 (5.00 Volts)</text>
+              <text x="458" y="388" fill="var(--text-3)" font-size="9.5" font-family="ui-monospace, monospace">G101 Intake Ground</text>
+            </g>
+
+            <!-- Interactive Wire Traces -->
+            <path id="wire-pin3" class="loc-wire-path" data-wire="pin3" d="M 180 88 H 320 V 134 H 444" stroke="var(--c-fault)" />
+            <path id="flow-pin3" class="loc-wire-flow" d="M 180 88 H 320 V 134 H 444" stroke="#ffffff" />
+            <text x="234" y="81" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w3-lbl" data-plain="White/Red  12.6 Volts" data-tech="W/R  12.6V HTR B+">White/Red  12.6 Volts</text>
+
+            <path id="wire-pin4" class="loc-wire-path" data-wire="pin4" d="M 180 214 H 296 V 178 H 444" stroke="var(--c-trim)" />
+            <path id="flow-pin4" class="loc-wire-flow reverse" d="M 180 214 H 296 V 178 H 444" stroke="#ffffff" />
+            <text x="308" y="170" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w4-lbl" data-plain="Yellow/Black  Heater" data-tech="Y/B  HTR PWM CTRL">Yellow/Black  Heater</text>
+
+            <path id="wire-pin1" class="loc-wire-path" data-wire="pin1" d="M 180 258 H 338 V 226 H 444" stroke="var(--c-lam)" />
+            <path id="flow-pin1" class="loc-wire-flow reverse" d="M 180 258 H 338 V 226 H 444" stroke="#ffffff" />
+            <text x="218" y="250" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w1-lbl" data-plain="Green/White  0.1 to 0.9 Volts" data-tech="G/W  O2 SIG (0.1-0.9V)">Green/White  0.1 to 0.9 Volts</text>
+
+            <path id="wire-pin2" class="loc-wire-path" data-wire="pin2" d="M 180 298 H 362 V 264 H 444" stroke="var(--text-3)" />
+            <path id="flow-pin2" class="loc-wire-flow" d="M 180 298 H 362 V 264 H 444" stroke="var(--text)" />
+            <text x="218" y="291" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w2-lbl" data-plain="Black/Blue  Return under 0.05 Volts" data-tech="B/L  SENS RTN (&lt;0.05V)">Black/Blue  Return under 0.05 Volts</text>
+
+            <path id="wire-ref5v" class="loc-wire-path" data-wire="ref5v" d="M 180 348 H 444" stroke="var(--c-map)" />
+            <path id="flow-ref5v" class="loc-wire-flow" d="M 180 348 H 444" stroke="#ffffff" />
+            <text x="228" y="340" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace" id="svg-w5-lbl" data-plain="Light Green/Red  5.00 Volts Reference" data-tech="LG/R  5.00V REF BUS">Light Green/Red  5.00 Volts Reference</text>
+
+            <!-- Ground Symbol G101 -->
+            <path d="M 362 298 V 396 M 348 396 H 376 M 353 402 H 371 M 358 408 H 366" stroke="var(--text-3)" stroke-width="1.6" fill="none" />
+            <text x="382" y="402" fill="var(--text-2)" font-size="9.5" font-family="ui-monospace, monospace">G101</text>
+
+            <!-- Clickable Pin Nodes -->
+            <g class="loc-pin-node" data-wire="pin3">
+              <circle cx="444" cy="134" r="7" fill="var(--island)" stroke="var(--c-fault)" stroke-width="2" />
+              <text x="441" y="137" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">3</text>
+            </g>
+            <g class="loc-pin-node" data-wire="pin4">
+              <circle cx="444" cy="178" r="7" fill="var(--island)" stroke="var(--c-trim)" stroke-width="2" />
+              <text x="441" y="181" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">4</text>
+            </g>
+            <g class="loc-pin-node" data-wire="pin1">
+              <circle cx="444" cy="226" r="7" fill="var(--island)" stroke="var(--c-lam)" stroke-width="2" />
+              <text x="441" y="229" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">1</text>
+            </g>
+            <g class="loc-pin-node" data-wire="pin2">
+              <circle cx="444" cy="264" r="7" fill="var(--island)" stroke="var(--text-3)" stroke-width="2" />
+              <text x="441" y="267" fill="var(--text)" font-size="8.5" font-family="ui-monospace, monospace">2</text>
+            </g>
+            <g class="loc-pin-node" data-wire="ref5v">
+              <circle cx="444" cy="348" r="7" fill="var(--island)" stroke="var(--c-map)" stroke-width="2" />
+              <text x="439" y="351" fill="var(--text)" font-size="7.5" font-family="ui-monospace, monospace">5V</text>
+            </g>
+          </svg>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- Right Island (328px): Probe & Pinout | What-If Faults | Agent Chat -->
+    <aside class="loc-right-island" id="right-island" aria-label="Inspection Panel">
+      <div class="loc-island-tabs" id="island-tabs">
+        <button type="button" class="loc-tab-btn active" data-tab="probe">Probe &amp; Pinout</button>
+        <button type="button" class="loc-tab-btn" data-tab="faults">What-If Faults</button>
+        <button type="button" class="loc-tab-btn" data-tab="chat">Agent Chat</button>
+      </div>
+
+      <div class="loc-island-scroll">
+
+        <!-- Tab 1: Probe & Pinout -->
+        <div class="loc-tab-panel active" id="panel-probe">
+          <div class="loc-card">
+            <div class="loc-selected-title">
+              <span id="insp-title"></span>
+              <span class="loc-status-badge" id="insp-badge">
+                <span class="loc-status-dot signal-ok" id="insp-badge-dot"></span>
+                <span id="insp-badge-text">{{ plan.status_label }}</span>
+              </span>
+            </div>
+            <div class="loc-selected-sub" id="insp-desc"></div>
+          </div>
+
+          <!-- Normal vs Actual Inline Spec Bar -->
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Normal vs. Actual</span>
+              <span class="mono" id="spec-range-label">Normal: -5% to +5%</span>
+            </div>
+            <div class="loc-spec-block">
+              <div class="loc-spec-header">
+                <span class="loc-spec-metric-name" id="spec-metric-name">Attached Session</span>
+                <span class="loc-spec-actual-val" id="spec-actual-val">No session attached</span>
+              </div>
+              <div class="loc-spec-track">
+                <div class="loc-spec-normal-band" id="spec-normal-band" style="left:40%;width:20%;"></div>
+                <div class="loc-spec-marker" id="spec-marker" style="display:none;left:50%;"></div>
+              </div>
+              <div class="loc-spec-scale mono">
+                <span id="spec-min-lbl">-25%</span>
+                <span id="spec-mid-lbl">0%</span>
+                <span id="spec-max-lbl">+25%</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Live Multimeter Reference -->
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Multimeter Reference</span>
+              <span class="mono" id="insp-circuit-tag"></span>
+            </div>
+            <div class="loc-meter-grid">
+              <div class="loc-meter-cell">
+                <div class="loc-meter-label" id="lbl-koeo">Key On, Off</div>
+                <div class="loc-meter-val mono" id="val-koeo"></div>
+              </div>
+              <div class="loc-meter-cell">
+                <div class="loc-meter-label" id="lbl-koer">Running</div>
+                <div class="loc-meter-val mono" id="val-koer"></div>
+              </div>
+              <div class="loc-meter-cell">
+                <div class="loc-meter-label" id="lbl-ohms">Resistance</div>
+                <div class="loc-meter-val mono" id="val-ohms"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Crisp Unshaded Mini-Oscilloscope with Neutral Spec Band -->
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Live Signal Trace</span>
+              <span class="mono" id="scope-mode-label">200ms/div   0-1.2V</span>
+            </div>
+            <div class="loc-scope-row">
+              <div class="loc-scope-box">
+                <svg id="mini-scope" width="176" height="56" viewBox="0 0 176 56" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="0" y="0" width="176" height="56" fill="var(--surface-inset)" />
+                  <rect x="0" y="10" width="176" height="36" fill="var(--c-band)" />
+                  <line x1="0" y1="10" x2="176" y2="10" stroke="var(--c-band-edge)" stroke-width="1" />
+                  <line x1="0" y1="46" x2="176" y2="46" stroke="var(--c-band-edge)" stroke-width="1" />
+                  <line x1="0" y1="28" x2="176" y2="28" stroke="var(--c-band-edge)" stroke-dasharray="3 3" stroke-width="1" />
+                  <path id="scope-trace" d="M 0 28 L 176 28" fill="none" stroke="var(--c-lam)" stroke-width="1.8" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <div class="loc-scope-stats">
+                <div class="loc-scope-stat-line"><span>Peak</span><span class="mono" id="scope-peak">0.86 V</span></div>
+                <div class="loc-scope-stat-line"><span>Low</span><span class="mono" id="scope-min">0.12 V</span></div>
+                <div class="loc-scope-stat-line"><span>Rate</span><span class="mono" id="scope-freq">1.4 Hz</span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Connector Pinout Table (hydrated dynamically from API) -->
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span id="pin-table-title" data-plain="4-Pin Sensor Plug (X-14)" data-tech="4-Pin Connector (X-14 B1S1)">4-Pin Sensor Plug (X-14)</span>
+              <span class="mono">Select Pin</span>
+            </div>
+            <table class="loc-pin-table" id="pin-table">
+              <thead>
+                <tr>
+                  <th>Pin</th>
+                  <th>Circuit</th>
+                  <th>Wire</th>
+                  <th>Live</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Tab 2: What-If Faults (hydrated dynamically from API) -->
+        <div class="loc-tab-panel" id="panel-faults">
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Simulate Wiring Fault</span>
+              <span class="mono" id="fault-target-label"></span>
+            </div>
+            <div class="loc-fault-pills" id="fault-pills"></div>
+          </div>
+
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Observed Impact</span>
+              <span class="mono" id="fault-register-tag">Plain English</span>
+            </div>
+            <div class="loc-guidance-box" id="fault-guidance"></div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Agent Chat (Honest Phase 1A Empty State) -->
+        <div class="loc-tab-panel" id="panel-chat">
+          <div class="loc-card">
+            <div class="loc-card-label">
+              <span>Diagnostic Agent</span>
+              <span class="mono">Not Connected</span>
+            </div>
+            <div class="loc-selected-sub">
+              Connect an OpenAI-compatible endpoint in Settings -> Plugins, or connect an MCP harness such as OpenCode or Turnstone via <code class="mono">veda mcp</code>.
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </aside>
+
+  </div>
+
+</div>
+<script type="module" src="/assets/locator/main.js"></script>
+{% endblock %}

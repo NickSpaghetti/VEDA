@@ -3,6 +3,7 @@
 
 [tools]
 rust = { version = "1.99.1", profile = "minimal", components = "clippy,rustfmt" }
+biome = "2.6.11"
 gitleaks = "8.30.1"
 "github:rustsec/rustsec" = { version = "0.23.0", version_prefix = "cargo-audit/v", bin = "cargo-audit" }
 
@@ -19,16 +20,16 @@ description = "Run all Rust unit and integration tests"
 run = "cargo test --workspace"
 
 [tasks.lint]
-description = "Run Clippy across all workspace targets with warnings denied"
-run = "cargo clippy --workspace --all-targets -- -D warnings"
+description = "Run Clippy and Biome across all workspace targets with warnings denied"
+run = "cargo clippy --workspace --all-targets -- -D warnings && biome lint --error-on-warnings crates/veda-web/resources/assets/locator"
 
 [tasks.fmt]
-description = "Format all Rust code in place"
-run = "cargo fmt --all"
+description = "Format all Rust and authored JavaScript code in place"
+run = "cargo fmt --all && biome format --write crates/veda-web/resources/assets/locator"
 
 [tasks."fmt:check"]
-description = "Check Rust formatting without modifying files"
-run = "cargo fmt --all -- --check"
+description = "Check Rust and authored JavaScript formatting without modifying files"
+run = "cargo fmt --all -- --check && biome format crates/veda-web/resources/assets/locator"
 
 [tasks.audit]
 description = "Check Cargo.lock for known security advisories"
