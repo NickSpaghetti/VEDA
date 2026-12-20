@@ -4,6 +4,8 @@
 <a class="veda-nav-link" href="{{ page.href }}" data-nav-match="{{ page.href }}" title="{{ page.title }} ({{ page.plugin_name }})">
   {% if page.icon == "fuel" %}
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10V6a2 2 0 0 1 2-2h6l4 4v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2Z"/><path d="M9 4V2h4v2"/><path d="M9 12h6M9 16h6"/></svg>
+  {% elif page.icon == "engine-search" %}
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4h6M10 4v3M2 10v6M2 13h3M5 9l2-2h7l2 2h3v2.5M5 9v7l2 2h3.5"/><circle cx="16.5" cy="16.5" r="3.5"/><path d="m21.5 21.5-2.4-2.4"/></svg>
   {% elif page.icon == "activity" %}
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
   {% else %}

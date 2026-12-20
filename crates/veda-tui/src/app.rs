@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use opentui::input::{KeyCode, KeyEvent, Modifiers};
 use opentui::prelude::*;
+use veda_core::schematics::{SchematicDiagram, all_schematics};
 use veda_core::{
     ChannelValues, CsvParseError, DiagnosticReport, DrivingRegion, FrameIndex, ReportContractError,
     Session, SessionAnalysis, TcParseError, ValidationOptions, ValidationViolation,
@@ -27,6 +28,9 @@ use crate::keymap::{TuiAction, build_neovim_keymap, help_entries};
 use crate::launcher::{
     LauncherEntry, PathSuggestion, apply_bash_tab, expand_tilde, list_launcher_entries,
     suggest_paths,
+};
+use crate::locator::{
+    SchematicCanvas, circuit_tab_options, format_fault_guidance, pin_table_columns, pin_table_rows,
 };
 use crate::palette::Palette;
 use crate::render::{
@@ -161,6 +165,8 @@ pub enum Screen {
     Launcher,
     /// Full Studio Dark telemetry workbench with channels, sparklines, bins, and findings.
     Workbench,
+    /// Native wiring and circuit locator with 2D schematics and multimeter probe pinouts.
+    Locator,
 }
 
 /// Active text register displayed in the top status bar and findings pane.
@@ -417,6 +423,16 @@ pub struct TuiState {
     pub show_sensor_info: bool,
     /// Optional `(header, body)` overlay populated by `:plugin` or `:plugin-verify`.
     pub plugin_overlay: Option<(String, String)>,
+    /// All loaded clean-room wiring schematic diagrams from `veda_core::schematics`.
+    pub locator_diagrams: Vec<SchematicDiagram>,
+    /// Selected circuit index within `locator_diagrams`.
+    pub locator_circuit: usize,
+    /// Selected probe pin index within the active schematic diagram.
+    pub locator_pin: usize,
+    /// Selected What-If fault outcome index within the active schematic diagram.
+    pub locator_fault: usize,
+    /// Screen restored when closing [`Screen::Locator`] via `Esc`.
+    pub locator_return_screen: Screen,
     /// Whether a quit action was requested.
     pub should_quit: bool,
 
@@ -463,6 +479,11 @@ impl TuiState {
             show_help: false,
             show_sensor_info: false,
             plugin_overlay: None,
+            locator_diagrams: all_schematics(),
+            locator_circuit: 0,
+            locator_pin: 0,
+            locator_fault: 0,
+            locator_return_screen: Screen::Workbench,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -509,6 +530,11 @@ impl TuiState {
             show_help: false,
             show_sensor_info: false,
             plugin_overlay: None,
+            locator_diagrams: all_schematics(),
+            locator_circuit: 0,
+            locator_pin: 0,
+            locator_fault: 0,
+            locator_return_screen: Screen::Launcher,
             should_quit: false,
             filtered_channels: Vec::new(),
             chart_cache: None,
@@ -643,6 +669,81 @@ impl TuiState {
             .collect()
     }
 
+    /// Returns the currently active wiring schematic diagram, if any.
+    #[must_use]
+    pub fn active_schematic(&self) -> Option<&SchematicDiagram> {
+        self.locator_diagrams.get(self.locator_circuit)
+    }
+
+    /// Opens [`Screen::Locator`], optionally selecting a schematic by slug or node identifier.
+    pub fn open_locator(&mut self, slug: Option<&str>) {
+        if self.screen != Screen::Locator {
+            self.locator_return_screen = self.screen;
+        }
+        self.show_help = false;
+        self.show_sensor_info = false;
+        self.plugin_overlay = None;
+        if let Some(raw) = slug {
+            let key = raw.trim().to_ascii_lowercase();
+            if !key.is_empty() {
+                if let Some(idx) = self
+                    .locator_diagrams
+                    .iter()
+                    .position(|d| d.slug == key || d.node_ids.iter().any(|n| n == &key))
+                {
+                    self.locator_circuit = idx;
+                    self.locator_pin = 0;
+                    self.locator_fault = 0;
+                    self.status_message = None;
+                } else {
+                    self.status_message = Some(format!(
+                        "Unknown schematic slug: {}",
+                        sanitize_for_terminal(raw.trim())
+                    ));
+                }
+            }
+        }
+        self.screen = Screen::Locator;
+    }
+
+    /// Selects a wiring schematic circuit by index and resets pin and fault selection.
+    pub fn select_locator_circuit(&mut self, idx: usize) {
+        let len = self.locator_diagrams.len();
+        if len == 0 {
+            return;
+        }
+        self.locator_circuit = idx % len;
+        self.locator_pin = 0;
+        self.locator_fault = 0;
+        self.status_message = None;
+    }
+
+    /// Advances to the next wiring schematic circuit, wrapping around.
+    pub fn next_locator_circuit(&mut self) {
+        let len = self.locator_diagrams.len();
+        if len > 0 {
+            self.select_locator_circuit((self.locator_circuit + 1) % len);
+        }
+    }
+
+    /// Moves to the previous wiring schematic circuit, wrapping around.
+    pub fn prev_locator_circuit(&mut self) {
+        let len = self.locator_diagrams.len();
+        if len > 0 {
+            self.select_locator_circuit((self.locator_circuit + len - 1) % len);
+        }
+    }
+
+    /// Cycles through the active schematic's What-If fault outcomes.
+    pub fn cycle_locator_fault(&mut self) {
+        let len = self
+            .active_schematic()
+            .map_or(0, |d| d.fault_outcomes.len());
+        if len > 0 {
+            self.locator_fault = (self.locator_fault + 1) % len;
+        }
+    }
+
     /// Applies a centralized Neovim [`TuiAction`] to this state.
     pub fn apply_action(&mut self, action: TuiAction) {
         match action {
@@ -698,14 +799,24 @@ impl TuiState {
                 self.screen = Screen::Launcher;
                 return;
             }
+            TuiAction::OpenLocator => {
+                self.open_locator(None);
+                return;
+            }
             TuiAction::Escape => {
+                let had_overlay =
+                    self.show_help || self.show_sensor_info || self.plugin_overlay.is_some();
                 self.show_help = false;
                 self.show_sensor_info = false;
                 self.plugin_overlay = None;
                 self.mode = InputMode::Normal;
-                if self.screen == Screen::Launcher && self.session.is_some() {
-                    self.launcher_compare_mode = false;
-                    self.screen = Screen::Workbench;
+                if !had_overlay {
+                    if self.screen == Screen::Locator {
+                        self.screen = self.locator_return_screen;
+                    } else if self.screen == Screen::Launcher && self.session.is_some() {
+                        self.launcher_compare_mode = false;
+                        self.screen = Screen::Workbench;
+                    }
                 }
                 return;
             }
@@ -719,6 +830,35 @@ impl TuiState {
         match self.screen {
             Screen::Launcher => self.apply_launcher_action(action),
             Screen::Workbench => self.apply_workbench_action(action),
+            Screen::Locator => self.apply_locator_action(action),
+        }
+    }
+
+    fn apply_locator_action(&mut self, action: TuiAction) {
+        let pin_len = self.active_schematic().map_or(0, |d| d.pins.len());
+        match action {
+            TuiAction::MoveDown if pin_len > 0 => {
+                self.locator_pin = (self.locator_pin + 1) % pin_len;
+            }
+            TuiAction::MoveUp if pin_len > 0 => {
+                self.locator_pin = (self.locator_pin + pin_len - 1) % pin_len;
+            }
+            TuiAction::JumpTop => {
+                self.locator_pin = 0;
+            }
+            TuiAction::JumpBottom if pin_len > 0 => {
+                self.locator_pin = pin_len - 1;
+            }
+            TuiAction::FramePrev | TuiAction::PrevLocatorCircuit => {
+                self.prev_locator_circuit();
+            }
+            TuiAction::FrameNext | TuiAction::NextLocatorCircuit => {
+                self.next_locator_circuit();
+            }
+            TuiAction::CycleLocatorFault => {
+                self.cycle_locator_fault();
+            }
+            _ => {}
         }
     }
 
@@ -1169,6 +1309,22 @@ impl TuiState {
                     self.selected_channel = count - 1;
                 }
             }
+            Screen::Locator => {
+                let pin_count = self.active_schematic().map_or(0, |d| d.pins.len());
+                if pin_count == 0 {
+                    self.locator_pin = 0;
+                } else if self.locator_pin >= pin_count {
+                    self.locator_pin = pin_count - 1;
+                }
+                let fault_count = self
+                    .active_schematic()
+                    .map_or(0, |d| d.fault_outcomes.len());
+                if fault_count == 0 {
+                    self.locator_fault = 0;
+                } else if self.locator_fault >= fault_count {
+                    self.locator_fault = fault_count - 1;
+                }
+            }
         }
     }
 
@@ -1292,11 +1448,20 @@ impl TuiState {
             }
             return;
         }
-        match raw_cmd.to_ascii_lowercase().as_str() {
+        let lower = raw_cmd.to_ascii_lowercase();
+        if let Some(arg) = lower
+            .strip_prefix("schematic ")
+            .or_else(|| lower.strip_prefix("locator "))
+        {
+            self.open_locator(Some(arg.trim()));
+            return;
+        }
+        match lower.as_str() {
             "help" | "h" => self.show_help = true,
             "open" | "o" => self.apply_action(TuiAction::OpenLauncher),
             "compare" | "cmp" => self.apply_action(TuiAction::OpenCompareLauncher),
             "uncompare" | "clear-compare" => self.clear_comparison(),
+            "locator" | "schematic" => self.open_locator(None),
             "q" | "quit" => self.should_quit = true,
             _ => {}
         }
@@ -1587,6 +1752,12 @@ struct UiWidgets {
     findings_section: View,
     findings_hdr: Text,
     findings_body: Text,
+    locator_view: View,
+    locator_tabs: TabSelect,
+    locator_hdr: Text,
+    locator_canvas: Custom<SchematicCanvas>,
+    locator_fault_bar: Text,
+    locator_pin_table: Table,
     bottom_bar: Text,
     help_modal: View,
     help_ctx_hdr: Text,
@@ -1613,7 +1784,7 @@ pub fn build_tui_with_palette(
     palette: Palette,
 ) -> Rc<RefCell<TuiState>> {
     let state = Rc::new(RefCell::new(initial));
-    let widgets = build_widgets(app, palette);
+    let widgets = build_widgets(app, palette, &state.borrow().locator_diagrams);
 
     let (init_cols, init_rows) = app.size();
     let metrics = LayoutMetrics::from_size(init_cols, init_rows);
@@ -1646,7 +1817,85 @@ struct RightPaneWidgets {
     findings_body: Text,
 }
 
-fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
+struct LocatorWidgets {
+    view: View,
+    tabs: TabSelect,
+    hdr: Text,
+    canvas: Custom<SchematicCanvas>,
+    fault_bar: Text,
+    pin_table: Table,
+}
+
+fn build_locator_view(
+    app: &App,
+    palette: Palette,
+    diagrams: &[SchematicDiagram],
+) -> LocatorWidgets {
+    let tabs = TabSelect::new(app)
+        .options(circuit_tab_options(diagrams))
+        .tab_width(18)
+        .show_underline(false)
+        .show_description(false)
+        .show_arrows(true)
+        .wrap_selection(true)
+        .colors(palette.text_2, palette.surface_1)
+        .selected_colors(palette.text, palette.surface_active)
+        .arrow_color(palette.accent)
+        .height(1);
+
+    let hdr = Text::new(app, "")
+        .fg(palette.text)
+        .bg(palette.surface_1)
+        .height(1);
+
+    let initial_diagram = diagrams
+        .first()
+        .cloned()
+        .unwrap_or_else(|| veda_core::schematics::schematic_for_node("b1s1-o2"));
+    let canvas = Custom::new(
+        app,
+        SchematicCanvas::new(initial_diagram, Register::Tech, palette),
+    )
+    .grow(1.0)
+    .min_height(6);
+
+    let fault_bar = Text::new(app, "")
+        .fg(palette.c_trim)
+        .bg(palette.surface_1)
+        .height(1);
+
+    let pin_table = Table::new(app)
+        .set_columns(pin_table_columns(Register::Tech))
+        .show_header(true)
+        .striped(true)
+        .fg(palette.text)
+        .stripe_color(palette.surface_1)
+        .header_colors(palette.text_2, palette.surface_2)
+        .selected_colors(palette.text, palette.surface_active)
+        .height(7);
+
+    let view = View::new(app)
+        .column()
+        .grow(1.0)
+        .bg(palette.bg)
+        .visible(false)
+        .child(&tabs)
+        .child(&hdr)
+        .child(&canvas)
+        .child(&fault_bar)
+        .child(&pin_table);
+
+    LocatorWidgets {
+        view,
+        tabs,
+        hdr,
+        canvas,
+        fault_bar,
+        pin_table,
+    }
+}
+
+fn build_widgets(app: &App, palette: Palette, diagrams: &[SchematicDiagram]) -> UiWidgets {
     let top_bar = Text::new(app, "")
         .fg(palette.text)
         .bg(palette.surface_1)
@@ -1660,6 +1909,7 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         build_launcher_view(app, palette);
     let (left_pane, left_hdr, channel_col_hdr, channel_list) = build_left_pane(app, palette);
     let right = build_right_pane(app, palette);
+    let locator = build_locator_view(app, palette, diagrams);
 
     let workbench_view = View::new(app)
         .row()
@@ -1682,6 +1932,7 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         .add(&compact_tabs)
         .add(&launcher_view)
         .add(&workbench_view)
+        .add(&locator.view)
         .add(&bottom_bar)
         .add(&help_modal)
         .add(&sensor_info_modal);
@@ -1714,6 +1965,12 @@ fn build_widgets(app: &App, palette: Palette) -> UiWidgets {
         findings_section: right.findings_section,
         findings_hdr: right.findings_hdr,
         findings_body: right.findings_body,
+        locator_view: locator.view,
+        locator_tabs: locator.tabs,
+        locator_hdr: locator.hdr,
+        locator_canvas: locator.canvas,
+        locator_fault_bar: locator.fault_bar,
+        locator_pin_table: locator.pin_table,
         bottom_bar,
         help_modal,
         help_ctx_hdr,
@@ -2065,6 +2322,17 @@ fn context_help_for(state: &TuiState) -> (&'static str, &'static [(&'static str,
             ],
         );
     }
+    if state.screen == Screen::Locator {
+        return (
+            "ACTIVE VIEW: WIRING & CIRCUIT LOCATOR",
+            &[
+                ("j/k  ↑/↓", "Select probe pin and highlight wire"),
+                ("[/]  h/l", "Switch across all 10 wiring circuits"),
+                ("f", "Cycle What-If fault simulation scenarios"),
+                ("r / Esc", "Toggle Plain/Tech or return to previous view"),
+            ],
+        );
+    }
     match state.active_pane {
         ActivePane::Channels => (
             "ACTIVE PANE: [1] CHANNELS",
@@ -2105,6 +2373,20 @@ fn context_help_for(state: &TuiState) -> (&'static str, &'static [(&'static str,
     }
 }
 
+fn resolve_direct_action(state: &TuiState, key: &KeyEvent) -> Option<TuiAction> {
+    if state.mode != InputMode::Normal || state.show_help || key.modifiers != Modifiers::NONE {
+        return None;
+    }
+    match (state.screen, key.code) {
+        (Screen::Workbench, KeyCode::Char(' ')) if state.active_pane == ActivePane::Channels => {
+            Some(TuiAction::TogglePin)
+        }
+        (Screen::Locator, KeyCode::Char('[')) => Some(TuiAction::PrevLocatorCircuit),
+        (Screen::Locator, KeyCode::Char(']')) => Some(TuiAction::NextLocatorCircuit),
+        _ => None,
+    }
+}
+
 fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, palette: Palette) {
     let state_for_km = Rc::clone(state);
     let keymap = build_neovim_keymap(move |action| {
@@ -2123,19 +2405,9 @@ fn wire_events(app: &App, state: &Rc<RefCell<TuiState>>, widgets: UiWidgets, pal
         }
         let handled_text = state_for_key.borrow_mut().handle_text_mode_key(key);
         if !handled_text {
-            let pin_in_channels = {
-                let s = state_for_key.borrow();
-                s.screen == Screen::Workbench
-                    && s.mode == InputMode::Normal
-                    && !s.show_help
-                    && s.active_pane == ActivePane::Channels
-                    && key.code == KeyCode::Char(' ')
-                    && key.modifiers == Modifiers::NONE
-            };
-            if pin_in_channels {
-                state_for_key
-                    .borrow_mut()
-                    .apply_action(TuiAction::TogglePin);
+            let direct_action = resolve_direct_action(&state_for_key.borrow(), key);
+            if let Some(action) = direct_action {
+                state_for_key.borrow_mut().apply_action(action);
             } else {
                 let _ = keymap.handle_key(key);
             }
@@ -2225,7 +2497,7 @@ fn selected_label_exceeds(state: &TuiState, label_width: usize) -> bool {
     session.channels()[ch_idx].label().chars().count() > label_width
 }
 
-fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metrics: LayoutMetrics) {
+fn format_top_bar_text(state: &TuiState, max_cols: usize) -> String {
     let total_frames = state.session.as_ref().map_or(0, Session::frame_count);
     let pos_label = match state.register {
         Register::Plain => {
@@ -2251,26 +2523,36 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
         Some(cmp) => format!("{} vs {cmp}", state.session_name),
         None => state.session_name.clone(),
     };
-    let top_text = truncate_ascii(
+    truncate_ascii(
         &format!(
             " VEDA TUI | {session_banner} | {pos_label} | {} | ? help",
             state.register.badge()
         ),
-        metrics.cols.saturating_sub(1),
-    );
-    widgets.top_bar.set_text(top_text);
+        max_cols,
+    )
+}
+
+fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metrics: LayoutMetrics) {
+    widgets
+        .top_bar
+        .set_text(format_top_bar_text(state, metrics.cols.saturating_sub(1)));
 
     let is_launcher = state.screen == Screen::Launcher;
-    let is_compact_wb = !is_launcher && metrics.tier == LayoutTier::Compact;
+    let is_locator = state.screen == Screen::Locator;
+    let is_workbench = state.screen == Screen::Workbench;
+    let is_compact_wb = is_workbench && metrics.tier == LayoutTier::Compact;
     widgets.compact_tabs.visible(is_compact_wb);
     widgets.launcher_view.visible(is_launcher);
     widgets
         .launcher_splash
         .visible(is_launcher && metrics.cols >= 90 && metrics.rows >= 18);
-    widgets.workbench_view.visible(!is_launcher);
+    widgets.workbench_view.visible(is_workbench);
+    widgets.locator_view.visible(is_locator);
 
     if is_launcher {
         refresh_launcher(state, widgets, metrics);
+    } else if is_locator {
+        refresh_locator(state, widgets, palette, metrics);
     } else {
         refresh_workbench(state, widgets, palette, metrics);
     }
@@ -2281,7 +2563,14 @@ fn refresh_ui(state: &mut TuiState, widgets: &UiWidgets, palette: Palette, metri
                 (format!(" {msg}"), palette.c_trim)
             } else if is_launcher {
                 (
-                    " ↑↓ select  ← up dir  / path+Tab  Enter open  ? help  q quit".to_owned(),
+                    " ↑↓ select  ← up dir  / path+Tab  Enter open  W locator  ? help  q quit"
+                        .to_owned(),
+                    palette.text_3,
+                )
+            } else if is_locator {
+                (
+                    " j/k pin  [/] or h/l circuit  f fault  r plain/tech  Esc back  ? help  q quit"
+                        .to_owned(),
                     palette.text_3,
                 )
             } else {
@@ -2509,6 +2798,61 @@ fn refresh_launcher(state: &TuiState, widgets: &UiWidgets, metrics: LayoutMetric
         rows.push("   (no .tc, .csv, or .json files in this directory)".to_owned());
     }
     widgets.launcher_list.set_text(rows.join("\n"));
+}
+
+fn refresh_locator(
+    state: &TuiState,
+    widgets: &UiWidgets,
+    palette: Palette,
+    metrics: LayoutMetrics,
+) {
+    let Some(diagram) = state.active_schematic() else {
+        return;
+    };
+    let max_w = metrics.cols.saturating_sub(1);
+    widgets.locator_tabs.select(state.locator_circuit);
+
+    let title = match state.register {
+        Register::Plain => &diagram.title_plain,
+        Register::Tech => &diagram.title_technical,
+    };
+    let sheet_hdr = format!(
+        " WIRING LOCATOR [{}/{}] | {} | {}",
+        state.locator_circuit + 1,
+        state.locator_diagrams.len(),
+        diagram.slug,
+        sanitize_for_terminal(title),
+    );
+    widgets
+        .locator_hdr
+        .set_text(truncate_ascii(&sheet_hdr, max_w));
+
+    widgets.locator_canvas.update(|canvas| {
+        canvas.sync(
+            diagram,
+            state.locator_pin,
+            state.locator_fault,
+            state.register,
+            palette,
+        );
+    });
+
+    let fault_line = format_fault_guidance(diagram, state.locator_fault, state.register, max_w);
+    widgets.locator_fault_bar.set_text(fault_line);
+
+    let table_rows = pin_table_rows(diagram, state.register);
+    let table_h = u16::try_from((table_rows.len() + 1).clamp(3, 8)).unwrap_or(6);
+    let max_table_h = u16::try_from(metrics.rows.saturating_sub(10).max(3)).unwrap_or(3);
+    widgets
+        .locator_pin_table
+        .set_columns(pin_table_columns(state.register))
+        .set_rows(table_rows)
+        .select(if diagram.pins.is_empty() {
+            None
+        } else {
+            Some(state.locator_pin.min(diagram.pins.len() - 1))
+        })
+        .height(table_h.min(max_table_h));
 }
 
 fn refresh_workbench(

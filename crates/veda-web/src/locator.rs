@@ -10,16 +10,22 @@ use laravel::axum::extract::{Path as RoutePath, Query};
 use laravel::axum::http::{HeaderValue, header};
 use laravel::http::{IntoResponse, Response, StatusCode};
 use laravel::view::{data, view};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use veda_core::dtc::parse_dtc;
 use veda_core::health::evaluate_first_look_health;
 use veda_core::locator::{
-    EngineArchetype, RankedLocatorPlan, archetype_scene_spec, infer_archetype, rank_suspects,
+    EngineArchetype, FaultModelSpec, PinoutRowSpec, RankedLocatorPlan, archetype_scene_spec,
+    infer_archetype, rank_suspects,
+};
+use veda_core::schematics::{
+    SchematicDiagram, find_schematic, render_svg, schematic_for_node, schematic_summaries,
 };
 
 use crate::handlers::load_session_and_analysis;
 use crate::plugins::is_plugin_enabled;
 use crate::routes::views;
+
+const THREE_JS_GZ: &[u8] = include_bytes!("../resources/assets/vendor/three.module.min.js.gz");
 
 const MOD_MODELS: &str = include_str!("../resources/assets/locator/models/locator-models.js");
 const MOD_API_BROKER: &str =
@@ -60,6 +66,145 @@ pub struct LocatorPanelQuery {
     /// Optional session public ID for the compact Right Tool Rail drawer.
     #[serde(default)]
     pub session: Option<String>,
+}
+
+/// Serves the vendored pre-compressed Three.js ES module asset.
+pub async fn asset_three_js() -> laravel::axum::response::Response {
+    let mut response =
+        laravel::axum::response::Response::new(laravel::axum::body::Body::from(THREE_JS_GZ));
+    let _ = response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/javascript; charset=utf-8"),
+    );
+    let _ = response
+        .headers_mut()
+        .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    let _ = response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    response
+}
+
+#[derive(Serialize)]
+struct SchematicApiPayload {
+    diagram: SchematicDiagram,
+    svg_plain: String,
+    svg_technical: String,
+    pinouts: Vec<PinoutRowSpec>,
+    fault_models: Vec<FaultModelSpec>,
+}
+
+/// Lists all clean-room 2D schematic summaries for the locator dropdown.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state fails.
+pub async fn api_locator_schematics() -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::FORBIDDEN;
+        let _ = resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Ok(resp);
+    }
+
+    let body = serde_json::to_string(&schematic_summaries()).unwrap_or_else(|_| "[]".to_owned());
+    let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(body));
+    let _ = resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    let _ = resp
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(resp)
+}
+
+/// Returns one pure-Rust rendered 2D schematic with pinouts and fault models.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state fails.
+pub async fn api_locator_schematic(
+    RoutePath(slug): RoutePath<String>,
+) -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::FORBIDDEN;
+        let _ = resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Ok(resp);
+    }
+
+    let diagram = find_schematic(&slug).unwrap_or_else(|| schematic_for_node(&slug));
+    let svg_plain = render_svg(&diagram, false);
+    let svg_technical = render_svg(&diagram, true);
+
+    let pinouts: Vec<PinoutRowSpec> = diagram
+        .pins
+        .iter()
+        .map(|pin| {
+            let wire = diagram.wires.iter().find(|w| w.id == pin.wire_id);
+            let (wire_color, swatch_color) = wire.map_or_else(
+                || ("Slate".to_owned(), "#8b909d".to_owned()),
+                |w| (w.wire_color.clone(), w.role.hex_color().to_owned()),
+            );
+            PinoutRowSpec {
+                wire_id: pin.wire_id.clone(),
+                pin_number: pin.number.clone(),
+                circuit_plain: pin.label_plain.clone(),
+                circuit_technical: pin.label_technical.clone(),
+                wire_color,
+                swatch_color,
+                live_label: pin.koer_expected.clone(),
+            }
+        })
+        .collect();
+
+    let fault_models: Vec<FaultModelSpec> = diagram
+        .fault_outcomes
+        .iter()
+        .map(|f| FaultModelSpec {
+            key: f.key.clone(),
+            label_plain: f.label_plain.clone(),
+            label_technical: f.label_technical.clone(),
+            status_label: f.status_label.clone(),
+            status_code: f.status_code.clone(),
+            badge: f.badge.clone(),
+            guidance_plain: f.guidance_plain.clone(),
+            guidance_technical: f.guidance_technical.clone(),
+            highlighted_wire_id: f.highlighted_wire_id.clone(),
+            scope_mode: f.scope_mode.clone(),
+        })
+        .collect();
+
+    let payload = SchematicApiPayload {
+        diagram,
+        svg_plain,
+        svg_technical,
+        pinouts,
+        fault_models,
+    };
+    let body = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_owned());
+
+    let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(body));
+    let _ = resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    let _ = resp
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(resp)
 }
 
 /// Serves one embedded ES module file under `/assets/locator/{*path}`.
@@ -161,10 +306,9 @@ pub async fn api_locator_archetype(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json; charset=utf-8"),
     );
-    let _ = resp.headers_mut().insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("public, max-age=3600"),
-    );
+    let _ = resp
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     Ok(resp)
 }
 

@@ -1246,6 +1246,20 @@ async fn builtin_engine_locator_plugin_toggle_workbench_and_session_rail_flow(
         .assert_see("fault_models")
         .assert_see("\"attached\":false");
 
+    app.get(web::API_LOCATOR_SCHEMATICS)
+        .await
+        .assert_ok()
+        .assert_see("o2-narrowband")
+        .assert_see("power-ground-tree");
+
+    app.get("/api/v1/plugins/engine-locator/schematics/o2-narrowband")
+        .await
+        .assert_ok()
+        .assert_see("svg_plain")
+        .assert_see("wiring-svg");
+
+    app.get(web::ASSET_THREE_JS).await.assert_ok();
+
     app.get("/p/engine-locator/workbench")
         .await
         .assert_ok()

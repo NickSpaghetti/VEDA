@@ -127,6 +127,16 @@ export class WorkbenchViewExposer {
             });
         }
 
+        const schematicSelect = /** @type {HTMLSelectElement | null} */ (
+            document.getElementById("schematic-select")
+        );
+        if (schematicSelect) {
+            schematicSelect.addEventListener("change", (e) => {
+                const target = /** @type {HTMLSelectElement} */ (e.target);
+                this.service.selectSchematic(target.value).catch(() => undefined);
+            });
+        }
+
         for (const btn of document.querySelectorAll("#layer-pills .loc-layer-btn")) {
             const htmlBtn = /** @type {HTMLElement} */ (btn);
             htmlBtn.addEventListener("click", () => {
@@ -337,19 +347,18 @@ export class WorkbenchViewExposer {
     }
 
     /**
-     * Renders the dynamic Connector Pinout table from `plan.pinouts`.
+     * Renders the dynamic Connector Pinout table from active schematic or plan pinouts.
      *
-     * @param {RankedLocatorPlan | null} plan
      * @param {WorkbenchState} state
      * @returns {void}
      */
-    renderPinoutTable(plan, state) {
+    renderPinoutTable(state) {
         const tbody = document.querySelector("#pin-table tbody");
         if (!tbody) {
             return;
         }
         const isTech = state.register === REGISTERS.TECH;
-        const pinouts = plan && Array.isArray(plan.pinouts) ? plan.pinouts : [];
+        const pinouts = this.service.getActivePinouts();
 
         tbody.textContent = "";
         for (const row of pinouts) {
@@ -390,13 +399,12 @@ export class WorkbenchViewExposer {
     }
 
     /**
-     * Renders dynamic What-If Fault buttons and observed impact guidance from `plan.fault_models`.
+     * Renders dynamic What-If Fault buttons and observed impact guidance from active fault models.
      *
-     * @param {RankedLocatorPlan | null} plan
      * @param {WorkbenchState} state
      * @returns {void}
      */
-    renderFaultPanel(plan, state) {
+    renderFaultPanel(state) {
         const pillsEl = document.getElementById("fault-pills");
         const guidanceEl = document.getElementById("fault-guidance");
         const targetEl = document.getElementById("fault-target-label");
@@ -410,7 +418,7 @@ export class WorkbenchViewExposer {
             targetEl.textContent = this.service.getWireLabel(state.selectedWire);
         }
 
-        const models = plan && Array.isArray(plan.fault_models) ? plan.fault_models : [];
+        const models = this.service.getActiveFaultModels();
         if (pillsEl) {
             pillsEl.textContent = "";
             for (const m of models) {
@@ -804,13 +812,8 @@ export class WorkbenchViewExposer {
         this.renderSuspectChecklist(plan, state);
         this.renderSmokeControls(state);
 
-        // 8. 2D Schematic Header & Legend register sync
-        const schematicTitle = document.getElementById("schematic-title-text");
-        if (schematicTitle?.dataset.plain && schematicTitle.dataset.tech) {
-            schematicTitle.textContent = isTech
-                ? schematicTitle.dataset.tech
-                : schematicTitle.dataset.plain;
-        }
+        // 8. 2D Schematic Header, Circuit Selector & Legend register sync
+        this.renderSchematicControls(state);
         for (const el of document.querySelectorAll("#schematic-legend [data-plain][data-tech]")) {
             const htmlEl = /** @type {HTMLElement} */ (el);
             htmlEl.textContent = isTech ? htmlEl.dataset.tech || "" : htmlEl.dataset.plain || "";
@@ -907,14 +910,87 @@ export class WorkbenchViewExposer {
         }
 
         const pinTableTitle = document.getElementById("pin-table-title");
-        if (pinTableTitle?.dataset.plain && pinTableTitle.dataset.tech) {
-            pinTableTitle.textContent = isTech
-                ? pinTableTitle.dataset.tech
-                : pinTableTitle.dataset.plain;
+        const activeMeta = this.service.getActiveSchematicMeta();
+        if (pinTableTitle) {
+            if (activeMeta) {
+                const connectorPlain =
+                    "connector_plain" in activeMeta && activeMeta.connector_plain
+                        ? activeMeta.connector_plain
+                        : activeMeta.title_plain;
+                const connectorTech =
+                    "connector_technical" in activeMeta && activeMeta.connector_technical
+                        ? activeMeta.connector_technical
+                        : activeMeta.title_technical;
+                pinTableTitle.textContent = isTech
+                    ? connectorTech || connectorPlain
+                    : connectorPlain || connectorTech;
+            } else if (pinTableTitle.dataset.plain && pinTableTitle.dataset.tech) {
+                pinTableTitle.textContent = isTech
+                    ? pinTableTitle.dataset.tech
+                    : pinTableTitle.dataset.plain;
+            }
         }
 
-        this.renderPinoutTable(plan, state);
-        this.renderFaultPanel(plan, state);
+        this.renderPinoutTable(state);
+        this.renderFaultPanel(state);
+    }
+
+    /**
+     * Renders the 2D schematic dropdown catalog and active schematic header title.
+     *
+     * @param {WorkbenchState} state
+     * @returns {void}
+     */
+    renderSchematicControls(state) {
+        const isTech = state.register === REGISTERS.TECH;
+        const catalog = this.service.getSchematicCatalog();
+        const selectEl = /** @type {HTMLSelectElement | null} */ (
+            document.getElementById("schematic-select")
+        );
+
+        if (selectEl && catalog.length > 0) {
+            const needsRebuild =
+                selectEl.options.length !== catalog.length ||
+                catalog.some((item, idx) => selectEl.options[idx]?.value !== item.slug);
+            if (needsRebuild) {
+                selectEl.textContent = "";
+                for (const item of catalog) {
+                    const opt = document.createElement("option");
+                    opt.value = item.slug;
+                    opt.textContent = isTech
+                        ? item.title_technical || item.title_plain
+                        : item.title_plain || item.title_technical;
+                    selectEl.appendChild(opt);
+                }
+            } else {
+                for (let i = 0; i < catalog.length; i++) {
+                    const item = catalog[i];
+                    const opt = selectEl.options[i];
+                    if (opt) {
+                        opt.textContent = isTech
+                            ? item.title_technical || item.title_plain
+                            : item.title_plain || item.title_technical;
+                    }
+                }
+            }
+            if (selectEl.value !== state.activeSchematic) {
+                selectEl.value = state.activeSchematic;
+            }
+        }
+
+        const schematicTitle = document.getElementById("schematic-title-text");
+        const activeMeta = this.service.getActiveSchematicMeta();
+        if (schematicTitle) {
+            if (activeMeta) {
+                schematicTitle.textContent = isTech
+                    ? activeMeta.title_technical || activeMeta.title_plain
+                    : activeMeta.title_plain || activeMeta.title_technical;
+            } else if (schematicTitle.dataset.plain && schematicTitle.dataset.tech) {
+                schematicTitle.textContent = isTech
+                    ? schematicTitle.dataset.tech
+                    : schematicTitle.dataset.plain;
+            }
+        }
     }
 
     /**

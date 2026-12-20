@@ -205,6 +205,33 @@
  */
 
 /**
+ * @typedef {Object} SchematicSummary
+ * @property {string} slug
+ * @property {string} title_plain
+ * @property {string} title_technical
+ * @property {Array<string>} node_ids
+ */
+
+/**
+ * @typedef {Object} SchematicDiagramSpec
+ * @property {string} slug
+ * @property {string} title_plain
+ * @property {string} title_technical
+ * @property {Array<string>} [node_ids]
+ * @property {string} [connector_plain]
+ * @property {string} [connector_technical]
+ */
+
+/**
+ * @typedef {Object} SchematicApiResponse
+ * @property {SchematicDiagramSpec} diagram
+ * @property {string} svg_plain
+ * @property {string} svg_technical
+ * @property {Array<PinoutRowSpec>} pinouts
+ * @property {Array<FaultModelSpec>} fault_models
+ */
+
+/**
  * @typedef {Object} SmokeParticle
  * @property {SmokeParticleKind} kind
  * @property {Array<[number, number, number]>} [path]
@@ -285,6 +312,7 @@
  * @property {ThemeMode} theme
  * @property {string} selectedPart
  * @property {string} selectedWire
+ * @property {string} activeSchematic
  * @property {string} activeFault
  * @property {IslandTab} activeTab
  * @property {boolean} loading
@@ -388,11 +416,18 @@ export const DEFAULT_FAULT_KEY = "normal";
 export const DEFAULT_ARCHETYPE_SLUG = "inline4-na";
 
 /**
+ * Default 2D schematic slug when no node-specific circuit match exists.
+ * @type {string}
+ */
+export const DEFAULT_SCHEMATIC_SLUG = "o2-narrowband";
+
+/**
  * Engine and Wiring Locator plugin REST API paths and query parameter keys.
  * @type {Readonly<{
  *   BASE: string,
  *   ARCHETYPES: string,
  *   PLAN: string,
+ *   SCHEMATICS: string,
  *   QUERY_SESSION: string,
  *   QUERY_ARCHETYPE: string
  * }>}
@@ -401,6 +436,7 @@ export const API_ENDPOINTS = Object.freeze({
     BASE: "/api/v1/plugins/engine-locator",
     ARCHETYPES: "/archetypes",
     PLAN: "/plan",
+    SCHEMATICS: "/api/v1/plugins/engine-locator/schematics",
     QUERY_SESSION: "session",
     QUERY_ARCHETYPE: "archetype",
 });
@@ -511,6 +547,16 @@ export const SCENE_PRIMITIVE_TYPES = Object.freeze({
 });
 
 /**
+ * Declarative 3D solid primitive shapes supported by `SceneBroker`.
+ * @type {Readonly<{ BOX: "box", CYLINDER: "cylinder", TORUS: "torus" }>}
+ */
+export const BOX_SHAPES = Object.freeze({
+    BOX: "box",
+    CYLINDER: "cylinder",
+    TORUS: "torus",
+});
+
+/**
  * Callout and smoke-equipment marker visual kinds rendered by `SceneBroker`.
  * @type {Readonly<{ CALLOUT: "callout", CONE: "cone", PLUG: "plug" }>}
  */
@@ -569,4 +615,31 @@ export const FAULT_MODE_TOKENS = Object.freeze({
     PIN4: "pin4",
     REF_5V: "ref5v",
     DC_5V: "dc_5v",
+});
+
+/**
+ * Ground-plane orientation labels projected onto the 3D scene overlay.
+ * @type {ReadonlyArray<Readonly<{ text: string, pos: readonly [number, number, number] }>>}
+ */
+export const SCENE_ORIENTATION_LABELS = Object.freeze([
+    Object.freeze({ text: "FRONT", pos: Object.freeze([0, -62, 185]) }),
+    Object.freeze({ text: "FIREWALL", pos: Object.freeze([0, -62, -172]) }),
+    Object.freeze({ text: "INTAKE", pos: Object.freeze([-145, -62, 0]) }),
+    Object.freeze({ text: "EXHAUST", pos: Object.freeze([145, -62, 0]) }),
+]);
+
+/**
+ * CSS selectors used by `SchematicDomBroker` to query server-rendered SVG elements.
+ * @type {Readonly<{
+ *   WIRE: string,
+ *   FLOW: string,
+ *   PIN: string,
+ *   REGISTER_LABEL: string
+ * }>}
+ */
+export const SCHEMATIC_SELECTORS = Object.freeze({
+    WIRE: ".wire-base, .loc-wire-path",
+    FLOW: ".wire-flow, .loc-wire-flow",
+    PIN: ".pin-node, .loc-pin-node",
+    REGISTER_LABEL: "[data-plain][data-tech]",
 });

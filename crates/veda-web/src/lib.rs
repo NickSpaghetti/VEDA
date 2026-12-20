@@ -40,8 +40,11 @@ fn web_routes(route: &mut Router) {
     route.get(web::ASSET_UPLOT_CSS, handlers::asset_uplot_css);
     route.get(web::ASSET_HTMX_JS, handlers::asset_htmx_js);
     route.get(web::ASSET_LOCATOR_MODULE, locator::asset_locator_module);
+    route.get(web::ASSET_THREE_JS, locator::asset_three_js);
     route.get(web::API_LOCATOR_ARCHETYPE, locator::api_locator_archetype);
     route.get(web::API_LOCATOR_PLAN, locator::api_locator_plan);
+    route.get(web::API_LOCATOR_SCHEMATICS, locator::api_locator_schematics);
+    route.get(web::API_LOCATOR_SCHEMATIC, locator::api_locator_schematic);
     route.get(web::FAVICON_SVG, handlers::asset_favicon_svg);
     route.get(web::FAVICON_PNG, handlers::asset_favicon_png);
     route.get(web::HOME, handlers::home);

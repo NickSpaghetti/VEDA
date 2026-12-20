@@ -368,7 +368,7 @@ pub struct RankedLocatorPlan {
     pub fault_models: Vec<FaultModelSpec>,
 }
 
-/// Declarative 3D box primitive consumed by the frontend `SceneBroker`.
+/// Declarative 3D solid primitive consumed by the frontend `SceneBroker`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoxSpec {
     /// Center X coordinate.
@@ -393,6 +393,9 @@ pub struct BoxSpec {
     pub label_plain: Option<String>,
     /// Optional Shop-Tech hover label.
     pub label_technical: Option<String>,
+    /// Optional CAD primitive shape: `box`, `cylinder`, or `torus`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<String>,
 }
 
 /// Declarative 3D tube primitive for hoses, pipes, and wiring harnesses.
@@ -1012,68 +1015,9 @@ pub fn archetype_scene_spec(archetype: EngineArchetype) -> ArchetypeSceneSpec {
 
     let mut tubes = default_base_tubes();
 
-    if archetype == EngineArchetype::Inline4Turbo {
-        boxes.push(box_spec(
-            0.0,
-            -28.0,
-            174.0,
-            108.0,
-            34.0,
-            16.0,
-            "#479ec2",
-            2,
-            Some("intercooler"),
-            Some("Front-Mount Intercooler"),
-            Some("FMIC Intercooler"),
-        ));
-        boxes.push(box_spec(
-            64.0,
-            8.0,
-            20.0,
-            28.0,
-            26.0,
-            28.0,
-            "#9c623d",
-            5,
-            Some("turbocharger"),
-            Some("Turbocharger Assembly"),
-            Some("Turbocharger"),
-        ));
-        tubes.push(tube_spec(
-            vec![
-                [64.0, 4.0, 34.0],
-                [64.0, -18.0, 120.0],
-                [46.0, -28.0, 166.0],
-            ],
-            6.5,
-            "#c27847",
-            2,
-            None,
-            None,
-            None,
-            None,
-            false,
-            false,
-        ));
-        tubes.push(tube_spec(
-            vec![
-                [-46.0, -28.0, 166.0],
-                [-66.0, 10.0, 120.0],
-                [-66.0, 28.0, 72.0],
-            ],
-            6.8,
-            "#479ec2",
-            2,
-            Some("intake-boot"),
-            None,
-            Some("Turbo Charge Pipe Coupler"),
-            Some("Cold-Side Charge Coupler"),
-            false,
-            false,
-        ));
-    }
+    append_archetype_variant(archetype, &mut boxes, &mut tubes);
 
-    let markers = vec![
+    let mut markers = vec![
         CalloutMarkerSpec {
             id: "intake-boot".to_owned(),
             tag: "#1".to_owned(),
@@ -1107,6 +1051,16 @@ pub fn archetype_scene_spec(archetype: EngineArchetype) -> ArchetypeSceneSpec {
             pos: [98.0, -2.0, -46.0],
         },
     ];
+    if archetype == EngineArchetype::Inline4Turbo {
+        markers.push(CalloutMarkerSpec {
+            id: "turbocharger".to_owned(),
+            tag: "T".to_owned(),
+            label_plain: "Turbocharger".to_owned(),
+            label_technical: "Turbo".to_owned(),
+            layer: 5,
+            pos: [72.0, 44.0, 36.0],
+        });
+    }
 
     ArchetypeSceneSpec {
         archetype,
@@ -1119,6 +1073,335 @@ pub fn archetype_scene_spec(archetype: EngineArchetype) -> ArchetypeSceneSpec {
         camera_presets: default_camera_presets(),
         part_focus_presets: default_part_focus_presets(),
         smoke_profiles: default_smoke_profiles(),
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative 3D geometry overrides for Inline4Turbo, Inline6, V6, V8, and Boxer4"
+)]
+fn append_archetype_variant(
+    archetype: EngineArchetype,
+    boxes: &mut Vec<BoxSpec>,
+    tubes: &mut Vec<TubeSpec>,
+) {
+    match archetype {
+        EngineArchetype::Inline4Na => {}
+        EngineArchetype::Inline4Turbo => {
+            boxes.push(box_spec(
+                0.0,
+                -28.0,
+                174.0,
+                108.0,
+                34.0,
+                16.0,
+                "#479ec2",
+                2,
+                Some("intercooler"),
+                Some("Front-Mount Intercooler"),
+                Some("FMIC Intercooler"),
+            ));
+            boxes.push(shaped_spec(
+                68.0,
+                20.0,
+                12.0,
+                30.0,
+                30.0,
+                14.0,
+                "#9c623d",
+                5,
+                Some("turbocharger"),
+                Some("Turbocharger Turbine Scroll"),
+                Some("Turbo Hot-Side Volute"),
+                "torus",
+            ));
+            boxes.push(shaped_spec(
+                68.0,
+                20.0,
+                26.0,
+                16.0,
+                16.0,
+                14.0,
+                "#4f5766",
+                5,
+                Some("turbocharger"),
+                Some("Turbocharger Center Cartridge"),
+                Some("Turbo CHRA"),
+                "cylinder",
+            ));
+            boxes.push(shaped_spec(
+                68.0,
+                20.0,
+                40.0,
+                34.0,
+                34.0,
+                16.0,
+                "#c4cddb",
+                2,
+                Some("turbocharger"),
+                Some("Turbocharger Compressor Scroll"),
+                Some("Turbo Cold-Side Volute"),
+                "torus",
+            ));
+            boxes.push(shaped_spec(
+                68.0,
+                20.0,
+                53.0,
+                18.0,
+                18.0,
+                12.0,
+                "#8d96a6",
+                2,
+                Some("turbocharger"),
+                Some("Turbocharger Compressor Inlet"),
+                Some("Compressor Inlet Bellmouth"),
+                "cylinder",
+            ));
+            boxes.push(shaped_spec(
+                52.0,
+                38.0,
+                30.0,
+                11.0,
+                11.0,
+                16.0,
+                "#cdac08",
+                5,
+                Some("turbocharger"),
+                Some("Wastegate Actuator"),
+                Some("Wastegate Actuator"),
+                "cylinder",
+            ));
+            boxes.push(shaped_spec(
+                -66.0,
+                18.0,
+                108.0,
+                14.0,
+                16.0,
+                14.0,
+                "#5ac8fa",
+                2,
+                Some("diverter-valve"),
+                Some("Turbo Diverter Valve"),
+                Some("BOV / Diverter Valve"),
+                "cylinder",
+            ));
+            tubes.push(tube_spec(
+                vec![
+                    [68.0, 10.0, 44.0],
+                    [68.0, -14.0, 122.0],
+                    [46.0, -28.0, 166.0],
+                ],
+                6.5,
+                "#c27847",
+                2,
+                None,
+                None,
+                None,
+                None,
+                false,
+                false,
+            ));
+            tubes.push(tube_spec(
+                vec![
+                    [-46.0, -28.0, 166.0],
+                    [-66.0, 10.0, 120.0],
+                    [-66.0, 28.0, 72.0],
+                ],
+                6.8,
+                "#479ec2",
+                2,
+                Some("intake-boot"),
+                None,
+                Some("Turbo Charge Pipe Coupler"),
+                Some("Cold-Side Charge Coupler"),
+                false,
+                false,
+            ));
+        }
+        EngineArchetype::Inline6 => {
+            boxes.push(box_spec(
+                0.0,
+                -10.0,
+                -82.0,
+                56.0,
+                48.0,
+                44.0,
+                "#3b4250",
+                1,
+                Some("i6-rear-cyls"),
+                Some("Rear Inline-6 Cylinders"),
+                Some("Cylinders 5-6 Block"),
+            ));
+            boxes.push(box_spec(
+                0.0, 24.0, -82.0, 62.0, 22.0, 44.0, "#7b8494", 1, None, None, None,
+            ));
+            boxes.push(box_spec(
+                0.0, 42.0, -82.0, 52.0, 15.0, 42.0, "#9aa3b2", 1, None, None, None,
+            ));
+            for z_pos in [-70.0_f32, -94.0] {
+                tubes.push(tube_spec(
+                    vec![[-30.0, 22.0, z_pos], [-58.0, 26.0, z_pos]],
+                    5.5,
+                    "#7c8698",
+                    2,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    false,
+                ));
+                tubes.push(tube_spec(
+                    vec![
+                        [31.0, 22.0, z_pos],
+                        [62.0, 18.0, z_pos],
+                        [74.0, -26.0, -48.0],
+                    ],
+                    6.8,
+                    "#b57a4a",
+                    5,
+                    None,
+                    None,
+                    None,
+                    None,
+                    false,
+                    false,
+                ));
+            }
+        }
+        EngineArchetype::V6 | EngineArchetype::V8 => {
+            let depth = if archetype == EngineArchetype::V8 {
+                148.0
+            } else {
+                114.0
+            };
+            boxes.push(box_spec(
+                -42.0,
+                32.0,
+                0.0,
+                32.0,
+                26.0,
+                depth,
+                "#8a93a3",
+                1,
+                Some("bank-2-head"),
+                Some("Left Cylinder Bank"),
+                Some("Bank 2 Cylinder Head"),
+            ));
+            boxes.push(box_spec(
+                42.0,
+                32.0,
+                0.0,
+                32.0,
+                26.0,
+                depth,
+                "#8a93a3",
+                1,
+                Some("bank-1-head"),
+                Some("Right Cylinder Bank"),
+                Some("Bank 1 Cylinder Head"),
+            ));
+            boxes.push(box_spec(
+                0.0,
+                48.0,
+                0.0,
+                46.0,
+                16.0,
+                depth - 14.0,
+                "#6d7686",
+                2,
+                Some("valley-intake"),
+                Some("Central Valley Intake Manifold"),
+                Some("Valley Plenum"),
+            ));
+            tubes.push(tube_spec(
+                vec![
+                    [-58.0, 16.0, 20.0],
+                    [-78.0, -14.0, -24.0],
+                    [-68.0, -40.0, -106.0],
+                ],
+                8.2,
+                "#b57a4a",
+                5,
+                Some("bank-2-exhaust"),
+                None,
+                Some("Left Bank Exhaust Header"),
+                Some("Bank 2 Exhaust Manifold"),
+                false,
+                false,
+            ));
+            boxes.push(box_spec(
+                -68.0,
+                -40.0,
+                -106.0,
+                24.0,
+                20.0,
+                42.0,
+                "#756050",
+                5,
+                Some("cat-bank-2"),
+                Some("Left Bank Catalytic Converter"),
+                Some("Bank 2 Cat"),
+            ));
+        }
+        EngineArchetype::Boxer4 => {
+            boxes.push(box_spec(
+                -56.0,
+                -6.0,
+                0.0,
+                44.0,
+                32.0,
+                104.0,
+                "#8a93a3",
+                1,
+                Some("boxer-bank-left"),
+                Some("Left Horizontal Cylinder Bank"),
+                Some("Boxer Bank 2 Head"),
+            ));
+            boxes.push(box_spec(
+                56.0,
+                -6.0,
+                0.0,
+                44.0,
+                32.0,
+                104.0,
+                "#8a93a3",
+                1,
+                Some("boxer-bank-right"),
+                Some("Right Horizontal Cylinder Bank"),
+                Some("Boxer Bank 1 Head"),
+            ));
+            boxes.push(box_spec(
+                0.0,
+                36.0,
+                0.0,
+                56.0,
+                18.0,
+                94.0,
+                "#9c4a4a",
+                2,
+                Some("boxer-intake"),
+                Some("Top-Mount Boxer Intake Manifold"),
+                Some("Boxer Spider Intake"),
+            ));
+            tubes.push(tube_spec(
+                vec![
+                    [-56.0, -24.0, 24.0],
+                    [-44.0, -48.0, 36.0],
+                    [20.0, -48.0, 36.0],
+                    [68.0, -34.0, -24.0],
+                ],
+                7.6,
+                "#b57a4a",
+                5,
+                Some("boxer-under-header"),
+                None,
+                Some("Under-Engine Crossover Exhaust Header"),
+                Some("Boxer UEL Crossover Header"),
+                false,
+                false,
+            ));
+        }
     }
 }
 
@@ -1151,6 +1434,41 @@ fn box_spec(
         id: id.map(str::to_owned),
         label_plain: label_plain.map(str::to_owned),
         label_technical: label_technical.map(str::to_owned),
+        shape: None,
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "declarative 3D shaped primitive helper matching BoxSpec fields"
+)]
+fn shaped_spec(
+    cx: f32,
+    cy: f32,
+    cz: f32,
+    w: f32,
+    h: f32,
+    d: f32,
+    color: &str,
+    layer: u8,
+    id: Option<&str>,
+    label_plain: Option<&str>,
+    label_technical: Option<&str>,
+    shape: &str,
+) -> BoxSpec {
+    BoxSpec {
+        cx,
+        cy,
+        cz,
+        w,
+        h,
+        d,
+        color: color.to_owned(),
+        layer,
+        id: id.map(str::to_owned),
+        label_plain: label_plain.map(str::to_owned),
+        label_technical: label_technical.map(str::to_owned),
+        shape: Some(shape.to_owned()),
     }
 }
 

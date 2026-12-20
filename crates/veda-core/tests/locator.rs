@@ -62,6 +62,13 @@ fn archetype_scene_spec_and_inference_cover_na_and_turbo_layouts() {
     assert!(turbo_spec.boxes.len() > na_spec.boxes.len());
     assert!(na_spec.smoke_profiles.contains_key("intake"));
     assert!(turbo_spec.smoke_profiles.contains_key("boost"));
+
+    for arch in EngineArchetype::all() {
+        let spec = archetype_scene_spec(arch);
+        assert!(spec.boxes.len() >= 10);
+        assert!(spec.tubes.len() >= 10);
+        assert!(spec.camera_presets.contains_key("iso"));
+    }
 }
 
 #[test]
