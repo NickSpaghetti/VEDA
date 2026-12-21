@@ -472,6 +472,336 @@
       flex-direction: column;
       gap: 8px;
     }
+
+    /* Unified RuneLite-Style Plugin Settings (shared by /settings and Right Tool Rail) */
+    .plugin-list-stage,
+    .plugin-cfg-root {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .plugin-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .plugin-install-toggle,
+    .plugin-back-btn,
+    .plugin-sub-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 0;
+      border-radius: 8px;
+      padding: 6px 11px;
+      background: var(--surface-inset);
+      color: var(--text);
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .plugin-install-toggle:hover,
+    .plugin-back-btn:hover,
+    .plugin-sub-btn:hover {
+      background: var(--surface-2);
+    }
+    .plugin-install-panel {
+      background: var(--surface-inset);
+      border-radius: 10px;
+      padding: 12px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 10px;
+    }
+    .plugin-install-panel[hidden] {
+      display: none;
+    }
+    .plugin-install-card {
+      background: var(--island);
+      border-radius: 9px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .plugin-upload-form {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0;
+    }
+    .plugin-upload-input {
+      margin: 0;
+      padding: 0.38rem 0.6rem;
+      font-size: 0.78rem;
+    }
+    .plugin-filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .plugin-search-input {
+      flex: 1;
+      min-width: 180px;
+      margin: 0;
+      padding: 0.44rem 0.7rem;
+      font-size: 0.82rem;
+    }
+    .plugin-tier-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .plugin-tier-pill {
+      border: 0;
+      border-radius: 7px;
+      padding: 5px 10px;
+      background: var(--surface-inset);
+      color: var(--text-2);
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .plugin-tier-pill.is-active {
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .plugin-rows-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .plugin-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--surface-inset);
+    }
+    .plugin-row[hidden] {
+      display: none;
+    }
+    .plugin-row-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .plugin-row-head {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .plugin-row-name {
+      font-size: 0.86rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .plugin-row-desc {
+      font-size: 0.76rem;
+      color: var(--text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .plugin-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .plugin-badge-signal {
+      color: var(--accent);
+    }
+    .plugin-switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      border-radius: 999px;
+      border: 0;
+      padding: 2px;
+      background: var(--surface-2);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      transition: background 120ms ease;
+      flex-shrink: 0;
+    }
+    .plugin-switch.is-on {
+      background: var(--accent);
+    }
+    .plugin-switch:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    .plugin-switch-thumb {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--island);
+      transform: translateX(0);
+      transition: transform 120ms ease;
+      display: block;
+    }
+    .plugin-switch.is-on .plugin-switch-thumb {
+      transform: translateX(16px);
+    }
+    .plugin-cfg-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .plugin-cfg-toggle-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .plugin-cfg-title-block {
+      padding: 2px 0;
+    }
+    .plugin-flash {
+      padding: 8px 11px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .plugin-flash-ok {
+      color: var(--c-lam, var(--accent));
+    }
+    .plugin-flash-err {
+      color: var(--c-fault, var(--accent));
+    }
+    .plugin-cfg-card {
+      background: var(--surface-inset);
+      border-radius: 10px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .veda-tool-drawer .plugin-cfg-card {
+      background: var(--island);
+    }
+    .plugin-cfg-card-title {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .plugin-cfg-form {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin: 0;
+    }
+    .plugin-cfg-field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .plugin-cfg-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .plugin-cfg-hint {
+      font-size: 0.72rem;
+      color: var(--text-2);
+      line-height: 1.4;
+    }
+    .plugin-cfg-input {
+      width: 100%;
+      margin: 0;
+      padding: 0.44rem 0.65rem;
+      font-size: 0.8rem;
+    }
+    .plugin-cfg-actions {
+      display: flex;
+      justify-content: flex-end;
+    }
+    .plugin-discovery-box {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 2px;
+    }
+    .plugin-discovery-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .plugin-discovery-status {
+      font-size: 0.72rem;
+    }
+    .plugin-discovery-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .plugin-model-chip {
+      border: 0;
+      border-radius: 6px;
+      padding: 4px 8px;
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .plugin-model-chip:hover {
+      background: var(--accent);
+      color: #ffffff;
+    }
+    .plugin-secret-form {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin: 0;
+    }
+    .plugin-secret-input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 180px;
+      display: flex;
+      align-items: center;
+    }
+    .plugin-eye-btn {
+      position: absolute;
+      right: 6px;
+      border: 0;
+      background: transparent;
+      color: var(--text-3);
+      cursor: pointer;
+      padding: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .plugin-meta-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .veda-icon-btn.is-active {
+      background: var(--surface-2);
+      color: var(--accent);
+    }
     .tool-input {
       margin-bottom: 0;
       padding: 7px 10px;
@@ -937,7 +1267,7 @@
         <div
           id="veda-nav-plugins"
           hx-get="/tools/nav-plugins"
-          hx-trigger="load"
+          hx-trigger="load, veda:plugins-changed from:body"
           hx-swap="innerHTML"
         ></div>
       </nav>
@@ -970,16 +1300,43 @@
       <aside class="veda-tool-drawer" id="veda-tool-drawer" aria-label="Tool panel">
         <div class="veda-drawer-handle" aria-hidden="true"></div>
         <div class="veda-drawer-head">
-          <div class="veda-drawer-title-wrap">
-            <div class="veda-drawer-title-row">
-              <span class="veda-drawer-title" id="veda-drawer-title">Tool</span>
-              <span class="tool-badge" id="veda-drawer-badge" style="display:none;"></span>
+          <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+            <button
+              type="button"
+              class="veda-icon-btn"
+              id="veda-drawer-back"
+              style="display:none;"
+              aria-label="Back to tool"
+              title="Back to tool"
+              onclick="window.vedaShell.closeDrawerSettings()"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <div class="veda-drawer-title-wrap">
+              <div class="veda-drawer-title-row">
+                <span class="veda-drawer-title" id="veda-drawer-title">Tool</span>
+                <span class="tool-badge" id="veda-drawer-badge" style="display:none;"></span>
+              </div>
+              <span class="veda-drawer-meta" id="veda-drawer-meta"></span>
             </div>
-            <span class="veda-drawer-meta" id="veda-drawer-meta"></span>
           </div>
-          <button type="button" class="veda-icon-btn" aria-label="Close tool panel" title="Close panel ( ] )" onclick="window.vedaShell.closeToolDrawer()">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-          </button>
+          <div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
+            <button
+              type="button"
+              class="veda-icon-btn"
+              id="veda-drawer-gear"
+              style="display:none;"
+              aria-label="Plugin settings"
+              aria-pressed="false"
+              title="Plugin settings"
+              onclick="window.vedaShell.toggleDrawerSettings()"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            </button>
+            <button type="button" class="veda-icon-btn" aria-label="Close tool panel" title="Close panel ( ] )" onclick="window.vedaShell.closeToolDrawer()">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
         </div>
         <div class="veda-drawer-body" id="veda-tool-drawer-body"></div>
       </aside>
@@ -990,7 +1347,7 @@
         aria-label="Tool rail"
         hx-get="/tools/rail"
         hx-vals='js:{session: (window.location.pathname.indexOf("/sessions/") === 0 && window.location.pathname !== "/sessions/new") ? window.location.pathname.split("/")[2] : ""}'
-        hx-trigger="load"
+        hx-trigger="load, veda:plugins-changed from:body"
         hx-swap="innerHTML"
       ></aside>
     </div>
@@ -1028,6 +1385,10 @@
 
     (function () {
       let activeToolId = null;
+      let activePluginId = "";
+      let activeToolUrl = "";
+      let activeToolTitle = "Tool";
+      let drawerMode = "tool";
 
       function emitLayoutChanged() {
         window.dispatchEvent(new CustomEvent("veda:layout-changed"));
@@ -1255,6 +1616,20 @@
         });
         btn.classList.add("is-active");
         activeToolId = id;
+        activePluginId = btn.getAttribute("data-plugin-id") || "";
+        activeToolUrl = url || "";
+        activeToolTitle = title;
+        drawerMode = "tool";
+
+        const backBtn = document.getElementById("veda-drawer-back");
+        const gearBtn = document.getElementById("veda-drawer-gear");
+        const configurable = btn.getAttribute("data-plugin-configurable") === "true" && Boolean(activePluginId);
+        if (backBtn) backBtn.style.display = "none";
+        if (gearBtn) {
+          gearBtn.style.display = configurable ? "inline-grid" : "none";
+          gearBtn.setAttribute("aria-pressed", "false");
+          gearBtn.classList.remove("is-active");
+        }
 
         if (titleEl) titleEl.textContent = title;
         if (badgeEl) {
@@ -1283,6 +1658,44 @@
           }
         }
         emitLayoutChanged();
+      }
+
+      function toggleDrawerSettings() {
+        if (!activePluginId) return;
+        if (drawerMode === "settings") {
+          closeDrawerSettings();
+          return;
+        }
+        drawerMode = "settings";
+        const backBtn = document.getElementById("veda-drawer-back");
+        const gearBtn = document.getElementById("veda-drawer-gear");
+        const titleEl = document.getElementById("veda-drawer-title");
+        if (backBtn) backBtn.style.display = "inline-grid";
+        if (gearBtn) {
+          gearBtn.setAttribute("aria-pressed", "true");
+          gearBtn.classList.add("is-active");
+        }
+        if (titleEl) titleEl.textContent = activeToolTitle + " Settings";
+        const url = "/settings/plugins/" + encodeURIComponent(activePluginId) + "/panel?surface=drawer";
+        if (window.htmx) {
+          window.htmx.ajax("GET", url, { target: "#veda-tool-drawer-body", swap: "innerHTML" });
+        }
+      }
+
+      function closeDrawerSettings() {
+        drawerMode = "tool";
+        const backBtn = document.getElementById("veda-drawer-back");
+        const gearBtn = document.getElementById("veda-drawer-gear");
+        const titleEl = document.getElementById("veda-drawer-title");
+        if (backBtn) backBtn.style.display = "none";
+        if (gearBtn) {
+          gearBtn.setAttribute("aria-pressed", "false");
+          gearBtn.classList.remove("is-active");
+        }
+        if (titleEl) titleEl.textContent = activeToolTitle;
+        if (activeToolUrl && window.htmx) {
+          window.htmx.ajax("GET", activeToolUrl, { target: "#veda-tool-drawer-body", swap: "innerHTML" });
+        }
       }
 
       function closeMobileOverlays() {
@@ -1325,6 +1738,8 @@
         toggleLeftNav: toggleLeftNav,
         toggleMobileNav: toggleMobileNav,
         toggleTool: toggleTool,
+        toggleDrawerSettings: toggleDrawerSettings,
+        closeDrawerSettings: closeDrawerSettings,
         closeToolDrawer: closeToolDrawer,
         closeMobileOverlays: closeMobileOverlays,
         openCmdk: openCmdk,
@@ -1333,8 +1748,138 @@
         submitDiagnosticChat: submitDiagnosticChat,
       };
 
+      window.vedaPluginSettings = {
+        toggleInstall: function (btn) {
+          const panel = document.getElementById("plugin-install-panel");
+          if (!panel) return;
+          const opening = panel.hasAttribute("hidden");
+          if (opening) {
+            panel.removeAttribute("hidden");
+          } else {
+            panel.setAttribute("hidden", "");
+          }
+          if (btn) btn.setAttribute("aria-expanded", opening ? "true" : "false");
+        },
+        setTier: function (btn) {
+          const stage = btn.closest("[data-plugins-list]");
+          if (!stage) return;
+          stage.querySelectorAll(".plugin-tier-pill").forEach(function (b) {
+            b.classList.toggle("is-active", b === btn);
+          });
+          stage.setAttribute("data-active-tier", btn.getAttribute("data-tier") || "all");
+          const searchInput = stage.querySelector(".plugin-search-input");
+          window.vedaPluginSettings.filterList(searchInput || stage);
+        },
+        filterList: function (el) {
+          const stage = el && el.closest ? el.closest("[data-plugins-list]") : document.querySelector("[data-plugins-list]");
+          if (!stage) return;
+          const searchInput = stage.querySelector(".plugin-search-input");
+          const q = searchInput ? searchInput.value.trim().toLowerCase() : "";
+          const tier = stage.getAttribute("data-active-tier") || "all";
+          stage.querySelectorAll("[data-plugin-row]").forEach(function (row) {
+            const text = row.getAttribute("data-plugin-search") || "";
+            const rowTier = row.getAttribute("data-plugin-tier") || "";
+            const matchTier = tier === "all" || rowTier === tier;
+            const matchQuery = !q || text.indexOf(q) !== -1;
+            if (matchTier && matchQuery) {
+              row.removeAttribute("hidden");
+            } else {
+              row.setAttribute("hidden", "");
+            }
+          });
+        },
+        detectLocal: async function (btn) {
+          const box = btn.closest("[data-model-discovery]");
+          const form = btn.closest("form");
+          if (!box || !form) return;
+          const statusEl = box.querySelector("[data-discovery-status]");
+          const chipsEl = box.querySelector("[data-discovery-chips]");
+          if (statusEl) statusEl.textContent = "Probing local harnesses...";
+          if (chipsEl) chipsEl.textContent = "";
+          try {
+            const res = await fetch("/tools/diagnostic-chat/detect-local", { credentials: "same-origin" });
+            const data = await res.json();
+            const harnesses = Array.isArray(data.harnesses) ? data.harnesses : [];
+            if (harnesses.length === 0) {
+              if (statusEl) statusEl.textContent = "No local harness detected on loopback ports.";
+              return;
+            }
+            if (statusEl) statusEl.textContent = "Detected " + harnesses.length + " local harness(es). Pick a model:";
+            const baseInput = form.querySelector('[data-config-field="openai_base_url"]');
+            const modelInput = form.querySelector('[data-config-field="openai_model"]');
+            harnesses.forEach(function (h) {
+              const models = Array.isArray(h.models) && h.models.length > 0 ? h.models : [""];
+              models.slice(0, 12).forEach(function (m) {
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "plugin-model-chip mono";
+                chip.textContent = m ? h.name + ": " + m : h.name + " (" + h.base_url + ")";
+                chip.addEventListener("click", function () {
+                  if (baseInput) baseInput.value = h.base_url;
+                  if (modelInput && m) modelInput.value = m;
+                  if (statusEl) statusEl.textContent = "Selected " + chip.textContent + ". Click Save Settings.";
+                });
+                if (chipsEl) chipsEl.appendChild(chip);
+              });
+            });
+          } catch (_) {
+            if (statusEl) statusEl.textContent = "Local detection failed.";
+          }
+        },
+        fetchModels: async function (btn) {
+          const box = btn.closest("[data-model-discovery]");
+          const form = btn.closest("form");
+          if (!box || !form) return;
+          const statusEl = box.querySelector("[data-discovery-status]");
+          const chipsEl = box.querySelector("[data-discovery-chips]");
+          const baseInput = form.querySelector('[data-config-field="openai_base_url"]');
+          const modelInput = form.querySelector('[data-config-field="openai_model"]');
+          const baseVal = baseInput ? baseInput.value.trim() : "";
+          if (statusEl) statusEl.textContent = "Fetching models...";
+          if (chipsEl) chipsEl.textContent = "";
+          try {
+            const qs = baseVal ? "?base_url=" + encodeURIComponent(baseVal) : "";
+            const res = await fetch("/tools/diagnostic-chat/models" + qs, { credentials: "same-origin" });
+            const data = await res.json();
+            if (statusEl) statusEl.textContent = data.note || "";
+            const models = Array.isArray(data.models) ? data.models : [];
+            models.slice(0, 24).forEach(function (m) {
+              const chip = document.createElement("button");
+              chip.type = "button";
+              chip.className = "plugin-model-chip mono";
+              chip.textContent = m;
+              chip.addEventListener("click", function () {
+                if (modelInput) modelInput.value = m;
+                if (statusEl) statusEl.textContent = "Selected " + m + ". Click Save Settings.";
+              });
+              if (chipsEl) chipsEl.appendChild(chip);
+            });
+          } catch (_) {
+            if (statusEl) statusEl.textContent = "Could not fetch models from endpoint.";
+          }
+        },
+      };
+
       document.addEventListener("DOMContentLoaded", function () {
         highlightActiveNav();
+        document.body.addEventListener("htmx:configRequest", function (ev) {
+          const method = (ev.detail.verb || "").toUpperCase();
+          if (method !== "GET" && method !== "HEAD") {
+            const xsrf = readXsrfToken();
+            if (xsrf) ev.detail.headers["X-XSRF-TOKEN"] = xsrf;
+          }
+        });
+        document.body.addEventListener("click", function (ev) {
+          const toggleBtn = ev.target && ev.target.closest ? ev.target.closest("[data-toggle-secret]") : null;
+          if (!toggleBtn) return;
+          const wrap = toggleBtn.parentElement;
+          const inp = wrap ? wrap.querySelector("[data-secret-input]") : null;
+          if (!inp) return;
+          const show = inp.type === "password";
+          inp.type = show ? "text" : "password";
+          toggleBtn.setAttribute("aria-pressed", show ? "true" : "false");
+          toggleBtn.setAttribute("aria-label", show ? "Hide API key" : "Show API key");
+        });
         document.body.addEventListener("htmx:afterSwap", function (ev) {
           if (ev.target && ev.target.id === "veda-nav-plugins") {
             highlightActiveNav();

@@ -1,0 +1,64 @@
+<div class="plugin-list-stage" data-plugins-list>
+  <div class="plugin-toolbar">
+    <div style="min-width:0;">
+      <div class="set-sec-title" style="margin:0;">Plugins</div>
+      <div class="set-sec-desc" style="margin:2px 0 0;">
+        Manage built-in tools, data packs, and WebAssembly plugins. Host memory limit: {{ host_wasm_max_mem_mb }} MiB.
+      </div>
+    </div>
+    <button
+      type="button"
+      class="plugin-install-toggle"
+      aria-expanded="false"
+      aria-controls="plugin-install-panel"
+      onclick="window.vedaPluginSettings.toggleInstall(this)"
+    >
+      + Install Plugin
+    </button>
+  </div>
+
+  <div id="plugin-install-panel" class="plugin-install-panel" hidden>
+    <div class="plugin-install-card">
+      <div class="set-row-title">Install Data Pack (.toml)</div>
+      <div class="set-row-desc">Upload a declarative TOML pack for vehicle build presets or manufacturer trouble codes. Zero executable code, validated by schema and optional SHA-256 checksum.</div>
+      <form method="post" action="/settings/plugins/install-pack" enctype="multipart/form-data" class="plugin-upload-form">
+        <input type="file" name="pack_file" accept=".toml,text/plain" required class="plugin-upload-input">
+        <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" class="plugin-upload-input">
+        <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;">Validate and Install</button>
+      </form>
+    </div>
+
+    <div class="plugin-install-card">
+      <div class="set-row-title">Install WebAssembly Plugin (.wasm)</div>
+      <div class="set-row-desc">Upload a compiled WebAssembly plugin with an embedded manifest or optional manifest file. Runs inside a fuel-capped sandbox.</div>
+      <form method="post" action="/settings/plugins/install-wasm" enctype="multipart/form-data" class="plugin-upload-form">
+        <input type="file" name="wasm_file" accept=".wasm,application/wasm" required class="plugin-upload-input">
+        <input type="file" name="manifest_file" accept=".toml,text/plain" title="Optional plugin.toml manifest" class="plugin-upload-input">
+        <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" class="plugin-upload-input">
+        <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;">Validate and Install</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="plugin-filter-bar">
+    <input
+      type="search"
+      class="plugin-search-input"
+      placeholder="Filter plugins by name or tier..."
+      aria-label="Filter plugins"
+      oninput="window.vedaPluginSettings.filterList(this)"
+    >
+    <div class="plugin-tier-pills" role="group" aria-label="Filter by plugin tier">
+      <button type="button" class="plugin-tier-pill is-active" data-tier="all" onclick="window.vedaPluginSettings.setTier(this)">All</button>
+      <button type="button" class="plugin-tier-pill" data-tier="built-in" onclick="window.vedaPluginSettings.setTier(this)">Built-in</button>
+      <button type="button" class="plugin-tier-pill" data-tier="data pack" onclick="window.vedaPluginSettings.setTier(this)">Data Pack</button>
+      <button type="button" class="plugin-tier-pill" data-tier="wasm" onclick="window.vedaPluginSettings.setTier(this)">WebAssembly</button>
+    </div>
+  </div>
+
+  <div class="plugin-rows-list">
+    {% for p in plugin_cards %}
+      {% include "veda::settings._plugin_row" %}
+    {% endfor %}
+  </div>
+</div>

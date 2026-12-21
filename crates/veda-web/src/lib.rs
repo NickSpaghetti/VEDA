@@ -92,6 +92,8 @@ fn web_routes(route: &mut Router) {
     );
     route.get(web::SETTINGS, settings::settings_index);
     route.post(web::SETTINGS, settings::settings_update);
+    route.get(web::SETTINGS_PLUGINS_LIST, plugins::plugin_list_fragment);
+    route.get(web::SETTINGS_PLUGIN_PANEL, plugins::plugin_config_panel);
     route.post(web::SETTINGS_PLUGIN_TOGGLE, plugins::plugin_toggle);
     route.post(web::SETTINGS_PLUGIN_SECRET, plugins::plugin_save_secret);
     route.post(web::SETTINGS_PLUGIN_CONFIG, plugins::plugin_save_config);

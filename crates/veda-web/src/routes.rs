@@ -26,6 +26,12 @@ pub mod views {
     pub const INSPECTOR_INDEX: &str = "veda::inspector.index";
     /// Application settings and opt-in plugins page.
     pub const SETTINGS_INDEX: &str = "veda::settings.index";
+    /// Unified filterable plugins list fragment for `/settings#sec-plugins`.
+    pub const SETTINGS_PLUGINS_LIST: &str = "veda::settings._plugins_list";
+    /// Single compact RuneLite-style plugin row fragment.
+    pub const SETTINGS_PLUGIN_ROW: &str = "veda::settings._plugin_row";
+    /// Single-source-of-truth focused plugin configuration partial shared by `/settings` and Right Tool Rail.
+    pub const SETTINGS_PLUGIN_CONFIG: &str = "veda::settings._plugin_config";
     /// Diagnostic sensor and pattern glossary guide page.
     pub const GUIDE_INDEX: &str = "veda::guide.index";
     /// Right tool rail dynamic buttons fragment.
@@ -152,6 +158,10 @@ pub mod web {
     pub const SESSION_INSPECTOR_SLICE: &str = "/sessions/{id}/inspector/slice";
     /// Application settings route.
     pub const SETTINGS: &str = "/settings";
+    /// HTMX fragment returning the filterable plugin list for `/settings#sec-plugins`.
+    pub const SETTINGS_PLUGINS_LIST: &str = "/settings/plugins/list";
+    /// HTMX fragment returning one plugin's unified configuration partial.
+    pub const SETTINGS_PLUGIN_PANEL: &str = "/settings/plugins/{plugin_id}/panel";
     /// Toggle a plugin's enabled state.
     pub const SETTINGS_PLUGIN_TOGGLE: &str = "/settings/plugins/{plugin_id}/toggle";
     /// Save or rotate an AEAD-encrypted plugin API key.
