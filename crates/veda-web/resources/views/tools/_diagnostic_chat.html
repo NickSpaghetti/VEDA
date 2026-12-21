@@ -1,0 +1,50 @@
+<div
+  class="tool-pane"
+  id="veda-global-chat"
+  data-page="{{ page }}"
+  data-session-id="{{ session_id }}"
+  data-vehicle-id="{{ vehicle_id }}"
+  data-archetype="{{ archetype }}"
+  data-selected-part="{{ selected_part }}"
+  style="display:flex;flex-direction:column;gap:0.65rem;flex:1;min-height:0;"
+>
+  <div class="tool-card" style="flex-shrink:0;">
+    <div class="tool-card-head">
+      <span class="tool-card-title" style="margin:0;">Active Page Context</span>
+      <span class="tool-badge mono" id="veda-chat-status">Ready</span>
+    </div>
+    <div class="mono" style="font-size:0.76rem;color:var(--accent);margin-top:0.25rem;" id="veda-chat-context-label">
+      {{ context_label }}
+    </div>
+    <p class="tool-card-body" style="margin-top:0.4rem;">
+      Configure an OpenAI-compatible endpoint in
+      <button type="button" onclick="window.vedaShell.toggleDrawerSettings()" style="border:0;background:transparent;padding:0;color:var(--accent);text-decoration:underline;cursor:pointer;font:inherit;">Plugin Settings</button>
+      (or local Ollama on <span class="mono">127.0.0.1:11434/v1</span>), or steer via <span class="mono">veda mcp</span>.
+    </p>
+  </div>
+
+  <div
+    id="veda-chat-feed"
+    aria-live="polite"
+    style="display:flex;flex-direction:column;gap:0.5rem;flex:1 1 auto;min-height:0;overflow-y:auto;"
+  ></div>
+
+  <form
+    id="veda-chat-form"
+    autocomplete="off"
+    style="display:flex;gap:0.4rem;align-items:center;flex-shrink:0;margin-top:auto;padding-top:0.25rem;"
+    onsubmit="return window.vedaShell.submitDiagnosticChat(event, this)"
+  >
+    <input
+      type="text"
+      id="veda-chat-input"
+      class="tool-input"
+      style="flex:1;"
+      placeholder="Ask about this page, session, or engine..."
+      aria-label="Message diagnostic agent"
+    >
+    <button type="submit" class="btn" id="veda-chat-send-btn" style="padding:0.45rem 0.75rem;font-size:0.78rem;">
+      Send
+    </button>
+  </form>
+</div>

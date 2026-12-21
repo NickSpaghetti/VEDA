@@ -10,6 +10,7 @@
 
 pub mod blobs;
 pub mod charts;
+pub mod chat;
 pub mod handlers;
 pub mod inspector;
 pub mod locator;
@@ -45,6 +46,7 @@ fn web_routes(route: &mut Router) {
     route.get(web::API_LOCATOR_PLAN, locator::api_locator_plan);
     route.get(web::API_LOCATOR_SCHEMATICS, locator::api_locator_schematics);
     route.get(web::API_LOCATOR_SCHEMATIC, locator::api_locator_schematic);
+    route.get(web::API_LOCATOR_EVENTS, locator::api_locator_events);
     route.get(web::FAVICON_SVG, handlers::asset_favicon_svg);
     route.get(web::FAVICON_PNG, handlers::asset_favicon_png);
     route.get(web::HOME, handlers::home);
@@ -68,19 +70,7 @@ fn web_routes(route: &mut Router) {
     route.get(web::GUIDES, handlers::guide_index);
     route.get(web::GUIDE, handlers::guide_index);
     route.get(web::GUIDE_SENSOR, handlers::guide_sensor);
-    route.get(web::TOOLS_RAIL, plugins::tools_rail_fragment);
-    route.get(web::TOOLS_NAV_PLUGINS, plugins::tools_nav_plugins_fragment);
-    route.get(web::PLUGIN_PANEL_SHOW, plugins::plugin_panel_show);
-    route.post(web::PLUGIN_PANEL_ACTION, plugins::plugin_panel_action);
-    route.get(web::PLUGIN_PAGE_SHOW, plugins::plugin_page_show);
-    route.post(web::PLUGIN_PAGE_ACTION, plugins::plugin_page_action);
-    route.get(web::TOOLS_DTC_LOOKUP, handlers::tools_dtc_lookup);
-    route.get(web::TOOLS_CALCULATORS, handlers::tools_calculators);
-    route.get(
-        web::TOOLS_ENGINE_LOCATOR_PANEL,
-        locator::tools_engine_locator_panel,
-    );
-    route.get(web::TOOLS_QUICK_JUMP, handlers::tools_quick_jump);
+    plugin_and_tool_routes(route);
     route.get(web::SESSION_EXPORT, handlers::sessions_export);
     route.get(web::REPORT_SHOW, handlers::reports_show);
     route.get(web::REPORT_SIDEBAR, handlers::reports_sidebar);
@@ -102,8 +92,11 @@ fn web_routes(route: &mut Router) {
     );
     route.get(web::SETTINGS, settings::settings_index);
     route.post(web::SETTINGS, settings::settings_update);
+    route.get(web::SETTINGS_PLUGINS_LIST, plugins::plugin_list_fragment);
+    route.get(web::SETTINGS_PLUGIN_PANEL, plugins::plugin_config_panel);
     route.post(web::SETTINGS_PLUGIN_TOGGLE, plugins::plugin_toggle);
     route.post(web::SETTINGS_PLUGIN_SECRET, plugins::plugin_save_secret);
+    route.post(web::SETTINGS_PLUGIN_CONFIG, plugins::plugin_save_config);
     route.post(
         web::SETTINGS_PLUGIN_SECRET_CLEAR,
         plugins::plugin_clear_secret,
@@ -119,6 +112,39 @@ fn web_routes(route: &mut Router) {
     route.post(web::SETTINGS_PLUGIN_UNINSTALL, plugins::plugin_uninstall);
 }
 
+fn plugin_and_tool_routes(route: &mut Router) {
+    use routes::web;
+    route.get(web::TOOLS_RAIL, plugins::tools_rail_fragment);
+    route.get(web::TOOLS_NAV_PLUGINS, plugins::tools_nav_plugins_fragment);
+    route.get(web::PLUGIN_PANEL_SHOW, plugins::plugin_panel_show);
+    route.post(web::PLUGIN_PANEL_ACTION, plugins::plugin_panel_action);
+    route.get(web::PLUGIN_PAGE_SHOW, plugins::plugin_page_show);
+    route.post(web::PLUGIN_PAGE_ACTION, plugins::plugin_page_action);
+    route.get(web::TOOLS_DTC_LOOKUP, handlers::tools_dtc_lookup);
+    route.get(web::TOOLS_CALCULATORS, handlers::tools_calculators);
+    route.get(
+        web::TOOLS_ENGINE_LOCATOR_PANEL,
+        locator::tools_engine_locator_panel,
+    );
+    route.get(
+        web::TOOLS_DIAGNOSTIC_CHAT,
+        chat::tools_diagnostic_chat_panel,
+    );
+    route.post(
+        web::TOOLS_DIAGNOSTIC_CHAT_SEND,
+        chat::tools_diagnostic_chat_send,
+    );
+    route.get(
+        web::TOOLS_DIAGNOSTIC_CHAT_MODELS,
+        chat::tools_diagnostic_chat_models,
+    );
+    route.get(
+        web::TOOLS_DIAGNOSTIC_CHAT_DETECT_LOCAL,
+        chat::tools_diagnostic_chat_detect_local,
+    );
+    route.get(web::TOOLS_QUICK_JUMP, handlers::tools_quick_jump);
+}
+
 fn data_api_routes(route: &mut Router) {
     use routes::api_v1;
     route.get(api_v1::HEALTH_MOUNT, handlers::api_v1_health);
@@ -132,6 +158,10 @@ fn data_api_routes(route: &mut Router) {
         handlers::api_v1_sessions_analysis,
     );
     route.get(api_v1::SESSION_EXPORT_MOUNT, handlers::sessions_export);
+    route.post(
+        api_v1::LOCATOR_DIRECTIVES_MOUNT,
+        locator::api_locator_directives,
+    );
 }
 
 /// Builds the configured VEDA Laravel Rust [`ApplicationBuilder`].

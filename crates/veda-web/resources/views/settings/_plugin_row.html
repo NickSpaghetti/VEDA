@@ -1,0 +1,49 @@
+<div
+  class="plugin-row"
+  data-plugin-row
+  data-plugin-tier="{{ p.tier_label | lower }}"
+  data-plugin-search="{{ (p.name ~ ' ' ~ p.plugin_id ~ ' ' ~ p.tier_label ~ ' ' ~ p.description) | lower }}"
+>
+  <div class="plugin-row-main">
+    <div class="plugin-row-head">
+      <span class="plugin-row-name">{{ p.name }}</span>
+      <span class="set-badge">{{ p.tier_label }}</span>
+      {% if p.env_enabled_override %}
+      <span class="set-badge">Environment Override</span>
+      {% elif p.requires_api_key and not p.saved_key_hint %}
+      <span class="set-badge plugin-badge-signal">Key Required</span>
+      {% elif p.saved_key_hint %}
+      <span class="set-badge">Key Saved</span>
+      {% endif %}
+    </div>
+    <div class="plugin-row-desc">{{ p.description }}</div>
+  </div>
+
+  <div class="plugin-row-actions">
+    <button
+      type="button"
+      class="veda-icon-btn"
+      title="Configure {{ p.name }}"
+      aria-label="Configure {{ p.name }}"
+      hx-get="/settings/plugins/{{ p.plugin_id }}/panel?surface=settings"
+      hx-target="#plugins-stage"
+      hx-swap="innerHTML"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>
+
+    <button
+      type="button"
+      role="switch"
+      class="plugin-switch{% if p.enabled %} is-on{% endif %}"
+      aria-checked="{% if p.enabled %}true{% else %}false{% endif %}"
+      aria-label="Toggle {{ p.name }}"
+      {% if p.env_enabled_override %}disabled title="Controlled by environment variable"{% elif p.requires_api_key and not p.saved_key_hint and not p.enabled %}disabled title="Save an API key before enabling"{% endif %}
+      hx-post="/settings/plugins/{{ p.plugin_id }}/toggle?surface=list"
+      hx-target="closest [data-plugin-row]"
+      hx-swap="outerHTML"
+    >
+      <span class="plugin-switch-thumb"></span>
+    </button>
+  </div>
+</div>

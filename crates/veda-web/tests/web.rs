@@ -822,9 +822,8 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
     app.get(web::SETTINGS)
         .await
         .assert_ok()
-        .assert_see("Plugins Dashboard")
-        .assert_see("Zero-Key")
-        .assert_see("API Key Required");
+        .assert_see("Plugins")
+        .assert_see("Key Required");
 
     app.post("/settings/plugins/auto-dev-vin/toggle")
         .await
@@ -836,8 +835,12 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
         .await
         .assert_redirect();
 
-    let html = app.get(web::SETTINGS).await.assert_ok().text();
-    assert!(html.contains("Key Saved (••••9988)"));
+    let html = app
+        .get("/settings/plugins/auto-dev-vin/panel?surface=settings")
+        .await
+        .assert_ok()
+        .text();
+    assert!(html.contains("••••9988"));
     assert!(
         !html.contains(secret),
         "plaintext API key must never appear in rendered HTML"
@@ -862,7 +865,7 @@ async fn settings_plugins_dashboard_encrypts_api_keys_at_rest_and_gates_enable(
     app.get(web::SETTINGS)
         .await
         .assert_ok()
-        .assert_see("API Key Required");
+        .assert_see("Key Required");
 
     Ok(())
 }
@@ -932,7 +935,11 @@ summary_technical = "Inspect EVAP purge solenoid."
     app.get(web::SETTINGS)
         .await
         .assert_ok()
-        .assert_see("Community Turbo GDI Pack")
+        .assert_see("Community Turbo GDI Pack");
+
+    app.get("/settings/plugins/community-gdi-pack/panel?surface=settings")
+        .await
+        .assert_ok()
         .assert_see("Vehicle specs: 1")
         .assert_see("OEM codes: 1");
 
@@ -1271,6 +1278,142 @@ async fn builtin_engine_locator_plugin_toggle_workbench_and_session_rail_flow(
         .assert_ok()
         .assert_see("Open 3D Workbench")
         .assert_see("Locate in 3D");
+
+    Ok(())
+}
+
+#[laravel::test(app = test_app)]
+async fn builtin_engine_locator_directives_and_chat_guardrails(
+    app: Application,
+) -> laravel::Result<()> {
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "directives": [{ "op": "focus_node", "node_id": "intake-boot" }]
+        }))
+        .await
+        .assert_status(403);
+
+    app.post("/settings/plugins/engine-locator/toggle")
+        .await
+        .assert_redirect();
+
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "archetype": "inline4-na",
+            "directives": [
+                { "op": "focus_node", "node_id": "intake-boot", "zoom": 1.4 }
+            ],
+            "note": "Focused intake boot"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("\"accepted\":true");
+
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "archetype": "inline4-na",
+            "directives": [
+                { "op": "focus_node", "node_id": "flux-capacitor", "zoom": 1.4 }
+            ]
+        }))
+        .await
+        .assert_status(422);
+
+    app.get(web::TOOLS_DIAGNOSTIC_CHAT).await.assert_status(403);
+
+    app.post("/settings/plugins/diagnostic-chat/toggle")
+        .await
+        .assert_redirect();
+
+    app.get(web::TOOLS_RAIL)
+        .await
+        .assert_ok()
+        .assert_see("Diagnostic Agent")
+        .assert_see("/tools/diagnostic-chat")
+        .assert_see("data-plugin-id=\"diagnostic-chat\"")
+        .assert_see("data-plugin-configurable=\"true\"");
+
+    app.get("/tools/diagnostic-chat?page=engine-locator&archetype=inline4-turbo")
+        .await
+        .assert_ok()
+        .assert_see("Engine Locator: Inline-4 Turbo GDI Reference")
+        .assert_see("toggleDrawerSettings()");
+
+    app.post(web::TOOLS_DIAGNOSTIC_CHAT_SEND)
+        .json(serde_json::json!({
+            "page": "engine-locator",
+            "archetype": "inline4-na",
+            "message": "Where should I check first?",
+            "register": "plain"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("verified_badges")
+        .assert_see("focus_node")
+        .assert_see("unconfigured");
+
+    Ok(())
+}
+
+#[laravel::test(app = test_app)]
+async fn unified_runelite_plugin_settings_and_model_discovery(
+    app: Application,
+) -> laravel::Result<()> {
+    app.post("/settings/plugins/diagnostic-chat/toggle")
+        .await
+        .assert_redirect();
+
+    app.post("/settings/plugins/diagnostic-chat/config")
+        .form([
+            ("openai_base_url", "http://127.0.0.1:11434/v1"),
+            ("openai_model", "qwen2.5:7b"),
+        ])
+        .await
+        .assert_redirect();
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("+ Install Plugin")
+        .assert_see("/settings/plugins/diagnostic-chat/panel?surface=settings");
+
+    app.get("/settings/plugins/diagnostic-chat/panel?surface=settings")
+        .await
+        .assert_ok()
+        .assert_see("Back to Plugins")
+        .assert_see("http://127.0.0.1:11434/v1")
+        .assert_see("qwen2.5:7b")
+        .assert_see("Detect Local")
+        .assert_see("Fetch Models");
+
+    app.get("/settings/plugins/diagnostic-chat/panel?surface=drawer")
+        .await
+        .assert_ok()
+        .assert_see("Open All Plugins in Settings")
+        .assert_see("http://127.0.0.1:11434/v1")
+        .assert_see("qwen2.5:7b");
+
+    app.post(web::TOOLS_DIAGNOSTIC_CHAT_SEND)
+        .json(serde_json::json!({
+            "page": "engine-locator",
+            "archetype": "inline4-na",
+            "message": "Where should I check first?",
+            "register": "plain"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("fallback_deterministic");
+
+    app.get("/tools/diagnostic-chat/models?base_url=http://127.0.0.1:11434/v1")
+        .await
+        .assert_ok()
+        .assert_see("http://127.0.0.1:11434/v1")
+        .assert_see("models");
+
+    app.get(web::TOOLS_DIAGNOSTIC_CHAT_DETECT_LOCAL)
+        .await
+        .assert_ok()
+        .assert_see("harnesses");
 
     Ok(())
 }

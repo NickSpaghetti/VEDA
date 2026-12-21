@@ -10,8 +10,11 @@ import {
     DEFAULT_FAULT_KEY,
     DEFAULT_SCHEMATIC_SLUG,
     DEFAULT_VISIBLE_LAYERS,
+    DIRECTIVE_OPS,
     ISLAND_TABS,
     LAYER_IDS,
+    LAYER_LABELS,
+    LAYER_NAME_TO_ID,
     PROJECTIONS,
     REGISTERS,
     THEMES,
@@ -34,12 +37,15 @@ import {
  * @typedef {import("../../models/locator-models.js").SvgWireVisual} SvgWireVisual
  * @typedef {import("../../models/locator-models.js").ScopeWaveformResult} ScopeWaveformResult
  * @typedef {import("../../models/locator-models.js").FrameSyncState} FrameSyncState
+ * @typedef {import("../../models/locator-models.js").LocatorDirective} LocatorDirective
+ * @typedef {import("../../models/locator-models.js").DirectiveBatchEvent} DirectiveBatchEvent
  * @typedef {import("../../models/locator-models.js").WorkbenchState} WorkbenchState
  * @typedef {import("../../models/locator-models.js").ViewMode} ViewMode
  * @typedef {import("../../models/locator-models.js").LanguageRegister} LanguageRegister
  * @typedef {import("../../models/locator-models.js").IslandTab} IslandTab
  * @typedef {import("../../models/locator-models.js").ThemeMode} ThemeMode
  * @typedef {import("../../brokers/locator-api-broker.js").LocatorApiBroker} LocatorApiBroker
+ * @typedef {import("../../brokers/realtime-stream-broker.js").RealtimeStreamBroker} RealtimeStreamBroker
  * @typedef {import("../../brokers/scene-broker.js").SceneBroker} SceneBroker
  * @typedef {import("../../brokers/schematic-dom-broker.js").SchematicDomBroker} SchematicDomBroker
  * @typedef {import("../foundations/camera-focus-service.js").CameraFocusService} CameraFocusService
@@ -59,6 +65,7 @@ export class LocatorOrchestrationService {
      * @param {LocatorApiBroker} apiBroker
      * @param {SceneBroker} sceneBroker
      * @param {SchematicDomBroker} schematicBroker
+     * @param {RealtimeStreamBroker} realtimeBroker
      * @param {CameraFocusService} cameraFocusService
      * @param {SmokeTestService} smokeTestService
      * @param {FaultSimService} faultSimService
@@ -68,6 +75,7 @@ export class LocatorOrchestrationService {
         apiBroker,
         sceneBroker,
         schematicBroker,
+        realtimeBroker,
         cameraFocusService,
         smokeTestService,
         faultSimService,
@@ -79,6 +87,8 @@ export class LocatorOrchestrationService {
         this.sceneBroker = sceneBroker;
         /** @type {SchematicDomBroker} */
         this.schematicBroker = schematicBroker;
+        /** @type {RealtimeStreamBroker} */
+        this.realtimeBroker = realtimeBroker;
         /** @type {CameraFocusService} */
         this.cameraFocusService = cameraFocusService;
         /** @type {SmokeTestService} */
@@ -129,11 +139,14 @@ export class LocatorOrchestrationService {
             activeSchematic: DEFAULT_SCHEMATIC_SLUG,
             activeFault: DEFAULT_FAULT_KEY,
             activeTab: ISLAND_TABS.PROBE,
+            agentControlling: false,
+            agentNote: "",
             loading: false,
             error: null,
         };
 
         this.sceneBroker.onPartSelect = (partId) => this.selectPart(partId, false);
+        this.sceneBroker.onUserInteract = () => this.takeManualControl();
         this.schematicBroker.bindWireClicks((wireId) => this.selectWire(wireId));
     }
 
@@ -227,6 +240,11 @@ export class LocatorOrchestrationService {
      */
     async initialize(sessionId, archetypeSlug, initialFocus = "") {
         this.state.sessionId = sessionId || "";
+        if (this.realtimeBroker) {
+            this.realtimeBroker.connect(this.state.sessionId, (batch) => {
+                this.applyDirectiveBatch(batch);
+            });
+        }
         const slug = archetypeSlug || DEFAULT_ARCHETYPE_SLUG;
         const [catalog] = await Promise.all([
             this.apiBroker.fetchSchematicCatalog().catch(() => []),
@@ -839,6 +857,173 @@ export class LocatorOrchestrationService {
      */
     getActiveSmokeProfile() {
         return this.smokeTestService.resolveProfile(this.sceneSpec, this.state.smokeMode);
+    }
+
+    /**
+     * Resolves a numeric layer ID from either a numeric ID or snake-case layer name.
+     *
+     * @param {string | number | undefined} rawLayer
+     * @returns {number | null}
+     */
+    resolveLayerId(rawLayer) {
+        if (typeof rawLayer === "number" && Number.isInteger(rawLayer)) {
+            return Object.hasOwn(LAYER_LABELS, rawLayer) ? rawLayer : null;
+        }
+        if (typeof rawLayer === "string") {
+            const key = rawLayer.trim().toLowerCase();
+            if (Object.hasOwn(LAYER_NAME_TO_ID, key)) {
+                return LAYER_NAME_TO_ID[key];
+            }
+            const parsed = Number.parseInt(key, 10);
+            if (Number.isInteger(parsed) && Object.hasOwn(LAYER_LABELS, parsed)) {
+                return parsed;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Applies a single validated `LocatorDirective` to the 3D and 2D workbench.
+     *
+     * @param {LocatorDirective} directive
+     * @returns {void}
+     */
+    applyDirective(directive) {
+        if (!directive || typeof directive !== "object") {
+            return;
+        }
+        switch (directive.op) {
+            case DIRECTIVE_OPS.FOCUS_NODE: {
+                if (typeof directive.node_id === "string" && directive.node_id.trim().length > 0) {
+                    this.selectPart(directive.node_id.trim(), true);
+                }
+                if (typeof directive.zoom === "number" && Number.isFinite(directive.zoom)) {
+                    this.sceneBroker.setTargetZoom(directive.zoom);
+                }
+                break;
+            }
+            case DIRECTIVE_OPS.HIGHLIGHT_NETS: {
+                if (Array.isArray(directive.net_ids) && directive.net_ids.length > 0) {
+                    const firstNet = String(directive.net_ids[0] || "").trim();
+                    if (firstNet) {
+                        this.state.layers.add(WIRING_LAYER_ID);
+                        this.selectWire(firstNet);
+                    }
+                }
+                break;
+            }
+            case DIRECTIVE_OPS.SET_LAYER: {
+                const layerId = this.resolveLayerId(directive.layer);
+                if (layerId !== null) {
+                    if (typeof directive.visible === "boolean") {
+                        if (directive.visible) {
+                            this.state.layers.add(layerId);
+                        } else {
+                            this.state.layers.delete(layerId);
+                        }
+                        this.emit();
+                    } else {
+                        this.toggleLayer(layerId);
+                    }
+                }
+                break;
+            }
+            case DIRECTIVE_OPS.START_SMOKE_TEST: {
+                if (typeof directive.mode === "string" && directive.mode.trim().length > 0) {
+                    this.setSmokeMode(directive.mode.trim());
+                } else {
+                    this.toggleSmokeTest(true);
+                }
+                break;
+            }
+            default: {
+                break;
+            }
+        }
+    }
+
+    /**
+     * Applies a batch of validated agent directives and marks the view as agent-controlled.
+     *
+     * @param {DirectiveBatchEvent} batch
+     * @returns {void}
+     */
+    applyDirectiveBatch(batch) {
+        if (!batch || typeof batch !== "object") {
+            return;
+        }
+        this.state.agentControlling = true;
+        this.state.agentNote =
+            typeof batch.note === "string" && batch.note.trim().length > 0
+                ? batch.note.trim()
+                : "Agent updated view";
+
+        if (Array.isArray(batch.directives)) {
+            for (const directive of batch.directives) {
+                this.applyDirective(directive);
+            }
+        }
+        this.emit();
+    }
+
+    /**
+     * Returns manual camera control to the user and hides the agent control pill.
+     *
+     * @returns {void}
+     */
+    takeManualControl() {
+        if (!this.state.agentControlling) {
+            return;
+        }
+        this.state.agentControlling = false;
+        this.state.agentNote = "";
+        this.emit();
+    }
+
+    /**
+     * Formats a concise action-chip label for a validated `LocatorDirective`.
+     *
+     * @param {LocatorDirective} directive
+     * @returns {string}
+     */
+    formatDirectiveLabel(directive) {
+        if (!directive || typeof directive !== "object") {
+            return "Apply Action";
+        }
+        const isTech = this.state.register === REGISTERS.TECH;
+        switch (directive.op) {
+            case DIRECTIVE_OPS.FOCUS_NODE: {
+                const nodeId = directive.node_id || "";
+                const node = this.nodesById.get(nodeId);
+                if (node) {
+                    const name = isTech
+                        ? node.label_technical || node.label_plain
+                        : node.label_plain || node.label_technical;
+                    return `Focus: ${name}`;
+                }
+                return `Focus: ${nodeId}`;
+            }
+            case DIRECTIVE_OPS.HIGHLIGHT_NETS: {
+                const firstNet =
+                    Array.isArray(directive.net_ids) && directive.net_ids.length > 0
+                        ? directive.net_ids[0]
+                        : "";
+                return `Highlight: ${this.getWireLabel(firstNet) || firstNet}`;
+            }
+            case DIRECTIVE_OPS.SET_LAYER: {
+                const layerId = this.resolveLayerId(directive.layer);
+                const label = layerId !== null ? LAYER_LABELS[layerId] : String(directive.layer);
+                const stateLabel = directive.visible === false ? "Off" : "On";
+                return `Layer: ${label} (${stateLabel})`;
+            }
+            case DIRECTIVE_OPS.START_SMOKE_TEST: {
+                const mode = directive.mode || "intake";
+                return `Smoke Test: ${mode}`;
+            }
+            default: {
+                return "Apply Action";
+            }
+        }
     }
 
     /**

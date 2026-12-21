@@ -6,6 +6,11 @@
 //! modular ES-module frontend assets, the compact zero-WebGL session drawer,
 //! and the full-page matte Floating Islands workbench.
 
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::Json;
+use axum::response::sse::{Event, KeepAlive, Sse};
 use laravel::axum::extract::{Path as RoutePath, Query};
 use laravel::axum::http::{HeaderValue, header};
 use laravel::http::{IntoResponse, Response, StatusCode};
@@ -14,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use veda_core::dtc::parse_dtc;
 use veda_core::health::evaluate_first_look_health;
 use veda_core::locator::{
-    EngineArchetype, FaultModelSpec, PinoutRowSpec, RankedLocatorPlan, archetype_scene_spec,
-    infer_archetype, rank_suspects,
+    EngineArchetype, FaultModelSpec, LocatorDirective, PinoutRowSpec, RankedLocatorPlan,
+    archetype_scene_spec, infer_archetype, rank_suspects, validate_directive,
 };
 use veda_core::schematics::{
     SchematicDiagram, find_schematic, render_svg, schematic_for_node, schematic_summaries,
@@ -23,6 +28,9 @@ use veda_core::schematics::{
 
 use crate::handlers::load_session_and_analysis;
 use crate::plugins::is_plugin_enabled;
+use crate::realtime::{
+    LocatorDirectiveEvent, publish_locator_directives, subscribe_locator_directives,
+};
 use crate::routes::views;
 
 const THREE_JS_GZ: &[u8] = include_bytes!("../resources/assets/vendor/three.module.min.js.gz");
@@ -30,6 +38,8 @@ const THREE_JS_GZ: &[u8] = include_bytes!("../resources/assets/vendor/three.modu
 const MOD_MODELS: &str = include_str!("../resources/assets/locator/models/locator-models.js");
 const MOD_API_BROKER: &str =
     include_str!("../resources/assets/locator/brokers/locator-api-broker.js");
+const MOD_REALTIME_BROKER: &str =
+    include_str!("../resources/assets/locator/brokers/realtime-stream-broker.js");
 const MOD_SCENE_BROKER: &str = include_str!("../resources/assets/locator/brokers/scene-broker.js");
 const MOD_SCHEMATIC_BROKER: &str =
     include_str!("../resources/assets/locator/brokers/schematic-dom-broker.js");
@@ -215,6 +225,7 @@ pub async fn asset_locator_module(
     let content = match normalized {
         "models/locator-models.js" => Some(MOD_MODELS),
         "brokers/locator-api-broker.js" => Some(MOD_API_BROKER),
+        "brokers/realtime-stream-broker.js" => Some(MOD_REALTIME_BROKER),
         "brokers/scene-broker.js" => Some(MOD_SCENE_BROKER),
         "brokers/schematic-dom-broker.js" => Some(MOD_SCHEMATIC_BROKER),
         "services/foundations/camera-focus-service.js" => Some(MOD_CAMERA_SVC),
@@ -423,4 +434,142 @@ pub async fn tools_engine_locator_panel(
         },
     )
     .into_response())
+}
+
+/// Incoming validated directive batch payload for `POST /api/v1/plugins/engine-locator/directives`.
+#[derive(Debug, Deserialize)]
+pub struct LocatorDirectivesInput {
+    /// Optional target session public ID.
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Optional archetype slug used for validation.
+    #[serde(default)]
+    pub archetype: Option<String>,
+    /// Ordered list of UI directives to validate and broadcast.
+    pub directives: Vec<LocatorDirective>,
+    /// Optional short agent note shown in the workbench pill.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Optional origin label such as `mcp` or `chat`.
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+/// Streams live validated locator directives to connected browser clients over SSE.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state fails.
+pub async fn api_locator_events(
+    Query(query): Query<LocatorPanelQuery>,
+) -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+        *resp.status_mut() = laravel::axum::http::StatusCode::FORBIDDEN;
+        let _ = resp.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=utf-8"),
+        );
+        return Ok(resp);
+    }
+
+    let filter_session = query
+        .session
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty());
+    let mut rx = subscribe_locator_directives();
+
+    let stream = async_stream::stream! {
+        while let Ok(evt) = rx.recv().await {
+            let matches = match (&filter_session, &evt.session_id) {
+                (Some(wanted), Some(target)) => wanted == target,
+                (_, None) | (None, Some(_)) => true,
+            };
+            if !matches {
+                continue;
+            }
+            if let Ok(payload) = serde_json::to_string(&evt) {
+                yield Ok::<Event, Infallible>(Event::default().event("directive").data(payload));
+            }
+        }
+    };
+
+    let sse = Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(15))
+            .text("keep-alive"),
+    );
+    Ok(axum::response::IntoResponse::into_response(sse))
+}
+
+/// Validates and broadcasts a batch of [`LocatorDirective`] commands to SSE clients.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if checking plugin state fails.
+pub async fn api_locator_directives(
+    Json(input): Json<LocatorDirectivesInput>,
+) -> laravel::Result<laravel::axum::response::Response> {
+    if !is_plugin_enabled("engine-locator").await? {
+        return Ok(json_response(
+            laravel::axum::http::StatusCode::FORBIDDEN,
+            r#"{"error":"engine-locator plugin is disabled"}"#,
+        ));
+    }
+    if input.directives.is_empty() {
+        return Ok(json_response(
+            laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"error":"directives array must not be empty"}"#,
+        ));
+    }
+
+    let archetype = input
+        .archetype
+        .as_deref()
+        .map_or(EngineArchetype::Inline4Na, EngineArchetype::from_slug);
+    let plan = rank_suspects(archetype, None, &[], &[]);
+    for d in &input.directives {
+        if let Err(err) = validate_directive(d, &plan) {
+            let body = serde_json::json!({ "error": err }).to_string();
+            return Ok(json_response(
+                laravel::axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+                &body,
+            ));
+        }
+    }
+
+    let directive_count = input.directives.len();
+    let delivered_count = publish_locator_directives(LocatorDirectiveEvent {
+        session_id: input
+            .session_id
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()),
+        directives: input.directives,
+        note: input.note,
+        source: input.source.unwrap_or_else(|| "mcp".to_owned()),
+    });
+
+    let body = serde_json::json!({
+        "accepted": true,
+        "directive_count": directive_count,
+        "delivered_count": delivered_count
+    })
+    .to_string();
+    Ok(json_response(laravel::axum::http::StatusCode::OK, &body))
+}
+
+fn json_response(
+    status: laravel::axum::http::StatusCode,
+    body: &str,
+) -> laravel::axum::response::Response {
+    let mut resp =
+        laravel::axum::response::Response::new(laravel::axum::body::Body::from(body.to_owned()));
+    *resp.status_mut() = status;
+    let _ = resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    resp
 }

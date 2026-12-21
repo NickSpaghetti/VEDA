@@ -1,0 +1,214 @@
+<div class="plugin-cfg-root" data-plugin-config-root data-surface="{{ surface }}" data-plugin-id="{{ p.plugin_id }}">
+  {% if surface == "settings" %}
+  <div class="plugin-cfg-topbar">
+    <button
+      type="button"
+      class="plugin-back-btn"
+      hx-get="/settings/plugins/list"
+      hx-target="#plugins-stage"
+      hx-swap="innerHTML"
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+      <span>Back to Plugins</span>
+    </button>
+
+    <div class="plugin-cfg-toggle-wrap">
+      <span class="muted" style="font-size:0.76rem;">{% if p.enabled %}Enabled{% else %}Disabled{% endif %}</span>
+      <button
+        type="button"
+        role="switch"
+        class="plugin-switch{% if p.enabled %} is-on{% endif %}"
+        aria-checked="{% if p.enabled %}true{% else %}false{% endif %}"
+        aria-label="Toggle {{ p.name }}"
+        {% if p.env_enabled_override %}disabled title="Controlled by environment variable"{% elif p.requires_api_key and not p.saved_key_hint and not p.enabled %}disabled title="Save an API key before enabling"{% endif %}
+        hx-post="/settings/plugins/{{ p.plugin_id }}/toggle?surface={{ surface }}"
+        hx-target="closest [data-plugin-config-root]"
+        hx-swap="outerHTML"
+      >
+        <span class="plugin-switch-thumb"></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="plugin-cfg-title-block">
+    <div class="plugin-row-head">
+      <span style="font-size:0.98rem;font-weight:700;">{{ p.name }}</span>
+      <span class="set-badge">{{ p.tier_label }}</span>
+      <span class="set-badge mono">v{{ p.version }}</span>
+      {% if p.env_enabled_override %}
+      <span class="set-badge">Environment Override</span>
+      {% endif %}
+    </div>
+    <p class="set-row-desc" style="margin:4px 0 0;">{{ p.description }}</p>
+  </div>
+  {% endif %}
+
+  {% if flash_message %}
+  <div class="plugin-flash plugin-flash-ok" role="status">{{ flash_message }}</div>
+  {% endif %}
+  {% if flash_error %}
+  <div class="plugin-flash plugin-flash-err" role="alert">{{ flash_error }}</div>
+  {% endif %}
+
+  {% if p.config_fields | length > 0 %}
+  <div class="plugin-cfg-card">
+    <div class="plugin-cfg-card-title">Plugin Settings</div>
+    <form
+      method="post"
+      action="/settings/plugins/{{ p.plugin_id }}/config"
+      hx-post="/settings/plugins/{{ p.plugin_id }}/config"
+      hx-target="closest [data-plugin-config-root]"
+      hx-swap="outerHTML"
+      class="plugin-cfg-form"
+    >
+      <input type="hidden" name="surface" value="{{ surface }}">
+      {% for cf in p.config_fields %}
+      <div class="plugin-cfg-field">
+        <label for="cfg-{{ surface }}-{{ p.plugin_id }}-{{ cf.key }}" class="plugin-cfg-label">
+          <span>{{ cf.label }}</span>
+          {% if cf.from_env %}
+          <span class="set-badge mono">.env</span>
+          {% endif %}
+        </label>
+        <input
+          id="cfg-{{ surface }}-{{ p.plugin_id }}-{{ cf.key }}"
+          type="text"
+          name="{{ cf.key }}"
+          value="{{ cf.value }}"
+          placeholder="{{ cf.placeholder }}"
+          data-config-field="{{ cf.key }}"
+          class="plugin-cfg-input"
+        >
+      </div>
+      {% endfor %}
+
+      {% if p.plugin_id == "diagnostic-chat" %}
+      <div class="plugin-discovery-box" data-model-discovery>
+        <div class="plugin-discovery-actions">
+          <button
+            type="button"
+            class="plugin-sub-btn"
+            onclick="window.vedaPluginSettings.detectLocal(this)"
+          >
+            Detect Local
+          </button>
+          <button
+            type="button"
+            class="plugin-sub-btn"
+            onclick="window.vedaPluginSettings.fetchModels(this)"
+          >
+            Fetch Models
+          </button>
+          <span class="plugin-discovery-status muted" data-discovery-status></span>
+        </div>
+        <div class="plugin-discovery-chips" data-discovery-chips></div>
+      </div>
+      {% endif %}
+
+      <div class="plugin-cfg-actions">
+        <button type="submit" class="btn" style="padding:0.42rem 0.9rem;font-size:0.8rem;">Save Settings</button>
+      </div>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if p.secret_key_name %}
+  <div class="plugin-cfg-card">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+      <div class="plugin-cfg-card-title" style="margin:0;">{{ p.secret_label }}</div>
+      {% if p.saved_key_hint and not p.key_from_env %}
+      <form
+        method="post"
+        action="/settings/plugins/{{ p.plugin_id }}/secret/clear"
+        hx-post="/settings/plugins/{{ p.plugin_id }}/secret/clear"
+        hx-target="closest [data-plugin-config-root]"
+        hx-swap="outerHTML"
+        style="margin:0;"
+      >
+        <input type="hidden" name="config_key" value="{{ p.secret_key_name }}">
+        <input type="hidden" name="surface" value="{{ surface }}">
+        <button type="submit" class="plugin-sub-btn">Clear Key</button>
+      </form>
+      {% endif %}
+    </div>
+    {% if p.saved_key_hint %}
+    <div class="plugin-cfg-hint">
+      <span class="mono">{{ p.saved_key_hint }}</span>{% if p.key_from_env %} (.env){% endif %}
+    </div>
+    {% endif %}
+
+    <form
+      method="post"
+      action="/settings/plugins/{{ p.plugin_id }}/secret"
+      hx-post="/settings/plugins/{{ p.plugin_id }}/secret"
+      hx-target="closest [data-plugin-config-root]"
+      hx-swap="outerHTML"
+      class="plugin-secret-form"
+    >
+      <input type="hidden" name="config_key" value="{{ p.secret_key_name }}">
+      <input type="hidden" name="surface" value="{{ surface }}">
+      <div class="plugin-secret-input-wrap">
+        <input
+          type="password"
+          name="secret_value"
+          required
+          autocomplete="off"
+          placeholder="{% if p.saved_key_hint %}Enter new key{% else %}Paste API key{% endif %}"
+          class="plugin-cfg-input"
+          style="padding-right:2.2rem;"
+          data-secret-input
+        >
+        <button
+          type="button"
+          class="plugin-eye-btn"
+          aria-label="Show API key"
+          aria-pressed="false"
+          data-toggle-secret
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;">
+        {% if p.saved_key_hint %}Rotate Key{% else %}Save Key{% endif %}
+      </button>
+    </form>
+  </div>
+  {% endif %}
+
+  <div class="plugin-cfg-card plugin-cfg-meta">
+    <div class="plugin-cfg-card-title">Capabilities and Provenance</div>
+    <div class="plugin-meta-list">
+      {% for cap in p.capabilities_summary %}
+      <span class="set-badge mono">{{ cap }}</span>
+      {% endfor %}
+      {% for t in p.target_labels %}
+      <span class="set-badge">Surface: {{ t }}</span>
+      {% endfor %}
+      {% if p.sha256_short %}
+      <span class="set-badge mono">SHA-256: {{ p.sha256_short }}</span>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if surface == "settings" and p.is_removable %}
+  <div style="display:flex;justify-content:flex-end;">
+    <form
+      method="post"
+      action="/settings/plugins/{{ p.plugin_id }}/uninstall"
+      hx-post="/settings/plugins/{{ p.plugin_id }}/uninstall"
+      hx-target="#plugins-stage"
+      hx-swap="innerHTML"
+      hx-confirm="Uninstall {{ p.name }}?"
+      style="margin:0;"
+    >
+      <button type="submit" class="plugin-sub-btn">Uninstall Plugin</button>
+    </form>
+  </div>
+  {% endif %}
+
+  {% if surface == "drawer" %}
+  <div style="display:flex;justify-content:flex-end;padding-top:4px;">
+    <a href="/settings#sec-plugins" style="font-size:0.75rem;color:var(--accent);text-decoration:underline;">Open All Plugins in Settings</a>
+  </div>
+  {% endif %}
+</div>

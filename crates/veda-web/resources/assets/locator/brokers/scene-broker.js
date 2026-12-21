@@ -184,6 +184,8 @@ export class SceneBroker {
         this.lastFrameTime = performance.now();
         /** @type {((partId: string) => void) | null} */
         this.onPartSelect = null;
+        /** @type {(() => void) | null} */
+        this.onUserInteract = null;
 
         /** @type {boolean} */
         this.webglAvailable = false;
@@ -823,6 +825,9 @@ export class SceneBroker {
                     this.targetCam.panX += mid.x - this.lastPinchMid.x;
                     this.targetCam.panY += mid.y - this.lastPinchMid.y;
                 }
+                if (this.onUserInteract) {
+                    this.onUserInteract();
+                }
                 this.lastPinchDist = dist;
                 this.lastPinchMid = mid;
                 this.hideTooltip();
@@ -835,6 +840,10 @@ export class SceneBroker {
                 this.dragDist += Math.hypot(dx, dy);
                 this.lastX = e.clientX;
                 this.lastY = e.clientY;
+
+                if (this.dragDist > 2 && this.onUserInteract) {
+                    this.onUserInteract();
+                }
 
                 if (this.dragMode === DRAG_MODES.ORBIT) {
                     this.targetCam.yaw += dx * 0.0085;
@@ -890,10 +899,13 @@ export class SceneBroker {
             "wheel",
             (e) => {
                 const targetEl = /** @type {HTMLElement | null} */ (e.target);
-                if (targetEl?.closest(".loc-smoke-banner, .loc-viewcube-dock")) {
+                if (targetEl?.closest(".loc-smoke-banner, .loc-viewcube-dock, .loc-agent-pill")) {
                     return;
                 }
                 e.preventDefault();
+                if (this.onUserInteract) {
+                    this.onUserInteract();
+                }
                 let dy = e.deltaY;
                 let dx = e.deltaX;
                 if (e.deltaMode === 1) {
@@ -928,6 +940,9 @@ export class SceneBroker {
         });
         this.pane.addEventListener("gesturechange", (e) => {
             e.preventDefault();
+            if (this.onUserInteract) {
+                this.onUserInteract();
+            }
             const scale = /** @type {{ scale?: number }} */ (/** @type {unknown} */ (e)).scale || 1;
             this.setTargetZoom(gestureBaseZoom * scale);
         });

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use laravel::axum::extract::{Form, Path as RoutePath, Query};
+use laravel::axum::http::{HeaderMap, HeaderName, HeaderValue};
 use laravel::db::{self, FromRow, Values, col};
 use laravel::http::{IntoResponse, Redirect, Request, Response, StatusCode, UploadedFile};
 use laravel::validation::Valid;
@@ -127,12 +128,48 @@ struct SecretCipherRow {
 struct SaveSecretInput {
     config_key: Option<String>,
     secret_value: Option<String>,
+    surface: Option<String>,
 }
 
 #[laravel::input]
 #[derive(Debug)]
 struct ClearSecretInput {
     config_key: Option<String>,
+    surface: Option<String>,
+}
+
+/// Optional query parameters selecting which surface renders a plugin config partial.
+#[derive(Debug, Default, Deserialize)]
+pub struct PluginPanelSurfaceQuery {
+    /// Target surface: `"settings"`, `"drawer"`, or `"list"`.
+    #[serde(default)]
+    pub surface: Option<String>,
+}
+
+/// View model for one non-secret plugin configuration field in `/settings#sec-plugins`.
+#[derive(Debug, Clone, Serialize)]
+pub struct PluginConfigFieldView {
+    /// Declared lowercase `snake_case` config key.
+    pub key: String,
+    /// Human-readable field label.
+    pub label: String,
+    /// Helper description shown below the label.
+    pub description: String,
+    /// Effective current value from DB, `.env`, or default.
+    pub value: String,
+    /// Placeholder hint when empty.
+    pub placeholder: String,
+    /// Canonical `.env` variable name.
+    pub env_var: String,
+    /// Whether the active value comes from an environment variable.
+    pub from_env: bool,
+}
+
+#[derive(Debug, FromRow)]
+struct PlainConfigRow {
+    installed_plugin_id: i64,
+    config_key: String,
+    plain_value: Option<String>,
 }
 
 /// View model rendered for one plugin card in `/settings#sec-plugins`.
@@ -158,6 +195,12 @@ pub struct PluginDashboardCard {
     pub enabled: bool,
     /// Whether this plugin requires an API key before enabling.
     pub requires_api_key: bool,
+    /// Non-secret configuration fields editable directly in `/settings#sec-plugins`.
+    pub config_fields: Vec<PluginConfigFieldView>,
+    /// Whether this plugin exposes editable settings or an API key.
+    pub has_settings: bool,
+    /// Whether an environment variable currently overrides this plugin's enabled state.
+    pub env_enabled_override: bool,
     /// Config key of the primary secret field, such as `"api_key"`.
     pub secret_key_name: Option<String>,
     /// Human-readable label for the secret field.
@@ -317,6 +360,10 @@ fn build_capabilities_summary(m: &PluginManifest) -> Vec<String> {
 pub struct RailToolButtonView {
     /// Unique tool ID formatted as `"{plugin_id}:{panel_id}"`.
     pub tool_id: String,
+    /// Owning plugin slug used for in-place Right Tool Rail settings.
+    pub plugin_id: String,
+    /// Whether the owning plugin declares configurable fields or a secret key.
+    pub has_settings: bool,
     /// Display title for tooltip and drawer header.
     pub title: String,
     /// Built-in VEDA icon key.
@@ -335,6 +382,7 @@ fn builtin_panel_url(plugin_id: &str, panel_id: &str, session_id: Option<&str>) 
     match (plugin_id, panel_id) {
         ("dtc-lookup", "dtc-lookup") => Some(web::TOOLS_DTC_LOOKUP.to_owned()),
         ("unit-calculators", "calculators") => Some(web::TOOLS_CALCULATORS.to_owned()),
+        ("diagnostic-chat", "diagnostic-chat") => Some(web::TOOLS_DIAGNOSTIC_CHAT.to_owned()),
         ("engine-locator", "locator-rail") => Some(match session_id {
             Some(pid) if !pid.is_empty() => {
                 format!("{}?session={pid}", web::TOOLS_ENGINE_LOCATOR_PANEL)
@@ -440,8 +488,12 @@ pub async fn tools_rail_fragment(Query(query): Query<ToolsRailQuery>) -> laravel
                 continue;
             };
             let is_third_party = manifest.tier != PluginTier::Builtin;
+            let has_settings =
+                !manifest.config_fields.is_empty() || manifest.primary_secret_field().is_some();
             let btn = RailToolButtonView {
                 tool_id: format!("{}:{}", manifest.id, panel.id),
+                plugin_id: manifest.id.clone(),
+                has_settings,
                 title: panel.title.clone(),
                 icon: panel.icon.clone(),
                 url,
@@ -863,6 +915,16 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
         .get::<SecretHintRow>()
         .await?;
 
+    let plain_rows = db::table(plugin_config_values::TABLE)
+        .select([
+            plugin_config_values::INSTALLED_PLUGIN_ID,
+            plugin_config_values::CONFIG_KEY,
+            plugin_config_values::PLAIN_VALUE,
+        ])
+        .filter(col(plugin_config_values::IS_SECRET).eq(0_i64))
+        .get::<PlainConfigRow>()
+        .await?;
+
     let host_cap = host_wasm_max_memory_mb();
     let mut cards = Vec::new();
 
@@ -883,8 +945,11 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             .map(|v| mask_hint(&v));
         let key_from_env = db_key_hint.is_none() && env_key_hint.is_some();
         let saved_key_hint = db_key_hint.or(env_key_hint);
-        let enabled = env_plugin_enabled_override(&m.id).unwrap_or(db_enabled);
+        let env_override = env_plugin_enabled_override(&m.id);
+        let enabled = env_override.unwrap_or(db_enabled);
         let req_mem = m.requested_memory_mb();
+        let config_fields = build_config_field_views(&m, db_row.map(|r| r.id), &plain_rows);
+        let has_settings = !config_fields.is_empty() || secret_spec.is_some();
         cards.push(PluginDashboardCard {
             plugin_id: m.id.clone(),
             name: m.name.clone(),
@@ -894,6 +959,9 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             description: m.description.clone(),
             enabled,
             requires_api_key: m.requires_api_key(),
+            config_fields,
+            has_settings,
+            env_enabled_override: env_override.is_some(),
             secret_key_name: secret_spec.map(|s| s.key.clone()),
             secret_label: secret_spec.map(|s| s.label.clone()),
             secret_description: secret_spec.map(|s| s.description.clone()),
@@ -941,6 +1009,9 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             let key_from_env = db_key_hint.is_none() && env_key_hint.is_some();
             let saved_key_hint = db_key_hint.or(env_key_hint);
             let req_mem = m.requested_memory_mb();
+            let config_fields = build_config_field_views(&m, Some(r.id), &plain_rows);
+            let has_settings = !config_fields.is_empty() || secret_spec.is_some();
+            let env_override = env_plugin_enabled_override(&m.id);
             cards.push(PluginDashboardCard {
                 plugin_id: m.id.clone(),
                 name: m.name.clone(),
@@ -948,8 +1019,11 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
                 tier_label: m.tier.label().to_owned(),
                 target_labels: m.targets.iter().map(|t| t.label().to_owned()).collect(),
                 description: m.description.clone(),
-                enabled: r.enabled != 0,
+                enabled: env_override.unwrap_or(r.enabled != 0),
                 requires_api_key: m.requires_api_key(),
+                config_fields,
+                has_settings,
+                env_enabled_override: env_override.is_some(),
                 secret_key_name: secret_spec.map(|s| s.key.clone()),
                 secret_label: secret_spec.map(|s| s.label.clone()),
                 secret_description: secret_spec.map(|s| s.description.clone()),
@@ -972,6 +1046,9 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
                 caps.push(format!("OEM codes: {}", pack.oem_dtcs.len()));
             }
             let req_mem = m.requested_memory_mb();
+            let config_fields = build_config_field_views(m, Some(r.id), &plain_rows);
+            let has_settings = !config_fields.is_empty();
+            let env_override = env_plugin_enabled_override(&m.id);
             cards.push(PluginDashboardCard {
                 plugin_id: m.id.clone(),
                 name: m.name.clone(),
@@ -979,8 +1056,11 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
                 tier_label: m.tier.label().to_owned(),
                 target_labels: m.targets.iter().map(|t| t.label().to_owned()).collect(),
                 description: m.description.clone(),
-                enabled: r.enabled != 0,
+                enabled: env_override.unwrap_or(r.enabled != 0),
                 requires_api_key: false,
+                config_fields,
+                has_settings,
+                env_enabled_override: env_override.is_some(),
                 secret_key_name: None,
                 secret_label: None,
                 secret_description: None,
@@ -1230,8 +1310,103 @@ pub async fn plugin_install_pack(
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if deleting the plugin row fails.
+fn is_htmx_headers(headers: &HeaderMap) -> bool {
+    headers
+        .get("hx-request")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+}
+
+fn with_plugins_changed_trigger(mut resp: Response) -> Response {
+    let _ = resp.headers_mut().insert(
+        HeaderName::from_static("hx-trigger"),
+        HeaderValue::from_static("veda:plugins-changed"),
+    );
+    resp
+}
+
+fn normalize_surface(raw: Option<&str>) -> &'static str {
+    match raw.map(str::trim) {
+        Some("drawer") => "drawer",
+        Some("list") => "list",
+        _ => "settings",
+    }
+}
+
+async fn load_single_plugin_card(plugin_id: &str) -> laravel::Result<Option<PluginDashboardCard>> {
+    let cards = load_plugin_dashboard_cards().await?;
+    Ok(cards.into_iter().find(|c| c.plugin_id == plugin_id))
+}
+
+async fn render_plugin_config_response(
+    plugin_id: &str,
+    surface: &str,
+    flash_message: Option<&str>,
+    flash_error: Option<&str>,
+    trigger_refresh: bool,
+) -> laravel::Result<Response> {
+    let Some(card) = load_single_plugin_card(plugin_id).await? else {
+        return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
+    };
+    let resp = view(
+        views::SETTINGS_PLUGIN_CONFIG,
+        data! {
+            p => card,
+            surface => surface,
+            flash_message => flash_message.unwrap_or_default(),
+            flash_error => flash_error.unwrap_or_default()
+        },
+    )
+    .into_response();
+    Ok(if trigger_refresh {
+        with_plugins_changed_trigger(resp)
+    } else {
+        resp
+    })
+}
+
+/// Renders the compact filterable Plugins list fragment for `/settings#sec-plugins`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if loading plugin cards fails.
+pub async fn plugin_list_fragment() -> laravel::Result<Response> {
+    let plugin_cards = load_plugin_dashboard_cards().await?;
+    let host_wasm_max_mem_mb = host_wasm_max_memory_mb();
+    Ok(view(
+        views::SETTINGS_PLUGINS_LIST,
+        data! {
+            plugin_cards => plugin_cards,
+            host_wasm_max_mem_mb => host_wasm_max_mem_mb
+        },
+    )
+    .into_response())
+}
+
+/// Renders the single-source-of-truth focused plugin configuration partial.
+///
+/// Shared between `/settings#sec-plugins` (`?surface=settings`) and the Right Tool Rail
+/// drawer gear button (`?surface=drawer`).
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if loading plugin metadata fails.
+pub async fn plugin_config_panel(
+    RoutePath(plugin_id): RoutePath<String>,
+    Query(query): Query<PluginPanelSurfaceQuery>,
+) -> laravel::Result<Response> {
+    let surface = normalize_surface(query.surface.as_deref());
+    render_plugin_config_response(&plugin_id, surface, None, None, false).await
+}
+
+/// Uninstalls a user-installed plugin via `POST /settings/plugins/{plugin_id}/uninstall`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if deleting from `installed_plugins` fails.
 pub async fn plugin_uninstall(
     RoutePath(plugin_id): RoutePath<String>,
+    headers: HeaderMap,
 ) -> laravel::Result<Response> {
     if find_manifest(&plugin_id).is_some() {
         return Ok((
@@ -1244,6 +1419,10 @@ pub async fn plugin_uninstall(
         .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
         .delete()
         .await?;
+    if is_htmx_headers(&headers) {
+        let resp = plugin_list_fragment().await?;
+        return Ok(with_plugins_changed_trigger(resp));
+    }
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
@@ -1604,8 +1783,14 @@ pub async fn load_decrypted_plugin_secret(
 /// # Errors
 ///
 /// Returns a [`laravel::Error`] if database reads or writes fail.
-pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::Result<Response> {
+pub async fn plugin_toggle(
+    RoutePath(plugin_id): RoutePath<String>,
+    headers: HeaderMap,
+    Query(query): Query<PluginPanelSurfaceQuery>,
+) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
+    let htmx = is_htmx_headers(&headers);
+    let surface = normalize_surface(query.surface.as_deref());
     let Some(row) = db::table(installed_plugins::TABLE)
         .select([
             installed_plugins::ID,
@@ -1641,6 +1826,16 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
             .is_some();
         let has_env_key = env_secret_value(&plugin_id, &sec.key).is_some();
         if !has_db_key && !has_env_key {
+            if htmx && surface != "list" {
+                return render_plugin_config_response(
+                    &plugin_id,
+                    surface,
+                    None,
+                    Some("Save an API key before enabling this plugin."),
+                    false,
+                )
+                .await;
+            }
             return Ok((
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "Save an API key before enabling this plugin.",
@@ -1662,7 +1857,49 @@ pub async fn plugin_toggle(RoutePath(plugin_id): RoutePath<String>) -> laravel::
         .update(vals)
         .await?;
 
+    if htmx {
+        if surface == "list" {
+            let Some(card) = load_single_plugin_card(&plugin_id).await? else {
+                return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
+            };
+            let resp = view(views::SETTINGS_PLUGIN_ROW, data! { p => card }).into_response();
+            return Ok(with_plugins_changed_trigger(resp));
+        }
+        let msg = if want_enable {
+            "Plugin enabled."
+        } else {
+            "Plugin disabled."
+        };
+        return render_plugin_config_response(&plugin_id, surface, Some(msg), None, true).await;
+    }
+
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
+}
+
+async fn load_plugin_row_and_manifest(
+    plugin_id: &str,
+) -> laravel::Result<Result<(InstalledPluginRow, PluginManifest), (StatusCode, &'static str)>> {
+    let Some(plugin_row) = db::table(installed_plugins::TABLE)
+        .select([
+            installed_plugins::ID,
+            installed_plugins::PLUGIN_ID,
+            installed_plugins::SOURCE_TYPE,
+            installed_plugins::SHA256,
+            installed_plugins::PACK_BLOB_ID,
+            installed_plugins::WASM_BLOB_ID,
+            installed_plugins::ENABLED,
+        ])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id))
+        .first::<InstalledPluginRow>()
+        .await?
+    else {
+        return Ok(Err((StatusCode::NOT_FOUND, "Plugin not found")));
+    };
+    let store = BlobStore::from_env();
+    let Some(manifest) = load_installed_plugin_manifest(&plugin_row, &store).await else {
+        return Ok(Err((StatusCode::NOT_FOUND, "Plugin manifest not found")));
+    };
+    Ok(Ok((plugin_row, manifest)))
 }
 
 /// Encrypts and saves or rotates a plugin API key via `POST /settings/plugins/{plugin_id}/secret`.
@@ -1675,28 +1912,16 @@ pub async fn plugin_save_secret(
     request: Request,
 ) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
-    let Some(plugin_row) = db::table(installed_plugins::TABLE)
-        .select([
-            installed_plugins::ID,
-            installed_plugins::PLUGIN_ID,
-            installed_plugins::SOURCE_TYPE,
-            installed_plugins::SHA256,
-            installed_plugins::PACK_BLOB_ID,
-            installed_plugins::WASM_BLOB_ID,
-            installed_plugins::ENABLED,
-        ])
-        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id.as_str()))
-        .first::<InstalledPluginRow>()
-        .await?
-    else {
-        return Ok((StatusCode::NOT_FOUND, "Plugin not found").into_response());
-    };
-    let store = BlobStore::from_env();
-    let Some(manifest) = load_installed_plugin_manifest(&plugin_row, &store).await else {
-        return Ok((StatusCode::NOT_FOUND, "Plugin manifest not found").into_response());
+    let htmx = request
+        .header("hx-request")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
+    let (plugin_row, manifest) = match load_plugin_row_and_manifest(&plugin_id).await? {
+        Ok(pair) => pair,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
     };
 
     let form = request.parse::<SaveSecretInput>()?;
+    let surface = normalize_surface(form.surface.as_deref());
     let config_key = form
         .config_key
         .as_deref()
@@ -1774,6 +1999,200 @@ pub async fn plugin_save_secret(
     })
     .await?;
 
+    if htmx {
+        return render_plugin_config_response(
+            &plugin_id,
+            surface,
+            Some("API key saved."),
+            None,
+            true,
+        )
+        .await;
+    }
+
+    Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
+}
+
+fn build_config_field_views(
+    manifest: &PluginManifest,
+    installed_plugin_id: Option<i64>,
+    plain_rows: &[PlainConfigRow],
+) -> Vec<PluginConfigFieldView> {
+    manifest
+        .config_fields
+        .iter()
+        .filter(|f| f.kind != veda_core::plugin::ConfigFieldKind::Secret)
+        .map(|f| {
+            let db_val = installed_plugin_id.and_then(|pid| {
+                plain_rows
+                    .iter()
+                    .find(|row| row.installed_plugin_id == pid && row.config_key == f.key)
+                    .and_then(|row| row.plain_value.clone())
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty())
+            });
+            let env_val = env_secret_value(&manifest.id, &f.key);
+            let from_env = db_val.is_none() && env_val.is_some();
+            let value = db_val
+                .or(env_val)
+                .or_else(|| f.default_value.clone())
+                .unwrap_or_default();
+            let placeholder = f
+                .default_value
+                .clone()
+                .unwrap_or_else(|| format!("Enter {}", f.label));
+            PluginConfigFieldView {
+                key: f.key.clone(),
+                label: f.label.clone(),
+                description: f.description.clone(),
+                value,
+                placeholder,
+                env_var: plugin_config_env_var(&manifest.id, &f.key),
+                from_env,
+            }
+        })
+        .collect()
+}
+
+/// Loads a non-secret configuration value for a plugin from SQLite, falling back to `.env`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if querying the database fails.
+pub async fn load_plugin_plain_config(
+    plugin_id: &str,
+    config_key: &str,
+) -> laravel::Result<Option<String>> {
+    let Some(plugin_row) = db::table(installed_plugins::TABLE)
+        .select([installed_plugins::ID])
+        .filter(col(installed_plugins::PLUGIN_ID).eq(plugin_id))
+        .first::<IdOnlyRow>()
+        .await?
+    else {
+        return Ok(env_secret_value(plugin_id, config_key));
+    };
+    let Some(row) = db::table(plugin_config_values::TABLE)
+        .select([
+            plugin_config_values::INSTALLED_PLUGIN_ID,
+            plugin_config_values::CONFIG_KEY,
+            plugin_config_values::PLAIN_VALUE,
+        ])
+        .filter(col(plugin_config_values::INSTALLED_PLUGIN_ID).eq(plugin_row.id))
+        .filter(col(plugin_config_values::CONFIG_KEY).eq(config_key))
+        .filter(col(plugin_config_values::IS_SECRET).eq(0_i64))
+        .first::<PlainConfigRow>()
+        .await?
+    else {
+        return Ok(env_secret_value(plugin_id, config_key));
+    };
+    let db_val = row
+        .plain_value
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty());
+    Ok(db_val.or_else(|| env_secret_value(plugin_id, config_key)))
+}
+
+/// Saves non-secret configuration fields for any plugin via `POST /settings/plugins/{plugin_id}/config`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if database reads or writes fail.
+pub async fn plugin_save_config(
+    RoutePath(plugin_id): RoutePath<String>,
+    headers: HeaderMap,
+    Form(form): Form<BTreeMap<String, String>>,
+) -> laravel::Result<Response> {
+    ensure_builtin_plugins_seeded().await?;
+    let htmx = is_htmx_headers(&headers);
+    let surface = normalize_surface(form.get("surface").map(String::as_str));
+    let (plugin_row, manifest) = match load_plugin_row_and_manifest(&plugin_id).await? {
+        Ok(pair) => pair,
+        Err((status, msg)) => return Ok((status, msg).into_response()),
+    };
+
+    let allowed_keys: Vec<String> = manifest
+        .config_fields
+        .iter()
+        .filter(|f| f.kind != veda_core::plugin::ConfigFieldKind::Secret)
+        .map(|f| f.key.clone())
+        .collect();
+    if allowed_keys.is_empty() {
+        return Ok((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "Plugin declares no editable non-secret settings.",
+        )
+            .into_response());
+    }
+
+    let now = current_timestamp_string();
+    let plugin_pk = plugin_row.id;
+    db::transaction(async move |_tx| {
+        for key in allowed_keys {
+            let Some(raw_val) = form.get(&key) else {
+                continue;
+            };
+            let trimmed = raw_val.trim();
+            let existing = db::table(plugin_config_values::TABLE)
+                .select([plugin_config_values::ID])
+                .filter(col(plugin_config_values::INSTALLED_PLUGIN_ID).eq(plugin_pk))
+                .filter(col(plugin_config_values::CONFIG_KEY).eq(key.as_str()))
+                .filter(col(plugin_config_values::IS_SECRET).eq(0_i64))
+                .first::<IdOnlyRow>()
+                .await?;
+
+            if trimmed.is_empty() {
+                if let Some(ex) = existing {
+                    let _ = db::table(plugin_config_values::TABLE)
+                        .filter(col(plugin_config_values::ID).eq(ex.id))
+                        .delete()
+                        .await?;
+                }
+                continue;
+            }
+
+            if let Some(ex) = existing {
+                let vals = Values::new()
+                    .set(plugin_config_values::IS_SECRET, 0_i64)
+                    .set(plugin_config_values::PLAIN_VALUE, trimmed.to_owned())
+                    .set(plugin_config_values::CIPHERTEXT_HEX, Option::<String>::None)
+                    .set(plugin_config_values::NONCE_HEX, Option::<String>::None)
+                    .set(plugin_config_values::KEY_HINT, Option::<String>::None)
+                    .set(plugin_config_values::UPDATED_AT, now.clone());
+                db::table(plugin_config_values::TABLE)
+                    .filter(col(plugin_config_values::ID).eq(ex.id))
+                    .update(vals)
+                    .await?;
+            } else {
+                let vals = Values::new()
+                    .set(plugin_config_values::INSTALLED_PLUGIN_ID, plugin_pk)
+                    .set(plugin_config_values::CONFIG_KEY, key)
+                    .set(plugin_config_values::IS_SECRET, 0_i64)
+                    .set(plugin_config_values::PLAIN_VALUE, trimmed.to_owned())
+                    .set(plugin_config_values::CIPHERTEXT_HEX, Option::<String>::None)
+                    .set(plugin_config_values::NONCE_HEX, Option::<String>::None)
+                    .set(plugin_config_values::KEY_HINT, Option::<String>::None)
+                    .set(plugin_config_values::CREATED_AT, now.clone())
+                    .set(plugin_config_values::UPDATED_AT, now.clone());
+                let _ = db::table(plugin_config_values::TABLE)
+                    .insert_get_id(vals, plugin_config_values::ID)
+                    .await?;
+            }
+        }
+        Ok(())
+    })
+    .await?;
+
+    if htmx {
+        return render_plugin_config_response(
+            &plugin_id,
+            surface,
+            Some("Settings saved."),
+            None,
+            false,
+        )
+        .await;
+    }
+
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }
 
@@ -1789,6 +2208,9 @@ pub async fn plugin_clear_secret(
     request: Request,
 ) -> laravel::Result<Response> {
     ensure_builtin_plugins_seeded().await?;
+    let htmx = request
+        .header("hx-request")
+        .is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let Some(plugin_row) = db::table(installed_plugins::TABLE)
         .select([
             installed_plugins::ID,
@@ -1811,6 +2233,7 @@ pub async fn plugin_clear_secret(
     };
 
     let form = request.parse::<ClearSecretInput>()?;
+    let surface = normalize_surface(form.surface.as_deref());
     let config_key = form
         .config_key
         .as_deref()
@@ -1843,6 +2266,17 @@ pub async fn plugin_clear_secret(
         Ok(())
     })
     .await?;
+
+    if htmx {
+        return render_plugin_config_response(
+            &plugin_id,
+            surface,
+            Some("API key cleared."),
+            None,
+            true,
+        )
+        .await;
+    }
 
     Ok(Redirect::to("/settings?saved=1#sec-plugins").into_response())
 }

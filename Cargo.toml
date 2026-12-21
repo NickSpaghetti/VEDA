@@ -19,6 +19,7 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 veda-plugin-sdk = { path = "crates/veda-plugin-sdk" }
 veda-core = { path = "crates/veda-core" }
 axum = { version = "0.8", features = ["ws"] }
+async-stream = "0.3"
 clap = { version = "4", features = ["derive"] }
 laravel-rust = { version = "0.3.0", default-features = false, features = ["minijinja", "database-sqlite", "database-postgres"] }
 mdf4-rs = { version = "0.3.3", default-features = false, features = ["alloc"] }
