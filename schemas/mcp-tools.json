@@ -87,6 +87,60 @@
         "type": "object"
       },
       "name": "veda_validate"
+    },
+    {
+      "description": "Inspect a .TC or CSV telemetry session to rank physical engine-bay suspects and list valid locator node IDs, net IDs, and schematic slugs.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "archetype": {
+            "description": "Optional engine-bay archetype slug such as inline4-na, inline4-turbo, inline6, v6, v8, or boxer4.",
+            "type": "string"
+          },
+          "path": {
+            "description": "Local path to a .TC or OBD-II .CSV recording.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "veda_locator_inspect"
+    },
+    {
+      "description": "Validate engine-locator UI directives against the archetype catalog and forward them to the live browser bridge when enabled.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "archetype": {
+            "description": "Optional engine-bay archetype slug used to validate node and net identifiers.",
+            "type": "string"
+          },
+          "directives": {
+            "description": "Non-empty list of LocatorDirective objects to validate and forward.",
+            "items": {
+              "type": "object"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "note": {
+            "description": "Optional short diagnostic note accompanying the directive batch.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Optional active web session identifier for the live locator bridge.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "directives"
+        ],
+        "type": "object"
+      },
+      "name": "veda_locator_focus"
     }
   ]
 }

@@ -25,6 +25,7 @@ fn fixture(name: &str) -> PathBuf {
 fn send_stdio_requests(messages: &[Value]) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
     let mut child = Command::new(veda_bin())
         .args(["mcp", "--transport", "stdio"])
+        .env("APP_ENV", "testing")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -73,7 +74,13 @@ fn mcp_stdio_pinned_tool_schema_contract() -> Result<(), Box<dyn std::error::Err
     let tool_names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(
         tool_names,
-        vec!["veda_analyze", "veda_query", "veda_validate"]
+        vec![
+            "veda_analyze",
+            "veda_query",
+            "veda_validate",
+            "veda_locator_inspect",
+            "veda_locator_focus"
+        ]
     );
     assert_eq!(tools[0]["inputSchema"]["required"], json!(["path"]));
     assert_eq!(
@@ -84,6 +91,8 @@ fn mcp_stdio_pinned_tool_schema_contract() -> Result<(), Box<dyn std::error::Err
         tools[2]["inputSchema"]["required"],
         json!(["path", "report"])
     );
+    assert_eq!(tools[3]["inputSchema"]["required"], json!(["path"]));
+    assert_eq!(tools[4]["inputSchema"]["required"], json!(["directives"]));
     Ok(())
 }
 
@@ -176,6 +185,110 @@ fn mcp_stdio_executes_analyze_query_and_validate() -> Result<(), Box<dyn std::er
 }
 
 #[test]
+fn mcp_stdio_executes_locator_inspect_and_focus() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture_str = fixture("sample_lsx9.tc").to_string_lossy().into_owned();
+    let responses = send_stdio_requests(&[
+        json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "veda_locator_inspect",
+                "arguments": { "path": fixture_str, "archetype": "inline4-turbo" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "veda_locator_focus",
+                "arguments": {
+                    "session_id": "sample_lsx9",
+                    "archetype": "inline4-turbo",
+                    "directives": [{ "op": "focus_node", "node_id": "intake-boot", "zoom": 1.5 }],
+                    "note": "Check charge coupler clamp"
+                }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "veda_locator_focus",
+                "arguments": {
+                    "archetype": "inline4-turbo",
+                    "directives": [{ "op": "focus_node", "node_id": "flux-capacitor", "zoom": 1.0 }]
+                }
+            }
+        }),
+    ])?;
+
+    assert_eq!(responses.len(), 3);
+
+    assert_eq!(responses[0]["result"]["isError"], false);
+    let inspect_doc: Value = serde_json::from_str(
+        responses[0]["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or("missing locator inspect text")?,
+    )?;
+    assert_eq!(inspect_doc["archetype"], "inline4_turbo");
+    assert!(
+        inspect_doc["status_label"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(
+        inspect_doc["headline_plain"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(
+        inspect_doc["headline_technical"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    );
+    assert!(inspect_doc["recommended_smoke_mode"].is_string());
+    let suspects = inspect_doc["suspects"]
+        .as_array()
+        .ok_or("missing suspects array")?;
+    assert_ne!(suspects.len(), 0);
+    let valid_node_ids = inspect_doc["valid_node_ids"]
+        .as_array()
+        .ok_or("missing valid_node_ids array")?;
+    assert!(valid_node_ids.iter().any(|id| id == "intake-boot"));
+    let valid_net_ids = inspect_doc["valid_net_ids"]
+        .as_array()
+        .ok_or("missing valid_net_ids array")?;
+    assert_ne!(valid_net_ids.len(), 0);
+    let valid_schematic_slugs = inspect_doc["valid_schematic_slugs"]
+        .as_array()
+        .ok_or("missing valid_schematic_slugs array")?;
+    assert_ne!(valid_schematic_slugs.len(), 0);
+
+    assert_eq!(responses[1]["result"]["isError"], false);
+    let focus_ok: Value = serde_json::from_str(
+        responses[1]["result"]["content"][0]["text"]
+            .as_str()
+            .ok_or("missing locator focus ok text")?,
+    )?;
+    assert_eq!(focus_ok["valid"], true);
+    assert_eq!(focus_ok["directive_count"], 1);
+    assert_eq!(focus_ok["delivered"], false);
+    assert_eq!(focus_ok["directives"][0]["op"], "focus_node");
+    assert_eq!(focus_ok["directives"][0]["node_id"], "intake-boot");
+    assert_eq!(focus_ok["note"], "Check charge coupler clamp");
+
+    assert_eq!(responses[2]["result"]["isError"], true);
+    let focus_err_text = responses[2]["result"]["content"][0]["text"]
+        .as_str()
+        .ok_or("missing locator focus error text")?;
+    assert!(focus_err_text.contains("flux-capacitor"));
+    Ok(())
+}
+
+#[test]
 fn mcp_streamable_http_serves_initialize_and_tool_calls() -> Result<(), Box<dyn std::error::Error>>
 {
     let probe = TcpListener::bind("127.0.0.1:0")?;
@@ -184,6 +297,7 @@ fn mcp_streamable_http_serves_initialize_and_tool_calls() -> Result<(), Box<dyn 
 
     let mut child = Command::new(veda_bin())
         .args(["mcp", "--transport", "http", "--bind", &addr.to_string()])
+        .env("APP_ENV", "testing")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
@@ -229,7 +343,7 @@ fn mcp_streamable_http_serves_initialize_and_tool_calls() -> Result<(), Box<dyn 
     let tools = doc["result"]["tools"]
         .as_array()
         .ok_or("missing tools array")?;
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 5);
 
     Ok(())
 }

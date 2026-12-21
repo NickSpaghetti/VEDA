@@ -1,6 +1,6 @@
 //! Model Context Protocol server over stdio and Streamable HTTP.
 //!
-//! Exposes three deterministic VEDA tools over JSON-RPC 2.0:
+//! Exposes five deterministic VEDA tools over JSON-RPC 2.0:
 //!
 //! - `veda_analyze`: deterministic KOEO parity, Closed-Loop fuel-trim bins,
 //!   boost and FRP peaks, and EVAP purge correlation.
@@ -9,6 +9,10 @@
 //!   downsampling.
 //! - `veda_validate`: deterministic guardrail verification of an
 //!   agent-authored [`veda_core::DiagnosticReport`] against raw telemetry.
+//! - `veda_locator_inspect`: deterministic engine-bay suspect ranking and
+//!   valid locator node, net, and schematic identifier discovery.
+//! - `veda_locator_focus`: validated engine-locator directive bridge with
+//!   strict node, net, and zoom rejection.
 //!
 //! The JSON-RPC dispatcher [`handle_mcp_request`] is transport-agnostic and
 //! shared by both `--transport stdio` and `--transport http` over `axum` and `tokio`.
@@ -16,6 +20,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -26,6 +31,13 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader as TokioBufReader};
 use tokio::net::TcpListener;
 use tracing::{debug, info};
+use veda_core::dtc::{ParsedDtc, parse_dtc};
+use veda_core::health::evaluate_first_look_health;
+use veda_core::locator::{
+    EngineArchetype, LocatorDirective, RankedSuspect, SmokeTestMode, rank_suspects,
+    validate_directive,
+};
+use veda_core::schematics::schematic_summaries;
 use veda_core::{
     ChannelValues, DownsampledPoint, FrameIndex, Session, ValidationOptions, analyze_session,
     downsample_lttb, parse_csv, parse_tc, validate_report,
@@ -42,6 +54,10 @@ pub enum McpTool {
     Query,
     /// Diagnostic report guardrail validator `veda_validate`.
     Validate,
+    /// Deterministic engine-bay suspect ranking tool `veda_locator_inspect`.
+    LocatorInspect,
+    /// Validated engine-locator directive bridge tool `veda_locator_focus`.
+    LocatorFocus,
 }
 
 impl McpTool {
@@ -52,6 +68,8 @@ impl McpTool {
             Self::Analyze => "veda_analyze",
             Self::Query => "veda_query",
             Self::Validate => "veda_validate",
+            Self::LocatorInspect => "veda_locator_inspect",
+            Self::LocatorFocus => "veda_locator_focus",
         }
     }
 
@@ -62,6 +80,8 @@ impl McpTool {
             "veda_analyze" => Some(Self::Analyze),
             "veda_query" => Some(Self::Query),
             "veda_validate" => Some(Self::Validate),
+            "veda_locator_inspect" => Some(Self::LocatorInspect),
+            "veda_locator_focus" => Some(Self::LocatorFocus),
             _ => None,
         }
     }
@@ -151,8 +171,66 @@ pub fn pinned_tools_schema() -> Value {
                         }
                     }
                 }
-            }
+            },
+            locator_inspect_tool_schema(),
+            locator_focus_tool_schema()
         ]
+    })
+}
+
+fn locator_inspect_tool_schema() -> Value {
+    json!({
+        "name": McpTool::LocatorInspect.as_str(),
+        "description": "Inspect a .TC or CSV telemetry session to rank physical engine-bay suspects and list valid locator node IDs, net IDs, and schematic slugs.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path"],
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Local path to a .TC or OBD-II .CSV recording."
+                },
+                "archetype": {
+                    "type": "string",
+                    "description": "Optional engine-bay archetype slug such as inline4-na, inline4-turbo, inline6, v6, v8, or boxer4."
+                }
+            }
+        }
+    })
+}
+
+fn locator_focus_tool_schema() -> Value {
+    json!({
+        "name": McpTool::LocatorFocus.as_str(),
+        "description": "Validate engine-locator UI directives against the archetype catalog and forward them to the live browser bridge when enabled.",
+        "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["directives"],
+            "properties": {
+                "session_id": {
+                    "type": "string",
+                    "description": "Optional active web session identifier for the live locator bridge."
+                },
+                "archetype": {
+                    "type": "string",
+                    "description": "Optional engine-bay archetype slug used to validate node and net identifiers."
+                },
+                "directives": {
+                    "type": "array",
+                    "minItems": 1,
+                    "description": "Non-empty list of LocatorDirective objects to validate and forward.",
+                    "items": {
+                        "type": "object"
+                    }
+                },
+                "note": {
+                    "type": "string",
+                    "description": "Optional short diagnostic note accompanying the directive batch."
+                }
+            }
+        }
     })
 }
 
@@ -297,6 +375,22 @@ struct ValidateArgs {
     report: Value,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocatorInspectArgs {
+    path: String,
+    archetype: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LocatorFocusArgs {
+    session_id: Option<String>,
+    archetype: Option<String>,
+    directives: Vec<LocatorDirective>,
+    note: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 struct QueryResult {
     channel: String,
@@ -307,6 +401,28 @@ struct QueryResult {
     mean: Option<f64>,
     median: Option<f64>,
     points: Vec<DownsampledPoint>,
+}
+
+#[derive(Debug, Serialize)]
+struct LocatorInspectResult {
+    archetype: EngineArchetype,
+    status_label: String,
+    headline_plain: String,
+    headline_technical: String,
+    recommended_smoke_mode: SmokeTestMode,
+    suspects: Vec<RankedSuspect>,
+    valid_node_ids: Vec<String>,
+    valid_net_ids: Vec<String>,
+    valid_schematic_slugs: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct LocatorFocusResult {
+    valid: bool,
+    directive_count: usize,
+    delivered: bool,
+    directives: Vec<LocatorDirective>,
+    note: Option<String>,
 }
 
 fn dispatch_tool_call(params: &Value) -> Value {
@@ -322,6 +438,8 @@ fn dispatch_tool_call(params: &Value) -> Value {
         Some(McpTool::Analyze) => call_analyze(args),
         Some(McpTool::Query) => call_query(args),
         Some(McpTool::Validate) => call_validate(args),
+        Some(McpTool::LocatorInspect) => call_locator_inspect(args),
+        Some(McpTool::LocatorFocus) => call_locator_focus(args),
         None => tool_error(&format!("unknown tool: {name}")),
     }
 }
@@ -454,6 +572,146 @@ fn call_validate(args: Value) -> Value {
 
     let result = validate_report(&session, &report, ValidationOptions::new());
     tool_json(&result)
+}
+
+fn call_locator_inspect(args: Value) -> Value {
+    let parsed: LocatorInspectArgs = match serde_json::from_value(args) {
+        Ok(a) => a,
+        Err(err) => return tool_error(&format!("invalid veda_locator_inspect arguments: {err}")),
+    };
+    let session = match load_session_path(Path::new(&parsed.path)) {
+        Ok(s) => s,
+        Err(msg) => return tool_error(&msg),
+    };
+    let archetype = parsed
+        .archetype
+        .as_deref()
+        .map_or(EngineArchetype::Inline4Na, EngineArchetype::from_slug);
+    let analysis = analyze_session(&session);
+    let health = evaluate_first_look_health(&session, &analysis);
+    let dtcs: Vec<ParsedDtc> = session
+        .faults()
+        .iter()
+        .filter_map(|fault| parse_dtc(fault.code()))
+        .collect();
+    let plan = rank_suspects(archetype, Some(&analysis), &health, &dtcs);
+
+    let valid_node_ids = plan.nodes.iter().map(|node| node.id.clone()).collect();
+    let valid_net_ids = plan.nets.iter().map(|net| net.id.clone()).collect();
+    let valid_schematic_slugs = schematic_summaries()
+        .into_iter()
+        .map(|summary| summary.slug)
+        .collect();
+
+    tool_json(&LocatorInspectResult {
+        archetype: plan.archetype,
+        status_label: plan.status_label,
+        headline_plain: plan.headline_plain,
+        headline_technical: plan.headline_technical,
+        recommended_smoke_mode: plan.recommended_smoke_mode,
+        suspects: plan.suspects,
+        valid_node_ids,
+        valid_net_ids,
+        valid_schematic_slugs,
+    })
+}
+
+fn call_locator_focus(args: Value) -> Value {
+    let parsed: LocatorFocusArgs = match serde_json::from_value(args) {
+        Ok(a) => a,
+        Err(err) => return tool_error(&format!("invalid veda_locator_focus arguments: {err}")),
+    };
+    if parsed.directives.is_empty() {
+        return tool_error("invalid veda_locator_focus arguments: directives must not be empty");
+    }
+
+    let archetype = parsed
+        .archetype
+        .as_deref()
+        .map_or(EngineArchetype::Inline4Na, EngineArchetype::from_slug);
+    let plan = rank_suspects(archetype, None, &[], &[]);
+
+    for (idx, directive) in parsed.directives.iter().enumerate() {
+        if let Err(err) = validate_directive(directive, &plan) {
+            return tool_error(&format!("invalid directive at index {idx}: {err}"));
+        }
+    }
+
+    let delivered = resolve_live_bridge_url().is_some_and(|base_url| {
+        let payload = json!({
+            "session_id": parsed.session_id,
+            "archetype": archetype.slug(),
+            "directives": parsed.directives,
+            "note": parsed.note,
+        });
+        post_locator_directives(&base_url, &payload)
+    });
+
+    tool_json(&LocatorFocusResult {
+        valid: true,
+        directive_count: parsed.directives.len(),
+        delivered,
+        directives: parsed.directives,
+        note: parsed.note,
+    })
+}
+
+fn resolve_live_bridge_url() -> Option<String> {
+    if std::env::var("VEDA_DISABLE_LIVE_BRIDGE")
+        .ok()
+        .as_deref()
+        .is_some_and(|v| v.trim() == "1")
+    {
+        return None;
+    }
+
+    let is_testing = std::env::var("APP_ENV")
+        .ok()
+        .as_deref()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("testing"));
+    if is_testing {
+        return None;
+    }
+
+    if let Ok(raw) = std::env::var("VEDA_WEB_URL") {
+        let trimmed = raw.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        return Some(trimmed.to_owned());
+    }
+
+    if cfg!(test) {
+        return None;
+    }
+
+    Some("http://127.0.0.1:8000".to_owned())
+}
+
+fn post_locator_directives(base_url: &str, payload: &Value) -> bool {
+    let Ok(body) = serde_json::to_string(payload) else {
+        return false;
+    };
+    let endpoint = format!("{base_url}/api/v1/plugins/engine-locator/directives");
+    Command::new("curl")
+        .args([
+            "--silent",
+            "--show-error",
+            "--fail",
+            "--max-time",
+            "2",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            &body,
+            &endpoint,
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn load_session_path(path: &Path) -> Result<Session, String> {

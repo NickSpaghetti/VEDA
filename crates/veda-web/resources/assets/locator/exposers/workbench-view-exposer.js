@@ -77,6 +77,8 @@ export class WorkbenchViewExposer {
         this.zoomSlider = null;
         /** @type {HTMLElement | null} */
         this.zoomPct = null;
+        /** @type {string} */
+        this.lastChatRenderKey = "";
 
         this.bindUI();
         this.observeThemeChanges();
@@ -283,6 +285,13 @@ export class WorkbenchViewExposer {
                         /** @type {HTMLElement} */ (btn).dataset.fault || DEFAULT_FAULT_KEY,
                     );
                 }
+            });
+        }
+
+        const btnTakeControl = document.getElementById("btn-take-control");
+        if (btnTakeControl) {
+            btnTakeControl.addEventListener("click", () => {
+                this.service.takeManualControl();
             });
         }
     }
@@ -933,6 +942,24 @@ export class WorkbenchViewExposer {
 
         this.renderPinoutTable(state);
         this.renderFaultPanel(state);
+        this.renderAgentControlPill(state);
+    }
+
+    /**
+     * Renders the calm matte Agent Controlling View pill inside `#pane-3d`.
+     *
+     * @param {WorkbenchState} state
+     * @returns {void}
+     */
+    renderAgentControlPill(state) {
+        const pillEl = document.getElementById("agent-control-pill");
+        const noteEl = document.getElementById("agent-control-note");
+        if (pillEl) {
+            pillEl.classList.toggle("visible", Boolean(state.agentControlling));
+        }
+        if (noteEl) {
+            noteEl.textContent = state.agentNote || "Agent Controlling View";
+        }
     }
 
     /**

@@ -368,6 +368,36 @@
           </div>
         </div>
 
+        {% if p.config_fields | length > 0 %}
+        <div style="padding:10px 12px;border-radius:8px;background:var(--island,#181b20);display:flex;flex-direction:column;gap:8px;">
+          <div style="font-size:0.8rem;font-weight:600;">Plugin Settings</div>
+          <form method="post" action="/settings/plugins/{{ p.plugin_id }}/config" style="display:flex;flex-direction:column;gap:8px;margin:0;">
+            {% for cf in p.config_fields %}
+            <div style="display:flex;flex-direction:column;gap:3px;">
+              <label for="cfg-{{ p.plugin_id }}-{{ cf.key }}" style="font-size:0.78rem;font-weight:600;display:flex;align-items:center;gap:6px;">
+                <span>{{ cf.label }}</span>
+                {% if cf.from_env %}
+                <span class="set-badge mono" style="color:var(--accent);">from ENV</span>
+                {% endif %}
+              </label>
+              <span class="muted" style="font-size:0.72rem;">{{ cf.description }} Env: <code class="mono">{{ cf.env_var }}</code></span>
+              <input
+                id="cfg-{{ p.plugin_id }}-{{ cf.key }}"
+                type="text"
+                name="{{ cf.key }}"
+                value="{{ cf.value }}"
+                placeholder="{{ cf.placeholder }}"
+                style="margin:0;padding:0.42rem 0.65rem;font-size:0.8rem;"
+              >
+            </div>
+            {% endfor %}
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="submit" class="btn" style="padding:0.4rem 0.85rem;font-size:0.78rem;">Save Settings</button>
+            </div>
+          </form>
+        </div>
+        {% endif %}
+
         {% if p.secret_key_name %}
         <div style="padding:10px 12px;border-radius:8px;background:var(--island,#181b20);display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">

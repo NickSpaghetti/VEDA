@@ -1274,3 +1274,111 @@ async fn builtin_engine_locator_plugin_toggle_workbench_and_session_rail_flow(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn builtin_engine_locator_directives_and_chat_guardrails(
+    app: Application,
+) -> laravel::Result<()> {
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "directives": [{ "op": "focus_node", "node_id": "intake-boot" }]
+        }))
+        .await
+        .assert_status(403);
+
+    app.post("/settings/plugins/engine-locator/toggle")
+        .await
+        .assert_redirect();
+
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "archetype": "inline4-na",
+            "directives": [
+                { "op": "focus_node", "node_id": "intake-boot", "zoom": 1.4 }
+            ],
+            "note": "Focused intake boot"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("\"accepted\":true");
+
+    app.post(web::API_LOCATOR_DIRECTIVES)
+        .json(serde_json::json!({
+            "archetype": "inline4-na",
+            "directives": [
+                { "op": "focus_node", "node_id": "flux-capacitor", "zoom": 1.4 }
+            ]
+        }))
+        .await
+        .assert_status(422);
+
+    app.get(web::TOOLS_DIAGNOSTIC_CHAT).await.assert_status(403);
+
+    app.post("/settings/plugins/diagnostic-chat/toggle")
+        .await
+        .assert_redirect();
+
+    app.get(web::TOOLS_RAIL)
+        .await
+        .assert_ok()
+        .assert_see("Diagnostic Agent")
+        .assert_see("/tools/diagnostic-chat");
+
+    app.get("/tools/diagnostic-chat?page=engine-locator&archetype=inline4-turbo")
+        .await
+        .assert_ok()
+        .assert_see("Engine Locator: Inline-4 Turbo GDI Reference")
+        .assert_see("target=\"_blank\"");
+
+    app.post(web::TOOLS_DIAGNOSTIC_CHAT_SEND)
+        .json(serde_json::json!({
+            "page": "engine-locator",
+            "archetype": "inline4-na",
+            "message": "Where should I check first?",
+            "register": "plain"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("verified_badges")
+        .assert_see("focus_node")
+        .assert_see("unconfigured");
+
+    app.post("/settings/plugins/diagnostic-chat/config")
+        .form([
+            ("openai_base_url", "http://127.0.0.1:11434/v1"),
+            ("openai_model", "qwen2.5:7b"),
+        ])
+        .await
+        .assert_redirect();
+
+    app.get(web::SETTINGS)
+        .await
+        .assert_ok()
+        .assert_see("Plugin Settings")
+        .assert_see("http://127.0.0.1:11434/v1")
+        .assert_see("qwen2.5:7b");
+
+    app.post(web::TOOLS_DIAGNOSTIC_CHAT_SEND)
+        .json(serde_json::json!({
+            "page": "engine-locator",
+            "archetype": "inline4-na",
+            "message": "Where should I check first?",
+            "register": "plain"
+        }))
+        .await
+        .assert_ok()
+        .assert_see("fallback_deterministic");
+
+    app.get("/tools/diagnostic-chat/models?base_url=http://127.0.0.1:11434/v1")
+        .await
+        .assert_ok()
+        .assert_see("http://127.0.0.1:11434/v1")
+        .assert_see("models");
+
+    app.get(web::TOOLS_DIAGNOSTIC_CHAT_DETECT_LOCAL)
+        .await
+        .assert_ok()
+        .assert_see("harnesses");
+
+    Ok(())
+}

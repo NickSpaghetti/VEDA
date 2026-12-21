@@ -5,6 +5,7 @@
  */
 
 import { LocatorApiBroker } from "./brokers/locator-api-broker.js";
+import { RealtimeStreamBroker } from "./brokers/realtime-stream-broker.js";
 import { SceneBroker } from "./brokers/scene-broker.js";
 import { SchematicDomBroker } from "./brokers/schematic-dom-broker.js";
 import { WorkbenchViewExposer } from "./exposers/workbench-view-exposer.js";
@@ -36,6 +37,7 @@ async function bootstrapLocatorWorkbench() {
     const initialTheme = rawTheme === THEMES.LIGHT ? THEMES.LIGHT : THEMES.DARK;
 
     const apiBroker = new LocatorApiBroker();
+    const realtimeBroker = new RealtimeStreamBroker();
     const cameraFocusService = new CameraFocusService();
     const smokeTestService = new SmokeTestService();
     const faultSimService = new FaultSimService();
@@ -62,6 +64,7 @@ async function bootstrapLocatorWorkbench() {
         apiBroker,
         sceneBroker,
         schematicBroker,
+        realtimeBroker,
         cameraFocusService,
         smokeTestService,
         faultSimService,

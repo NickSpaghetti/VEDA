@@ -7,9 +7,11 @@
 //! Hypermedia HTMX trigger payload so the browser swaps `#sidebar-body` in
 //! place without resetting live `uPlot` zoom or pinned crosshairs.
 
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 use tokio::sync::broadcast;
+use veda_core::locator::LocatorDirective;
 
 /// Live update event emitted whenever a validated report is persisted.
 #[derive(Debug, Clone)]
@@ -42,4 +44,38 @@ pub fn publish_report_update(event: ReportPublishedEvent) {
 #[must_use]
 pub fn subscribe_report_updates() -> broadcast::Receiver<ReportPublishedEvent> {
     hub().subscribe()
+}
+
+/// Live camera and highlight directive batch pushed to connected locator clients.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LocatorDirectiveEvent {
+    /// Optional target session public ID; `None` broadcasts to standalone views.
+    pub session_id: Option<String>,
+    /// Validated UI directives to apply in the 3D and 2D workbench.
+    pub directives: Vec<LocatorDirective>,
+    /// Optional concise note describing why the agent moved the view.
+    pub note: Option<String>,
+    /// Origin label such as `mcp` or `chat`.
+    pub source: String,
+}
+
+static LOCATOR_HUB: OnceLock<broadcast::Sender<LocatorDirectiveEvent>> = OnceLock::new();
+
+fn locator_hub() -> &'static broadcast::Sender<LocatorDirectiveEvent> {
+    LOCATOR_HUB.get_or_init(|| {
+        let (tx, _rx) = broadcast::channel(64);
+        tx
+    })
+}
+
+/// Broadcasts validated locator directives to connected SSE workbench clients.
+#[must_use]
+pub fn publish_locator_directives(event: LocatorDirectiveEvent) -> usize {
+    locator_hub().send(event).unwrap_or(0)
+}
+
+/// Subscribes to live locator directive SSE events.
+#[must_use]
+pub fn subscribe_locator_directives() -> broadcast::Receiver<LocatorDirectiveEvent> {
+    locator_hub().subscribe()
 }

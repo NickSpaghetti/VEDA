@@ -401,8 +401,11 @@
     }
     .veda-drawer-body {
       flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
       overflow-y: auto;
-      padding: 10px 12px 16px;
+      padding: 10px 12px 12px;
     }
     .veda-tool-rail {
       width: 44px;
@@ -1081,6 +1084,143 @@
         emitLayoutChanged();
       }
 
+      function getPageContext() {
+        const path = window.location.pathname || "/";
+        const params = new URLSearchParams(window.location.search || "");
+        const locatorEl = document.getElementById("locator-shell");
+        const archSelect = document.getElementById("archetype-select");
+        let page = "home";
+        let session = params.get("session") || "";
+        let vehicle = "";
+        if (path.indexOf("/p/engine-locator/") === 0) {
+          page = "engine-locator";
+        } else if (path.indexOf("/sessions/") === 0 && path !== "/sessions/new") {
+          page = "session";
+          session = path.split("/")[2] || session;
+        } else if (path.indexOf("/vehicles/") === 0) {
+          page = "vehicle";
+          vehicle = path.split("/")[2] || "";
+        } else if (path.indexOf("/inspector") === 0) {
+          page = "inspector";
+        } else if (path.indexOf("/guide") === 0) {
+          page = "guides";
+        } else if (path.indexOf("/settings") === 0) {
+          page = "settings";
+        }
+        if (!session && locatorEl) {
+          session = locatorEl.getAttribute("data-session-id") || "";
+        }
+        const archetype = (archSelect && archSelect.value) || (locatorEl && locatorEl.getAttribute("data-archetype")) || "";
+        const selectedPart = (locatorEl && (locatorEl.getAttribute("data-selected-part") || locatorEl.getAttribute("data-initial-focus"))) || "";
+        return { page: page, session: session, vehicle: vehicle, archetype: archetype, selected_part: selectedPart };
+      }
+
+      function readXsrfToken() {
+        const raw = document.cookie || "";
+        const parts = raw.split(";");
+        for (let i = 0; i < parts.length; i++) {
+          const item = parts[i].trim();
+          if (item.indexOf("XSRF-TOKEN=") === 0) {
+            try { return decodeURIComponent(item.slice("XSRF-TOKEN=".length)); } catch (_) { return ""; }
+          }
+        }
+        return "";
+      }
+
+      function submitDiagnosticChat(ev, form) {
+        if (ev) ev.preventDefault();
+        const input = document.getElementById("veda-chat-input");
+        const feed = document.getElementById("veda-chat-feed");
+        const statusEl = document.getElementById("veda-chat-status");
+        const sendBtn = document.getElementById("veda-chat-send-btn");
+        if (!input || !feed) return false;
+        const message = (input.value || "").trim();
+        if (!message) return false;
+
+        const ctx = getPageContext();
+        const userCard = document.createElement("div");
+        userCard.className = "tool-card";
+        userCard.style.background = "var(--surface-active)";
+        userCard.textContent = message;
+        feed.appendChild(userCard);
+        input.value = "";
+        feed.scrollTop = feed.scrollHeight;
+
+        if (statusEl) statusEl.textContent = "Thinking";
+        if (sendBtn) sendBtn.disabled = true;
+
+        const headers = { "Content-Type": "application/json", "Accept": "application/json" };
+        const xsrf = readXsrfToken();
+        if (xsrf) headers["X-XSRF-TOKEN"] = xsrf;
+
+        fetch("/tools/diagnostic-chat/send", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: headers,
+          body: JSON.stringify({
+            page: ctx.page,
+            session_id: ctx.session || null,
+            vehicle_id: ctx.vehicle || null,
+            archetype: ctx.archetype || null,
+            selected_part: ctx.selected_part || null,
+            message: message,
+            register: "plain"
+          })
+        })
+          .then(function (r) { return r.json(); })
+          .then(function (data) {
+            const replyCard = document.createElement("div");
+            replyCard.className = "tool-card";
+            const textEl = document.createElement("p");
+            textEl.className = "tool-card-body";
+            textEl.style.margin = "0";
+            textEl.textContent = data.reply || data.error || "No response.";
+            replyCard.appendChild(textEl);
+
+            if (data.provider_mode === "unconfigured" || data.provider_mode === "offline_kill_switch") {
+              const link = document.createElement("a");
+              link.href = "/settings#sec-plugins";
+              link.target = "_blank";
+              link.rel = "noopener noreferrer";
+              link.textContent = "Open Plugin Settings";
+              link.style.display = "inline-block";
+              link.style.marginTop = "0.45rem";
+              link.style.fontSize = "0.76rem";
+              link.style.color = "var(--accent)";
+              link.style.textDecoration = "underline";
+              replyCard.appendChild(link);
+            }
+
+            if (Array.isArray(data.verified_badges) && data.verified_badges.length > 0) {
+              const row = document.createElement("div");
+              row.style.display = "flex";
+              row.style.flexWrap = "wrap";
+              row.style.gap = "0.3rem";
+              row.style.marginTop = "0.45rem";
+              for (let j = 0; j < data.verified_badges.length; j++) {
+                const b = document.createElement("span");
+                b.className = "tool-badge mono";
+                b.textContent = data.verified_badges[j];
+                row.appendChild(b);
+              }
+              replyCard.appendChild(row);
+            }
+            feed.appendChild(replyCard);
+            feed.scrollTop = feed.scrollHeight;
+          })
+          .catch(function () {
+            const errCard = document.createElement("div");
+            errCard.className = "tool-card";
+            errCard.textContent = "Failed to reach diagnostic chat endpoint.";
+            feed.appendChild(errCard);
+          })
+          .finally(function () {
+            if (statusEl) statusEl.textContent = "Ready";
+            if (sendBtn) sendBtn.disabled = false;
+          });
+        return false;
+      }
+
       function toggleTool(btn) {
         const id = btn.getAttribute("data-tool-id");
         if (!id) return;
@@ -1089,7 +1229,17 @@
           return;
         }
         const title = btn.getAttribute("data-tool-title") || "Tool";
-        const url = btn.getAttribute("data-tool-url");
+        let url = btn.getAttribute("data-tool-url");
+        if (url === "/tools/diagnostic-chat") {
+          const ctx = getPageContext();
+          const qs = new URLSearchParams();
+          if (ctx.page) qs.set("page", ctx.page);
+          if (ctx.session) qs.set("session", ctx.session);
+          if (ctx.vehicle) qs.set("vehicle", ctx.vehicle);
+          if (ctx.archetype) qs.set("archetype", ctx.archetype);
+          if (ctx.selected_part) qs.set("selected_part", ctx.selected_part);
+          url = url + "?" + qs.toString();
+        }
         const badge = btn.getAttribute("data-tool-badge") || "";
         const meta = btn.getAttribute("data-tool-meta") || "";
 
@@ -1179,6 +1329,8 @@
         closeMobileOverlays: closeMobileOverlays,
         openCmdk: openCmdk,
         closeCmdk: closeCmdk,
+        getPageContext: getPageContext,
+        submitDiagnosticChat: submitDiagnosticChat,
       };
 
       document.addEventListener("DOMContentLoaded", function () {

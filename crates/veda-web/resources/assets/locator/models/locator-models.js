@@ -8,7 +8,7 @@
  * @typedef {"3d" | "split" | "2d"} ViewMode
  * @typedef {"plain" | "tech"} LanguageRegister
  * @typedef {"persp" | "ortho"} ProjectionMode
- * @typedef {"probe" | "faults" | "chat"} IslandTab
+ * @typedef {"probe" | "faults"} IslandTab
  * @typedef {"dark" | "light"} ThemeMode
  * @typedef {"tract" | "leak"} SmokeParticleKind
  * @typedef {"orbit" | "pan"} DragMode
@@ -298,6 +298,54 @@
  */
 
 /**
+ * @typedef {Object} LocatorDirective
+ * @property {"focus_node" | "highlight_nets" | "set_layer" | "start_smoke_test"} op
+ * @property {string} [node_id]
+ * @property {number | null} [zoom]
+ * @property {Array<string>} [net_ids]
+ * @property {boolean} [pulse]
+ * @property {string | number} [layer]
+ * @property {boolean} [visible]
+ * @property {string} [mode]
+ */
+
+/**
+ * @typedef {Object} ChatMessage
+ * @property {"user" | "assistant"} role
+ * @property {string} text
+ * @property {Array<string>} [verified_badges]
+ * @property {Array<LocatorDirective>} [directives]
+ * @property {string | null} [note]
+ * @property {boolean} [isError]
+ */
+
+/**
+ * @typedef {Object} ChatApiRequest
+ * @property {string | null} [session_id]
+ * @property {string} archetype
+ * @property {string} message
+ * @property {LanguageRegister} register
+ */
+
+/**
+ * @typedef {Object} ChatApiResponse
+ * @property {string} reply
+ * @property {Array<LocatorDirective>} [directives]
+ * @property {Array<string>} [verified_badges]
+ * @property {string | null} [note]
+ * @property {string} [provider]
+ * @property {string} [error]
+ */
+
+/**
+ * @typedef {Object} DirectiveBatchEvent
+ * @property {string | null} [session_id]
+ * @property {Array<LocatorDirective>} directives
+ * @property {string | null} [note]
+ * @property {string} [source]
+ */
+
+/**
  * @typedef {Object} WorkbenchState
  * @property {string} sessionId
  * @property {string} archetype
@@ -315,6 +363,8 @@
  * @property {string} activeSchematic
  * @property {string} activeFault
  * @property {IslandTab} activeTab
+ * @property {boolean} agentControlling
+ * @property {string} agentNote
  * @property {boolean} loading
  * @property {string | null} error
  */
@@ -349,12 +399,11 @@ export const PROJECTIONS = Object.freeze({
 
 /**
  * Right-island tab identifiers.
- * @type {Readonly<{ PROBE: "probe", FAULTS: "faults", CHAT: "chat" }>}
+ * @type {Readonly<{ PROBE: "probe", FAULTS: "faults" }>}
  */
 export const ISLAND_TABS = Object.freeze({
     PROBE: "probe",
     FAULTS: "faults",
-    CHAT: "chat",
 });
 
 /**
@@ -428,6 +477,8 @@ export const DEFAULT_SCHEMATIC_SLUG = "o2-narrowband";
  *   ARCHETYPES: string,
  *   PLAN: string,
  *   SCHEMATICS: string,
+ *   EVENTS: string,
+ *   DIRECTIVES: string,
  *   QUERY_SESSION: string,
  *   QUERY_ARCHETYPE: string
  * }>}
@@ -437,8 +488,43 @@ export const API_ENDPOINTS = Object.freeze({
     ARCHETYPES: "/archetypes",
     PLAN: "/plan",
     SCHEMATICS: "/api/v1/plugins/engine-locator/schematics",
+    EVENTS: "/api/v1/plugins/engine-locator/events",
+    DIRECTIVES: "/api/v1/plugins/engine-locator/directives",
     QUERY_SESSION: "session",
     QUERY_ARCHETYPE: "archetype",
+});
+
+/**
+ * Validated agent UI directive operation identifiers.
+ * @type {Readonly<{
+ *   FOCUS_NODE: "focus_node",
+ *   HIGHLIGHT_NETS: "highlight_nets",
+ *   SET_LAYER: "set_layer",
+ *   START_SMOKE_TEST: "start_smoke_test"
+ * }>}
+ */
+export const DIRECTIVE_OPS = Object.freeze({
+    FOCUS_NODE: "focus_node",
+    HIGHLIGHT_NETS: "highlight_nets",
+    SET_LAYER: "set_layer",
+    START_SMOKE_TEST: "start_smoke_test",
+});
+
+/**
+ * Server-Sent Events (SSE) channel event names for live locator directives.
+ * @type {Readonly<{ DIRECTIVE: "directive" }>}
+ */
+export const SSE_EVENTS = Object.freeze({
+    DIRECTIVE: "directive",
+});
+
+/**
+ * CSRF cookie and header names used by Laravel Rust POST endpoints.
+ * @type {Readonly<{ COOKIE_NAME: string, HEADER_NAME: string }>}
+ */
+export const CSRF_CONFIG = Object.freeze({
+    COOKIE_NAME: "XSRF-TOKEN",
+    HEADER_NAME: "X-XSRF-TOKEN",
 });
 
 /**
@@ -499,6 +585,20 @@ export const LAYER_LABELS = Object.freeze({
     [LAYER_IDS.EXHAUST]: "Exhaust",
     [LAYER_IDS.WIRING]: "Wiring",
     [LAYER_IDS.GROUNDS]: "Grounds",
+});
+
+/**
+ * Snake-case spatial layer names mapped to numeric layer identifiers.
+ * @type {Readonly<Record<string, number>>}
+ */
+export const LAYER_NAME_TO_ID = Object.freeze({
+    block: LAYER_IDS.BLOCK,
+    intake: LAYER_IDS.INTAKE,
+    fuel: LAYER_IDS.FUEL,
+    ignition: LAYER_IDS.IGNITION,
+    exhaust: LAYER_IDS.EXHAUST,
+    wiring: LAYER_IDS.WIRING,
+    grounds: LAYER_IDS.GROUNDS,
 });
 
 /**

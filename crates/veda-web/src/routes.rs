@@ -42,6 +42,8 @@ pub mod views {
     pub const TOOLS_CALCULATORS: &str = "veda::tools._calculators";
     /// Right tool rail compact Engine and Wiring Locator drawer fragment.
     pub const TOOLS_ENGINE_LOCATOR_PANEL: &str = "veda::tools._engine_locator_panel";
+    /// Right tool rail global page-aware Diagnostic Agent Chat fragment.
+    pub const TOOLS_DIAGNOSTIC_CHAT: &str = "veda::tools._diagnostic_chat";
     /// Full-page Engine and Wiring Locator workbench.
     pub const LOCATOR_WORKBENCH: &str = "veda::locator.workbench";
     /// Command palette Quick Jump dialog results fragment.
@@ -86,6 +88,10 @@ pub mod web {
     pub const API_LOCATOR_SCHEMATICS: &str = "/api/v1/plugins/engine-locator/schematics";
     /// Plugin API route returning one rendered pure-Rust 2D schematic and metadata.
     pub const API_LOCATOR_SCHEMATIC: &str = "/api/v1/plugins/engine-locator/schematics/{slug}";
+    /// Plugin SSE stream pushing live validated locator directives to the workbench.
+    pub const API_LOCATOR_EVENTS: &str = "/api/v1/plugins/engine-locator/events";
+    /// Plugin API route accepting validated locator directives from MCP or agents.
+    pub const API_LOCATOR_DIRECTIVES: &str = "/api/v1/plugins/engine-locator/directives";
     /// Embedded Ice-Cyan VFD SVG browser favicon and brand mark.
     pub const FAVICON_SVG: &str = "/favicon.svg";
     /// Embedded 32x32 Ice-Cyan VFD PNG browser favicon.
@@ -150,6 +156,8 @@ pub mod web {
     pub const SETTINGS_PLUGIN_TOGGLE: &str = "/settings/plugins/{plugin_id}/toggle";
     /// Save or rotate an AEAD-encrypted plugin API key.
     pub const SETTINGS_PLUGIN_SECRET: &str = "/settings/plugins/{plugin_id}/secret";
+    /// Save non-secret plugin configuration fields.
+    pub const SETTINGS_PLUGIN_CONFIG: &str = "/settings/plugins/{plugin_id}/config";
     /// Clear a stored encrypted plugin API key.
     pub const SETTINGS_PLUGIN_SECRET_CLEAR: &str = "/settings/plugins/{plugin_id}/secret/clear";
     /// Install a Tier-1 declarative TOML Data Pack via multipart upload.
@@ -184,6 +192,14 @@ pub mod web {
     pub const TOOLS_CALCULATORS: &str = "/tools/calculators";
     /// Right tool rail compact Engine and Wiring Locator session panel route.
     pub const TOOLS_ENGINE_LOCATOR_PANEL: &str = "/tools/engine-locator/panel";
+    /// Right tool rail global page-aware Diagnostic Agent Chat panel route.
+    pub const TOOLS_DIAGNOSTIC_CHAT: &str = "/tools/diagnostic-chat";
+    /// Right tool rail global page-aware Diagnostic Agent Chat send endpoint.
+    pub const TOOLS_DIAGNOSTIC_CHAT_SEND: &str = "/tools/diagnostic-chat/send";
+    /// Model auto-discovery endpoint querying `GET {base_url}/models` for Diagnostic Agent Chat.
+    pub const TOOLS_DIAGNOSTIC_CHAT_MODELS: &str = "/tools/diagnostic-chat/models";
+    /// Local loopback harness auto-detection endpoint for Ollama, LM Studio, llama.cpp, and vLLM.
+    pub const TOOLS_DIAGNOSTIC_CHAT_DETECT_LOCAL: &str = "/tools/diagnostic-chat/detect-local";
     /// Command palette Quick Jump search route.
     pub const TOOLS_QUICK_JUMP: &str = "/tools/quick-jump";
 
@@ -266,6 +282,8 @@ pub mod api_v1 {
     pub const SESSION_ANALYSIS_MOUNT: &str = "/v1/sessions/{id}/analysis";
     /// Mounted pattern for `GET /api/v1/sessions/{id}/export/{format}`.
     pub const SESSION_EXPORT_MOUNT: &str = "/v1/sessions/{id}/export/{format}";
+    /// Mounted pattern for `POST /api/v1/plugins/engine-locator/directives`.
+    pub const LOCATOR_DIRECTIVES_MOUNT: &str = "/v1/plugins/engine-locator/directives";
 
     /// Full path for `GET /api/v1/health`.
     pub const HEALTH: &str = "/api/v1/health";
