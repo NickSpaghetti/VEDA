@@ -2075,6 +2075,11 @@ pub fn rank_suspects(
                 HealthCheckId::KoeoParity => {
                     *scores.entry("maf-sensor").or_insert(0) += 45;
                 }
+                HealthCheckId::BoostTracking => {
+                    primary = primary.max(PrimaryFault::Boost);
+                    *scores.entry("intake-boot").or_insert(0) += 65;
+                    recommended_smoke_mode = SmokeTestMode::Boost;
+                }
                 HealthCheckId::Cooling
                 | HealthCheckId::ChargingVoltage
                 | HealthCheckId::FuelRailPressure => {}

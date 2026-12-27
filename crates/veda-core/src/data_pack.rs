@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::analysis::CanonicalChannel;
 use crate::build_profile::{
     FuelType, FuelingArchitecture, InductionType, ProfileSource, VehicleBuildProfile,
 };
@@ -29,6 +30,8 @@ pub const MAX_PACK_LOCATIONS: usize = 500;
 pub const MAX_PACK_PINOUTS: usize = 2_000;
 /// Maximum `[[smoke_profiles]]` entries permitted in a single Data Pack.
 pub const MAX_PACK_SMOKE_PROFILES: usize = 64;
+/// Maximum `[[pid_aliases]]` entries permitted in a single Data Pack.
+pub const MAX_PACK_PID_ALIASES: usize = 512;
 
 /// One vehicle specification entry inside a Tier-1 TOML Data Pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -252,6 +255,26 @@ pub struct SmokeProfilePackEntry {
     pub notes: Option<String>,
 }
 
+/// One manufacturer-specific channel label alias mapping an OEM PID into a [`CanonicalChannel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PidAliasPackEntry {
+    /// Case-insensitive substring or exact channel label emitted by the OEM scanner.
+    #[schemars(length(min = 1))]
+    pub channel_match: String,
+    /// Target canonical VEDA signal role used by deterministic analysis and health checks.
+    pub canonical_role: CanonicalChannel,
+    /// Optional manufacturer make scope such as `"Ford"`.
+    #[serde(default)]
+    pub make: Option<String>,
+    /// Optional unit hint such as `"kPa"`, `"psi"`, or `"%"`.
+    #[serde(default)]
+    pub unit_hint: Option<String>,
+    /// Optional documentation note.
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
 /// Provenance summary attached to a locator plan when a Tier-1 Data Pack is active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveDataPackSummary {
@@ -290,6 +313,9 @@ pub struct DataPack {
     /// Optional engine-specific pressurized smoke-test hookup and leak profiles.
     #[serde(default)]
     pub smoke_profiles: Vec<SmokeProfilePackEntry>,
+    /// Optional OEM scanner channel label aliases mapped onto VEDA canonical signal roles.
+    #[serde(default)]
+    pub pid_aliases: Vec<PidAliasPackEntry>,
 }
 
 fn is_valid_slug(raw: &str) -> bool {
@@ -444,9 +470,10 @@ impl DataPack {
             && self.locations.is_empty()
             && self.pinouts.is_empty()
             && self.smoke_profiles.is_empty()
+            && self.pid_aliases.is_empty()
         {
             errors.push(
-                "Data Pack must define at least one [[vehicle_specs]], [[oem_dtcs]], [[locations]], [[pinouts]], or [[smoke_profiles]] entry."
+                "Data Pack must define at least one [[vehicle_specs]], [[oem_dtcs]], [[locations]], [[pinouts]], [[smoke_profiles]], or [[pid_aliases]] entry."
                     .to_owned(),
             );
         }
@@ -485,6 +512,18 @@ impl DataPack {
             errors.push(format!(
                 "smoke_profiles exceeds maximum of {MAX_PACK_SMOKE_PROFILES} entries."
             ));
+        }
+        if self.pid_aliases.len() > MAX_PACK_PID_ALIASES {
+            errors.push(format!(
+                "pid_aliases exceeds maximum of {MAX_PACK_PID_ALIASES} entries."
+            ));
+        }
+        for (idx, alias) in self.pid_aliases.iter().enumerate() {
+            if alias.channel_match.trim().is_empty() {
+                errors.push(format!(
+                    "pid_aliases[{idx}].channel_match must not be empty."
+                ));
+            }
         }
     }
 

@@ -139,6 +139,31 @@ fn catalog_search_and_multi_dtc_list_parsing_work() {
 }
 
 #[test]
+fn parses_iso_14229_uds_status_bytes_and_flags() -> Result<(), Box<dyn std::error::Error>> {
+    let p0234 = parse_dtc("P0234:00-EC").ok_or("valid UDS code with status byte")?;
+    assert_eq!(p0234.canonical, "P0234:00-EC");
+    assert_eq!(p0234.base_code, "P0234");
+    assert_eq!(p0234.failure_type_byte, Some(0x00));
+    assert_eq!(p0234.status_byte, Some(0xEC));
+    let flags = p0234.status_flags.ok_or("decoded UDS status flags")?;
+    assert!(flags.warning_indicator_requested);
+    assert!(flags.confirmed_dtc);
+    assert!(flags.pending_dtc);
+    assert!(flags.test_failed_since_clear);
+    assert!(!flags.test_failed);
+    assert!(flags.labels_plain().contains(&"Check Engine Light On"));
+    assert!(flags.labels_technical().contains(&"confirmedDTC"));
+
+    let p0316 = parse_dtc("P0316:00-28").ok_or("valid UDS code")?;
+    assert_eq!(p0316.status_byte, Some(0x28));
+    let f2 = p0316.status_flags.ok_or("flags")?;
+    assert!(!f2.warning_indicator_requested);
+    assert!(f2.confirmed_dtc);
+    assert!(f2.test_failed_since_clear);
+    Ok(())
+}
+
+#[test]
 fn multi_dtc_evaluation_unions_channels_and_detects_sequential_correlation() {
     let n = 20usize;
     let runtime: Vec<String> = (0..n).map(|i| i.to_string()).collect();

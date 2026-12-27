@@ -17,6 +17,7 @@
 //! - **Peak and EVAP checks**: records peak `MAP` boost, peak `FRP`, and
 //!   fuel-trim behavior when EVAP purge is inactive versus active.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::channel::Channel;
@@ -60,7 +61,7 @@ impl BinAxis {
 }
 
 /// Canonical automotive telemetry signal roles recognized by the analyzer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CanonicalChannel {
     /// Engine speed in `rpm`.
@@ -75,8 +76,14 @@ pub enum CanonicalChannel {
     Ltft,
     /// Primary oxygen sensor equivalence ratio in `lambda`.
     Lambda,
-    /// Fuel rail pressure in `kPa`.
+    /// Actual fuel rail pressure in `kPa`.
     Frp,
+    /// Desired or target fuel rail pressure in `kPa`.
+    FrpDesired,
+    /// Actual low-side fuel supply pressure in `kPa`.
+    LpfpActual,
+    /// Desired low-side fuel supply pressure in `kPa`.
+    LpfpDesired,
     /// Commanded evaporative purge duty cycle in `%`.
     EvapPurge,
     /// Categorical fuel system closed or open loop status.
@@ -89,6 +96,16 @@ pub enum CanonicalChannel {
     AmbientAirTemp,
     /// Control module or battery charging system voltage in `V`.
     BatteryVoltage,
+    /// Measured turbocharger or throttle-inlet boost pressure in `kPa`.
+    BoostActual,
+    /// Desired or commanded turbocharger boost pressure in `kPa`.
+    BoostDesired,
+    /// Turbocharger wastegate control solenoid duty cycle in `%`.
+    WastegateDuty,
+    /// Turbocharger bypass or diverter valve command.
+    BypassValve,
+    /// Commanded electronic throttle actuator position in `%`.
+    ThrottleCommanded,
 }
 
 /// Key-on engine-off parity check between two physical sensors at `RPM == 0`.
@@ -149,6 +166,30 @@ pub struct EvapTrimSplit {
     pub purge_active_mean_total: Option<f64>,
 }
 
+/// Deterministic desired-versus-actual turbocharger boost tracking summary.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoostTrackingSummary {
+    /// Number of valid paired desired and actual boost frames analyzed.
+    pub sample_count: usize,
+    /// Peak measured boost pressure in `kPa`.
+    pub peak_actual_kpa: f64,
+    /// Desired boost pressure at the peak measured frame in `kPa`.
+    pub desired_at_peak_kpa: f64,
+    /// Largest positive overshoot (`actual - desired`) in `kPa`.
+    pub max_overshoot_kpa: f64,
+    /// Zero-based frame index of `max_overshoot_kpa`.
+    pub max_overshoot_frame: usize,
+    /// Largest negative undershoot (`actual - desired`) in `kPa`.
+    pub max_undershoot_kpa: f64,
+    /// Zero-based frame index of `max_undershoot_kpa`.
+    pub max_undershoot_frame: usize,
+    /// Idle or no-load `|actual_boost - baro|` parity delta in `kPa`, if measurable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle_sensor_baro_delta_kpa: Option<f64>,
+    /// Whether the ECU pulled commanded throttle back during or right after peak overshoot.
+    pub throttle_cut_during_overshoot: bool,
+}
+
 /// Deterministic analysis output computed from a single [`Session`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionAnalysis {
@@ -174,6 +215,128 @@ pub struct SessionAnalysis {
     pub frp_peak: Option<PeakReading>,
     /// Closed-Loop total trim split by EVAP purge activity.
     pub evap_correlation: Option<EvapTrimSplit>,
+    /// Desired-versus-actual boost tracking summary when enhanced PCM boost channels are present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boost_tracking: Option<BoostTrackingSummary>,
+}
+
+/// High-level diagnostic subsystem used to group large multi-module channel lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelSubsystem {
+    /// Turbocharger boost, wastegate, bypass valve, and charge-air cooling.
+    BoostAndTurbo,
+    /// Fuel trims, rail pressure, injectors, oxygen sensors, and airflow.
+    FuelAndAir,
+    /// Spark timing, knock counters, camshafts, and misfire monitors.
+    IgnitionAndMisfire,
+    /// Coolant temperature, coolant level, radiator fan, and ambient thermal channels.
+    CoolingAndThermal,
+    /// Gear selection, shaft speeds, torque converter slip, and shift behavior.
+    TransmissionAndDrivetrain,
+    /// Anti-lock brakes, wheel speeds, brake pedal pressure, and steering.
+    BrakesAndChassis,
+    /// Battery voltage, climate control, doors, liftgate, lighting, and body modules.
+    BodyAndElectrical,
+    /// Evaporative purge, fuel tank pressure, and emissions readiness.
+    EvapAndEmissions,
+    /// General or uncategorized telemetry channels.
+    General,
+}
+
+impl ChannelSubsystem {
+    /// Returns a Plain English subsystem group label with zero abbreviations.
+    #[must_use]
+    pub const fn label_plain(self) -> &'static str {
+        match self {
+            Self::BoostAndTurbo => "Turbocharger and Boost",
+            Self::FuelAndAir => "Fuel and Air Metering",
+            Self::IgnitionAndMisfire => "Ignition, Timing, and Misfire",
+            Self::CoolingAndThermal => "Cooling and Temperatures",
+            Self::TransmissionAndDrivetrain => "Transmission and Drivetrain",
+            Self::BrakesAndChassis => "Brakes, Steering, and Chassis",
+            Self::BodyAndElectrical => "Body, Climate, and Electrical",
+            Self::EvapAndEmissions => "Emissions and Fuel Vapor",
+            Self::General => "General Telemetry",
+        }
+    }
+}
+
+/// Classifies any OBD-II or OEM enhanced channel label into a [`ChannelSubsystem`].
+#[must_use]
+pub fn classify_channel_subsystem(label: &str) -> ChannelSubsystem {
+    let low = label.trim().to_ascii_lowercase();
+    if low.contains("boost")
+        || low.contains("wastegate")
+        || low.contains("charge air")
+        || low.contains("throttle inlet")
+        || low.contains("bypass valve")
+        || low.contains("turbo")
+    {
+        return ChannelSubsystem::BoostAndTurbo;
+    }
+    if low.contains("evap")
+        || low.contains("fuel tank pressure")
+        || low.contains("catalyst")
+        || low.contains("obd drive cycle")
+    {
+        return ChannelSubsystem::EvapAndEmissions;
+    }
+    if low.contains("fuel")
+        || low.contains("trim")
+        || low.contains("lambda")
+        || low.contains("equivalence")
+        || low.contains("o2")
+        || low.contains("oxygen")
+        || low.contains("airflow")
+        || low.contains("maf")
+        || low.contains("manifold absolute")
+        || low.contains("barometric")
+    {
+        return ChannelSubsystem::FuelAndAir;
+    }
+    if low.contains("misfire")
+        || low.contains("knock")
+        || low.contains("ignition")
+        || low.contains("camshaft")
+        || low.contains("cmp")
+        || low.contains("ckp")
+        || low.contains("acceleration value of cylinder")
+    {
+        return ChannelSubsystem::IgnitionAndMisfire;
+    }
+    if low.contains("coolant") || low.contains("ambient air") || low.contains("intake air temp") {
+        return ChannelSubsystem::CoolingAndThermal;
+    }
+    if low.contains("gear")
+        || low.contains("turbine shaft")
+        || low.contains("output shaft")
+        || low.contains("torque converter")
+        || low.contains("shift")
+        || low.contains("axle")
+        || low.contains("transmission")
+    {
+        return ChannelSubsystem::TransmissionAndDrivetrain;
+    }
+    if low.contains("brake")
+        || low.contains("wheel speed")
+        || low.contains("steering")
+        || low.contains("abs")
+        || low.contains("yaw")
+    {
+        return ChannelSubsystem::BrakesAndChassis;
+    }
+    if low.contains("battery")
+        || low.contains("voltage")
+        || low.contains("air conditioning")
+        || low.contains("hvac")
+        || low.contains("door")
+        || low.contains("liftgate")
+        || low.contains("airbag")
+    {
+        return ChannelSubsystem::BodyAndElectrical;
+    }
+    ChannelSubsystem::General
 }
 
 /// Resolves a [`CanonicalChannel`] from `session` using normalized label matching.
@@ -286,6 +449,17 @@ pub fn analyze_session(session: &Session) -> SessionAnalysis {
     let frp_peak = compute_peak(frame_count, frp_ch, lam_ch, None);
     let evap_correlation = compute_evap_split(frame_count, &cl_flags, evap_ch, stft_ch, ltft_ch);
 
+    let boost_actual_ch = resolve_canonical_channel(session, CanonicalChannel::BoostActual);
+    let boost_desired_ch = resolve_canonical_channel(session, CanonicalChannel::BoostDesired);
+    let throttle_cmd_ch = resolve_canonical_channel(session, CanonicalChannel::ThrottleCommanded);
+    let boost_tracking = compute_boost_tracking(
+        frame_count,
+        boost_actual_ch,
+        boost_desired_ch,
+        baro_ch,
+        throttle_cmd_ch,
+    );
+
     SessionAnalysis {
         frame_count,
         closed_loop_frames,
@@ -298,6 +472,7 @@ pub fn analyze_session(session: &Session) -> SessionAnalysis {
         boost_peak,
         frp_peak,
         evap_correlation,
+        boost_tracking,
     }
 }
 
@@ -316,24 +491,49 @@ fn is_closed_loop_label(raw: &str) -> bool {
         || lower.contains("closed loop")
 }
 
+fn is_status_or_electrical_aux(lower: &str) -> bool {
+    lower.contains("status")
+        || lower.contains("unreliable")
+        || lower.contains("fault")
+        || lower.contains("transducer")
+        || lower.contains("(v)")
+        || lower.contains("voltage")
+        || lower.contains("(hz)")
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustive CanonicalChannel keyword classifier covering standard OBD-II and OEM PCM labels"
+)]
 fn matches_role(raw_label: &str, role: CanonicalChannel) -> bool {
     let lower = raw_label.trim().to_ascii_lowercase();
     match role {
         CanonicalChannel::Rpm => {
-            lower == "rpm" || lower.contains("engine rpm") || lower.contains("engine speed")
+            !lower.contains("misfire")
+                && !lower.contains("desired")
+                && !lower.contains("shift")
+                && (lower == "rpm"
+                    || lower.contains("engine rpm")
+                    || lower.contains("engine speed")
+                    || lower.contains("revolutions per minute"))
         }
         CanonicalChannel::Map => {
-            lower == "map"
-                || lower == "map_kpa"
-                || lower.contains("intake map")
-                || lower.contains("manifold absolute pressure")
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "map"
+                    || lower == "map_kpa"
+                    || lower.contains("intake map")
+                    || lower.contains("manifold absolute pressure"))
         }
-        CanonicalChannel::Baro => lower == "baro" || lower.contains("barometric"),
+        CanonicalChannel::Baro => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "baro" || lower.contains("barometric"))
+        }
         CanonicalChannel::Stft => {
-            lower == "stft"
-                || lower.contains("short term fuel trim")
-                || lower.contains("stft bank 1")
-                || lower.contains("stft1")
+            !lower.contains("b1s2")
+                && (lower == "stft"
+                    || lower.contains("short term fuel trim")
+                    || lower.contains("stft bank 1")
+                    || lower.contains("stft1"))
         }
         CanonicalChannel::Ltft => {
             lower == "ltft"
@@ -344,26 +544,195 @@ fn matches_role(raw_label: &str, role: CanonicalChannel) -> bool {
         CanonicalChannel::Lambda => {
             lower == "lambda" || lower.contains("equivalence ratio") || lower.contains("lambda")
         }
-        CanonicalChannel::Frp => lower == "frp" || lower.contains("fuel rail pressure"),
+        CanonicalChannel::Frp => {
+            !is_status_or_electrical_aux(&lower)
+                && !lower.contains("desired")
+                && (lower == "frp" || lower.contains("fuel rail pressure"))
+        }
+        CanonicalChannel::FrpDesired => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "frp_des"
+                    || (lower.contains("fuel rail pressure") && lower.contains("desired")))
+        }
+        CanonicalChannel::LpfpActual => {
+            !is_status_or_electrical_aux(&lower)
+                && !lower.contains("desired")
+                && (lower == "lpfp" || lower.contains("low side fuel pressure"))
+        }
+        CanonicalChannel::LpfpDesired => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "lpfp_des"
+                    || (lower.contains("low side fuel pressure") && lower.contains("desired")))
+        }
         CanonicalChannel::EvapPurge => {
             lower.contains("evaporative purge") || lower.contains("evap purge")
         }
         CanonicalChannel::FuelSystem => {
-            lower.contains("fuel system") || lower == "fuel_loop" || lower == "loop_status"
+            (lower.contains("fuel system") && !lower.contains("monitor"))
+                || lower == "fuel_loop"
+                || lower == "loop_status"
         }
-        CanonicalChannel::CoolantTemp => lower == "ect" || lower.contains("coolant temp"),
-        CanonicalChannel::IntakeAirTemp => lower == "iat" || lower.contains("intake air temp"),
+        CanonicalChannel::CoolantTemp => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "ect" || lower.contains("coolant temp"))
+        }
+        CanonicalChannel::IntakeAirTemp => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "iat" || lower.contains("intake air temp"))
+        }
         CanonicalChannel::AmbientAirTemp => {
-            lower.contains("ambient air temp") || lower.contains("ambient temp")
+            !is_status_or_electrical_aux(&lower)
+                && (lower.contains("ambient air temp") || lower.contains("ambient temp"))
         }
         CanonicalChannel::BatteryVoltage => {
             lower == "voltage"
                 || lower == "vpwr"
                 || lower.contains("battery volt")
+                || lower.contains("battery positive volt")
                 || lower.contains("module volt")
                 || lower.contains("system volt")
         }
+        CanonicalChannel::BoostActual => {
+            !is_status_or_electrical_aux(&lower)
+                && !lower.contains("desired")
+                && !lower.contains("target")
+                && (lower == "tip"
+                    || lower == "boost"
+                    || lower == "boost_actual"
+                    || lower.contains("measured boost")
+                    || lower.contains("throttle inlet pressure")
+                    || lower.contains("turbocharger boost"))
+        }
+        CanonicalChannel::BoostDesired => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "tip_des"
+                    || lower == "boost_desired"
+                    || lower.contains("desired boost")
+                    || lower.contains("target boost")
+                    || (lower.contains("throttle inlet pressure") && lower.contains("desired")))
+        }
+        CanonicalChannel::WastegateDuty => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower == "wgc"
+                    || lower == "tc_wgc"
+                    || lower.contains("wastegate control")
+                    || lower.contains("wastegate duty")
+                    || lower.contains("boost control solenoid"))
+        }
+        CanonicalChannel::BypassValve => {
+            lower == "bpv"
+                || lower == "tc_bpv"
+                || lower.contains("bypass valve")
+                || lower.contains("diverter valve")
+        }
+        CanonicalChannel::ThrottleCommanded => {
+            !is_status_or_electrical_aux(&lower)
+                && (lower.contains("commanded throttle")
+                    || lower.contains("throttle actuator control"))
+        }
     }
+}
+
+fn pressure_to_kpa(val: f64, unit: &str) -> f64 {
+    let low = unit.trim().to_ascii_lowercase();
+    if low == "psi" {
+        val * 6.894_757
+    } else if low == "bar" {
+        val * 100.0
+    } else {
+        val
+    }
+}
+
+fn compute_boost_tracking(
+    frame_count: usize,
+    actual_ch: Option<&Channel>,
+    desired_ch: Option<&Channel>,
+    baro_ch: Option<&Channel>,
+    throttle_ch: Option<&Channel>,
+) -> Option<BoostTrackingSummary> {
+    let (Some(act_ch), Some(des_ch)) = (actual_ch, desired_ch) else {
+        return None;
+    };
+    let mut sample_count = 0usize;
+    let mut peak_actual_kpa = f64::NEG_INFINITY;
+    let mut desired_at_peak_kpa = 0.0;
+    let mut max_overshoot_kpa = f64::NEG_INFINITY;
+    let mut max_overshoot_frame = 0usize;
+    let mut max_undershoot_kpa = f64::INFINITY;
+    let mut max_undershoot_frame = 0usize;
+    let mut idle_deltas: Vec<f64> = Vec::new();
+
+    for i in 0..frame_count {
+        let frame = FrameIndex::new(i);
+        let (Some(a_raw), Some(d_raw)) = (act_ch.numeric_at(frame), des_ch.numeric_at(frame))
+        else {
+            continue;
+        };
+        let a = pressure_to_kpa(f64::from(a_raw), act_ch.unit().as_str());
+        let d = pressure_to_kpa(f64::from(d_raw), des_ch.unit().as_str());
+        if !a.is_finite() || !d.is_finite() {
+            continue;
+        }
+        sample_count += 1;
+        if a > peak_actual_kpa {
+            peak_actual_kpa = a;
+            desired_at_peak_kpa = d;
+        }
+        let delta = a - d;
+        if delta > max_overshoot_kpa {
+            max_overshoot_kpa = delta;
+            max_overshoot_frame = i;
+        }
+        if delta < max_undershoot_kpa {
+            max_undershoot_kpa = delta;
+            max_undershoot_frame = i;
+        }
+        if let Some(b_ch) = baro_ch
+            && let Some(b_raw) = b_ch.numeric_at(frame)
+        {
+            let baro = pressure_to_kpa(f64::from(b_raw), b_ch.unit().as_str());
+            if baro.is_finite() && (d - baro).abs() <= 2.5 {
+                idle_deltas.push((a - baro).abs());
+            }
+        }
+    }
+
+    if sample_count == 0 {
+        return None;
+    }
+
+    let idle_sensor_baro_delta_kpa = if idle_deltas.is_empty() {
+        None
+    } else {
+        idle_deltas.sort_by(f64::total_cmp);
+        Some(idle_deltas[idle_deltas.len() / 2])
+    };
+
+    let throttle_cut_during_overshoot = throttle_ch.is_some_and(|t_ch| {
+        let curr = t_ch
+            .numeric_at(FrameIndex::new(max_overshoot_frame))
+            .map(f64::from);
+        let next = if max_overshoot_frame + 1 < frame_count {
+            t_ch.numeric_at(FrameIndex::new(max_overshoot_frame + 1))
+                .map(f64::from)
+        } else {
+            None
+        };
+        matches!((curr, next), (Some(c), Some(n)) if c - n >= 15.0)
+    });
+
+    Some(BoostTrackingSummary {
+        sample_count,
+        peak_actual_kpa,
+        desired_at_peak_kpa,
+        max_overshoot_kpa,
+        max_overshoot_frame,
+        max_undershoot_kpa,
+        max_undershoot_frame,
+        idle_sensor_baro_delta_kpa,
+        throttle_cut_during_overshoot,
+    })
 }
 
 fn compute_koeo_parity(

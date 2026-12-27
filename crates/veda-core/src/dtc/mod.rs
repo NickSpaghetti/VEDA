@@ -144,10 +144,106 @@ impl DtcSubsystem {
     }
 }
 
-/// Structured result of parsing a 5-character OBD-II or 7-character UDS DTC.
+/// Decoded ISO 14229-1 UDS 8-bit DTC status availability mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "8-bit ISO 14229-1 UDS DTC status mask maps directly to 8 boolean flags"
+)]
+pub struct UdsStatusFlags {
+    /// Bit 0: test failed at the time of the request.
+    pub test_failed: bool,
+    /// Bit 1: test failed at least once during the current operation cycle.
+    pub test_failed_this_cycle: bool,
+    /// Bit 2: pending DTC detected on the current or last completed cycle.
+    pub pending_dtc: bool,
+    /// Bit 3: confirmed DTC stored in non-volatile memory.
+    pub confirmed_dtc: bool,
+    /// Bit 4: test has not completed since last DTC clear.
+    pub test_not_completed_since_clear: bool,
+    /// Bit 5: test failed at least once since last DTC clear.
+    pub test_failed_since_clear: bool,
+    /// Bit 6: test has not completed during the current operation cycle.
+    pub test_not_completed_this_cycle: bool,
+    /// Bit 7: Malfunction Indicator Lamp (MIL) warning requested.
+    pub warning_indicator_requested: bool,
+}
+
+impl UdsStatusFlags {
+    /// Decodes an ISO 14229-1 UDS status byte into individual flags.
+    #[must_use]
+    pub const fn from_byte(raw: u8) -> Self {
+        Self {
+            test_failed: (raw & 0x01) != 0,
+            test_failed_this_cycle: (raw & 0x02) != 0,
+            pending_dtc: (raw & 0x04) != 0,
+            confirmed_dtc: (raw & 0x08) != 0,
+            test_not_completed_since_clear: (raw & 0x10) != 0,
+            test_failed_since_clear: (raw & 0x20) != 0,
+            test_not_completed_this_cycle: (raw & 0x40) != 0,
+            warning_indicator_requested: (raw & 0x80) != 0,
+        }
+    }
+
+    /// Returns concise Plain English labels for active flags.
+    #[must_use]
+    pub fn labels_plain(self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.warning_indicator_requested {
+            out.push("Check Engine Light On");
+        }
+        if self.confirmed_dtc {
+            out.push("Confirmed");
+        }
+        if self.pending_dtc {
+            out.push("Pending");
+        }
+        if self.test_failed {
+            out.push("Active Now");
+        } else if self.test_failed_this_cycle {
+            out.push("Failed This Drive");
+        } else if self.test_failed_since_clear {
+            out.push("Failed Since Last Clear");
+        }
+        out
+    }
+
+    /// Returns standard ISO 14229-1 technical flag names for active bits.
+    #[must_use]
+    pub fn labels_technical(self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.warning_indicator_requested {
+            out.push("warningIndicatorRequested");
+        }
+        if self.confirmed_dtc {
+            out.push("confirmedDTC");
+        }
+        if self.pending_dtc {
+            out.push("pendingDTC");
+        }
+        if self.test_failed {
+            out.push("testFailed");
+        }
+        if self.test_failed_this_cycle {
+            out.push("testFailedThisOperationCycle");
+        }
+        if self.test_failed_since_clear {
+            out.push("testFailedSinceLastClear");
+        }
+        if self.test_not_completed_this_cycle {
+            out.push("testNotCompletedThisOperationCycle");
+        }
+        if self.test_not_completed_since_clear {
+            out.push("testNotCompletedSinceLastClear");
+        }
+        out
+    }
+}
+
+/// Structured result of parsing a 5-character OBD-II, 7-character UDS, or 9-character UDS+status DTC.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParsedDtc {
-    /// Normalized code string such as `"P0171"` or `"P0299-13"`.
+    /// Normalized code string such as `"P0171"`, `"P0299-13"`, or `"P0234:00-EC"`.
     pub canonical: String,
     /// 5-character base SAE J2012 code such as `"P0171"`.
     pub base_code: String,
@@ -167,11 +263,17 @@ pub struct ParsedDtc {
     pub failure_type_byte: Option<u8>,
     /// Optional human-readable Failure Type Byte description.
     pub failure_type_label: Option<&'static str>,
+    /// Optional ISO 14229-1 UDS status byte, such as `0xEC` for `P0234:00-EC`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_byte: Option<u8>,
+    /// Decoded ISO 14229-1 UDS status flags when `status_byte` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_flags: Option<UdsStatusFlags>,
 }
 
-/// Parses a 5-character OBD-II or 7-character UDS trouble code.
+/// Parses a 5-character OBD-II, 7-character UDS, or 9-character UDS+status trouble code.
 ///
-/// Accepts formats such as `P0171`, `P0299-13`, and `P029913`.
+/// Accepts formats such as `P0171`, `P0299-13`, `P029913`, and `P0234:00-EC`.
 #[must_use]
 pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
     let trimmed = raw.trim();
@@ -181,14 +283,21 @@ pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
 
     let mut base_bytes = [0u8; 5];
     let mut ftb_bytes = [0u8; 2];
+    let mut status_bytes = [0u8; 2];
     let mut base_len = 0usize;
     let mut ftb_len = 0usize;
-    let mut saw_sep = false;
+    let mut status_len = 0usize;
+    let mut saw_ftb_sep = false;
+    let mut saw_status_sep = false;
 
     for b in trimmed.bytes() {
         if b == b'-' || b == b':' || b == b' ' {
-            if base_len == 5 && !saw_sep {
-                saw_sep = true;
+            if base_len == 5 && ftb_len == 0 && !saw_ftb_sep {
+                saw_ftb_sep = true;
+                continue;
+            }
+            if base_len == 5 && ftb_len == 2 && status_len == 0 && !saw_status_sep {
+                saw_status_sep = true;
                 continue;
             }
             return None;
@@ -203,12 +312,15 @@ pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
         } else if ftb_len < 2 {
             ftb_bytes[ftb_len] = up;
             ftb_len += 1;
+        } else if status_len < 2 {
+            status_bytes[status_len] = up;
+            status_len += 1;
         } else {
             return None;
         }
     }
 
-    if base_len != 5 || (ftb_len != 0 && ftb_len != 2) {
+    if base_len != 5 || (ftb_len != 0 && ftb_len != 2) || (status_len != 0 && status_len != 2) {
         return None;
     }
 
@@ -228,14 +340,24 @@ pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
         None
     };
 
+    let status_byte = if status_len == 2 {
+        let hi = hex_nibble(status_bytes[0])?;
+        let lo = hex_nibble(status_bytes[1])?;
+        Some((hi << 4) | lo)
+    } else {
+        None
+    };
+
     let base_code = String::from_utf8(base_bytes.to_vec()).ok()?;
-    let canonical = match ftb {
-        Some(byte) => format!("{base_code}-{byte:02X}"),
-        None => base_code.clone(),
+    let canonical = match (ftb, status_byte) {
+        (Some(f), Some(st)) => format!("{base_code}:{f:02X}-{st:02X}"),
+        (Some(f), None) => format!("{base_code}-{f:02X}"),
+        (None, _) => base_code.clone(),
     };
     let scope = classify_scope(domain, base_bytes[1], base_bytes[2]);
     let subsystem = classify_subsystem(domain, base_bytes[1], base_bytes[2]);
     let failure_type_label = ftb.map(lookup_ftb_label);
+    let status_flags = status_byte.map(UdsStatusFlags::from_byte);
 
     Some(ParsedDtc {
         canonical,
@@ -248,6 +370,8 @@ pub fn parse_dtc(raw: &str) -> Option<ParsedDtc> {
         subsystem_label: subsystem.label(),
         failure_type_byte: ftb,
         failure_type_label,
+        status_byte,
+        status_flags,
     })
 }
 
