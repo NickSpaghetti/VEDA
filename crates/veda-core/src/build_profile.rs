@@ -9,6 +9,7 @@
 //! modified builds are evaluated against accurate targets rather than generic
 //! guesses.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{
@@ -21,7 +22,7 @@ use crate::session::Session;
 use crate::unit::Unit;
 
 /// Primary fuel type for a vehicle build profile.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FuelType {
     /// Standard pump gasoline, typically 87 to 93 AKI.
@@ -92,7 +93,7 @@ impl FuelType {
 }
 
 /// Engine induction configuration.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum InductionType {
     /// Naturally aspirated.
@@ -154,7 +155,7 @@ impl InductionType {
 }
 
 /// Fuel delivery architecture.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FuelingArchitecture {
     /// Port fuel injection, typically 250 to 450 kPa rail pressure.

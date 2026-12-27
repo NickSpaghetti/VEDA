@@ -125,6 +125,7 @@ export class LocatorOrchestrationService {
         this.state = {
             sessionId: "",
             archetype: DEFAULT_ARCHETYPE_SLUG,
+            packId: "",
             layers: new Set(DEFAULT_VISIBLE_LAYERS),
             viewMode: VIEW_MODES.THREE_D,
             smokeTest: false,
@@ -236,10 +237,12 @@ export class LocatorOrchestrationService {
      * @param {string} sessionId
      * @param {string} archetypeSlug
      * @param {string} [initialFocus=""]
+     * @param {string} [initialPackId=""]
      * @returns {Promise<void>}
      */
-    async initialize(sessionId, archetypeSlug, initialFocus = "") {
+    async initialize(sessionId, archetypeSlug, initialFocus = "", initialPackId = "") {
         this.state.sessionId = sessionId || "";
+        this.state.packId = initialPackId || "";
         if (this.realtimeBroker) {
             this.realtimeBroker.connect(this.state.sessionId, (batch) => {
                 this.applyDirectiveBatch(batch);
@@ -348,7 +351,11 @@ export class LocatorOrchestrationService {
         try {
             const [sceneSpec, plan] = await Promise.all([
                 this.apiBroker.fetchArchetypeScene(slug),
-                this.apiBroker.fetchLocatorPlan(this.state.sessionId, slug),
+                this.apiBroker.fetchLocatorPlan(
+                    this.state.sessionId,
+                    slug,
+                    this.state.packId || "",
+                ),
             ]);
 
             if (generation !== this.loadGeneration) {
@@ -364,6 +371,17 @@ export class LocatorOrchestrationService {
             this.state.error = err instanceof Error ? err.message : "Failed to load locator data";
             this.emit();
         }
+    }
+
+    /**
+     * Switches the active Tier-1 Data Pack overlay and reloads the diagnostic plan.
+     *
+     * @param {string} packId
+     * @returns {Promise<void>}
+     */
+    async setPack(packId) {
+        this.state.packId = String(packId || "").trim();
+        await this.loadArchetypeAndPlan(this.state.archetype, this.state.selectedPart);
     }
 
     /**
@@ -796,11 +814,20 @@ export class LocatorOrchestrationService {
     }
 
     /**
-     * Returns the active pinout rows (from the active schematic, falling back to `plan.pinouts`).
+     * Returns pack pinout rows matching the selected node when present, otherwise
+     * the active 2D schematic pinouts, falling back to `plan.pinouts`.
      *
      * @returns {Array<PinoutRowSpec>}
      */
     getActivePinouts() {
+        if (this.plan && Array.isArray(this.plan.pinouts) && this.state.selectedPart) {
+            const packMatches = this.plan.pinouts.filter(
+                (row) => row && row.node_id === this.state.selectedPart,
+            );
+            if (packMatches.length > 0) {
+                return packMatches;
+            }
+        }
         if (
             this.activeSchematicData &&
             Array.isArray(this.activeSchematicData.pinouts) &&
@@ -809,6 +836,21 @@ export class LocatorOrchestrationService {
             return this.activeSchematicData.pinouts;
         }
         return this.plan && Array.isArray(this.plan.pinouts) ? this.plan.pinouts : [];
+    }
+
+    /**
+     * Returns the factory connector ID for the active pack pinout rows, if any.
+     *
+     * @returns {string}
+     */
+    getActivePackConnectorId() {
+        if (!this.plan || !Array.isArray(this.plan.pinouts) || !this.state.selectedPart) {
+            return "";
+        }
+        const match = this.plan.pinouts.find(
+            (row) => row && row.node_id === this.state.selectedPart && row.connector_id,
+        );
+        return match?.connector_id || "";
     }
 
     /**

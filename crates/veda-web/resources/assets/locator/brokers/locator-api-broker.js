@@ -48,19 +48,23 @@ export class LocatorApiBroker {
     }
 
     /**
-     * Fetches the ranked diagnostic locator plan for an optional session and archetype.
+     * Fetches the ranked diagnostic locator plan for an optional session, archetype, and Data Pack.
      *
      * @param {string} sessionId
      * @param {string} archetypeSlug
+     * @param {string} [packId=""]
      * @returns {Promise<RankedLocatorPlan>}
      */
-    async fetchLocatorPlan(sessionId, archetypeSlug) {
+    async fetchLocatorPlan(sessionId, archetypeSlug, packId = "") {
         const params = new URLSearchParams();
         if (sessionId && String(sessionId).trim().length > 0) {
             params.set(API_ENDPOINTS.QUERY_SESSION, String(sessionId).trim());
         }
         if (archetypeSlug && String(archetypeSlug).trim().length > 0) {
             params.set(API_ENDPOINTS.QUERY_ARCHETYPE, String(archetypeSlug).trim());
+        }
+        if (packId && String(packId).trim().length > 0) {
+            params.set(API_ENDPOINTS.QUERY_PACK, String(packId).trim());
         }
         const query = params.toString();
         const planPath = `${this.baseUrl}${API_ENDPOINTS.PLAN}`;

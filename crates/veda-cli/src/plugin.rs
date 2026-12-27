@@ -95,6 +95,9 @@ struct VerifyOutput<'a> {
     tier: &'a str,
     vehicle_spec_count: usize,
     oem_dtc_count: usize,
+    location_count: usize,
+    pinout_count: usize,
+    smoke_profile_count: usize,
     ui_panel_count: usize,
     ui_page_count: usize,
     sha256: String,
@@ -136,7 +139,8 @@ fn valid_slug(id: &str) -> bool {
 
 fn render_data_pack_template(id: &str) -> String {
     format!(
-        r#"# VEDA Tier-1 Declarative Data Pack
+        r#"#:schema https://raw.githubusercontent.com/NickSpaghetti/VEDA/main/schemas/data-pack.schema.json
+# VEDA Tier-1 Declarative Data Pack
 # Verify before uploading to /settings#sec-plugins:
 #   veda plugin verify {id}.toml
 
@@ -146,7 +150,7 @@ name = "{id} Pack"
 version = "1.0.0"
 tier = "data_pack"
 targets = ["web", "cli", "tui", "mcp"]
-description = "Custom vehicle build targets and OEM trouble codes."
+description = "Custom vehicle build targets, OEM trouble codes, 3D locations, pinouts, and smoke profiles."
 
 [manifest.capabilities]
 reads_masked_vin = false
@@ -181,6 +185,35 @@ title_technical = "Unable to Bleed Up Fuel Tank Vacuum"
 summary_plain = "Inspect the fuel vapor purge valve and canister vent solenoid."
 summary_technical = "Check EVAP purge solenoid stuck open or blocked canister vent."
 channels = ["evap", "ftp", "stft"]
+
+[[locations]]
+node_id = "b1s1-o2"
+archetype = "inline4-turbo"
+label_plain = "Upstream Oxygen Sensor"
+label_technical = "B1S1 Wideband O2 Sensor"
+connector_id = "C134"
+access_note = "Top of downpipe behind heat shield. Use a 22mm slotted oxygen sensor socket."
+layer = "exhaust"
+
+[[pinouts]]
+node_id = "b1s1-o2"
+archetype = "inline4-turbo"
+connector_id = "C134"
+pin = "Pin 1"
+wire_color = "BLU/WHT"
+circuit_id = "F18 15A"
+role = "Heater 12V Power"
+koeo_spec = "12.4 V"
+koer_spec = "14.1 V"
+resistance_spec = "4.8 Ohms cold"
+
+[[smoke_profiles]]
+mode = "boost"
+archetype = "inline4-turbo"
+hookup_point = "Disconnect intake boot at turbocharger compressor inlet and install cone adapter."
+pressure_psi = 12.0
+blockoff_points = ["Pinch off PCV breather hose at valve cover"]
+known_leak_points = ["Intercooler hot-side silicone coupler", "Diverter valve diaphragm"]
 "#
     )
 }
@@ -430,6 +463,9 @@ fn run_verify(path: &Path) -> ExitCode {
                 tier: m.tier.as_str(),
                 vehicle_spec_count: 0,
                 oem_dtc_count: 0,
+                location_count: 0,
+                pinout_count: 0,
+                smoke_profile_count: 0,
                 ui_panel_count: m.ui_panels.len(),
                 ui_page_count: m.ui_pages.len(),
                 sha256,
@@ -455,6 +491,9 @@ fn run_verify(path: &Path) -> ExitCode {
                 tier: pack.manifest.tier.as_str(),
                 vehicle_spec_count: pack.vehicle_specs.len(),
                 oem_dtc_count: pack.oem_dtcs.len(),
+                location_count: pack.locations.len(),
+                pinout_count: pack.pinouts.len(),
+                smoke_profile_count: pack.smoke_profiles.len(),
                 ui_panel_count: pack.manifest.ui_panels.len(),
                 ui_page_count: pack.manifest.ui_pages.len(),
                 sha256,
@@ -471,6 +510,9 @@ fn run_verify(path: &Path) -> ExitCode {
                 tier: m.tier.as_str(),
                 vehicle_spec_count: 0,
                 oem_dtc_count: 0,
+                location_count: 0,
+                pinout_count: 0,
+                smoke_profile_count: 0,
                 ui_panel_count: m.ui_panels.len(),
                 ui_page_count: m.ui_pages.len(),
                 sha256,

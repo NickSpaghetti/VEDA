@@ -8,6 +8,7 @@
 //! [`PluginManifest`] so the `/settings` Plugins Dashboard renders uniform
 //! capability summaries, target badges, and encrypted-at-rest API key forms.
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// Default per-plugin WASM linear memory cap in MiB protecting 64 MB containers.
@@ -16,7 +17,7 @@ pub const DEFAULT_WASM_MAX_MEM_MB: u16 = 8;
 pub const MAX_MANIFEST_MEM_MB: u16 = 512;
 
 /// Execution tier in VEDA's Hybrid 3-Tier BYOP Plugin Architecture.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginTier {
     /// First-party Rust plugin compiled into VEDA.
@@ -62,7 +63,7 @@ impl PluginTier {
 }
 
 /// Host runtime surfaces a plugin opts into supporting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginTarget {
     /// `veda-web` Laravel Rust web application.
@@ -89,7 +90,7 @@ impl PluginTarget {
 }
 
 /// Typed configuration field kind for auto-generated `/settings` forms.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ConfigFieldKind {
     /// Plain string setting.
@@ -102,7 +103,7 @@ pub enum ConfigFieldKind {
 }
 
 /// One typed configuration field declared by a plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConfigFieldSpec {
     /// Stable `snake_case` config key such as `"api_key"`.
     pub key: String,
@@ -121,7 +122,7 @@ pub struct ConfigFieldSpec {
 }
 
 /// Declared default-deny capabilities shown on the Capability Consent Card.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginCapabilities {
     /// Plugin receives a masked 11-character VIN prefix with the serial stripped.
     #[serde(default)]
@@ -138,7 +139,7 @@ pub struct PluginCapabilities {
 }
 
 /// Scope determining where a plugin's Right Tool Rail panel is available.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginPanelScope {
     /// Available on every page in VEDA.
@@ -160,7 +161,7 @@ impl PluginPanelScope {
 }
 
 /// Declarative Right Tool Rail panel registered by a built-in or Tier-2 WASM plugin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginPanelSpec {
     /// Unique lowercase panel slug within this plugin.
     pub id: String,
@@ -182,7 +183,7 @@ fn default_panel_icon() -> String {
 }
 
 /// Declarative full-page route registered by a plugin in the Left Navigation Sidebar.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginPageSpec {
     /// Unique lowercase URL slug within this plugin.
     pub slug: String,
@@ -194,7 +195,7 @@ pub struct PluginPageSpec {
 }
 
 /// Unified manifest shared by built-in plugins, Tier-1 Data Packs, and Tier-2 WASM plugins.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct PluginManifest {
     /// Unique lowercase slug such as `"nhtsa-vpic"` or `"auto-dev-vin"`.
     pub id: String,
