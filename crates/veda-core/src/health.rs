@@ -74,6 +74,8 @@ pub enum HealthCheckId {
     LambdaControl,
     /// Fuel rail pressure `FRP` load stability with automatic PFI vs GDI detection.
     FuelRailPressure,
+    /// Desired-versus-actual turbocharger boost pressure tracking and overboost/underboost detection.
+    BoostTracking,
 }
 
 /// One evaluated First-Look health check ready for Workbench sidebar rendering.
@@ -127,14 +129,18 @@ pub fn evaluate_first_look_health_with_profile(
     profile: Option<&VehicleBuildProfile>,
 ) -> Vec<HealthCheckResult> {
     let regions = classify_driving_phases(session, analysis);
-    vec![
+    let mut checks = vec![
         check_fuel_balance(session, analysis),
         check_koeo_parity(session, analysis),
         check_cooling(session, &regions, profile),
         check_charging_voltage(session),
         check_lambda_control(session, analysis, &regions, profile),
         check_fuel_rail_pressure(session, analysis, &regions, profile),
-    ]
+    ];
+    if let Some(boost_check) = check_boost_tracking(session, analysis) {
+        checks.push(boost_check);
+    }
+    checks
 }
 
 fn make_check(
@@ -1565,7 +1571,128 @@ fn check_lambda_control(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "auto-detects PFI vs GDI scale and gates GDI collapse strictly to active high-load pulls"
+    reason = "dual-register overboost, underboost, and normal boost-tracking health verdict"
+)]
+fn check_boost_tracking(
+    session: &Session,
+    analysis: &SessionAnalysis,
+) -> Option<HealthCheckResult> {
+    let bt = analysis.boost_tracking.as_ref()?;
+    let act_ch = resolve_canonical_channel(session, CanonicalChannel::BoostActual);
+    let des_ch = resolve_canonical_channel(session, CanonicalChannel::BoostDesired);
+    let thr_ch = resolve_canonical_channel(session, CanonicalChannel::ThrottleCommanded);
+    let jump_ids = collect_channel_ids(&[act_ch, des_ch, thr_ch], false);
+
+    let sensor_verified = bt
+        .idle_sensor_baro_delta_kpa
+        .is_some_and(|delta| delta <= 5.0);
+    let overshoot_psi = bt.max_overshoot_kpa * 0.145_038;
+    let undershoot_psi = bt.max_undershoot_kpa.abs() * 0.145_038;
+
+    if bt.max_overshoot_kpa >= 25.0 {
+        let parity_plain = if sensor_verified {
+            "The boost pressure sensor matches outside air pressure at idle, confirming real physical overboost rather than a skewed sensor."
+        } else {
+            "Verify boost pressure sensor parity against barometric pressure with key on and engine off."
+        };
+        let throttle_plain = if bt.throttle_cut_during_overshoot {
+            " The engine computer closed the throttle to contain the spike."
+        } else {
+            ""
+        };
+        let window_start = bt.max_overshoot_frame.saturating_sub(3);
+        let window_end = (bt.max_overshoot_frame + 3).min(session.frame_count().saturating_sub(1));
+        return Some(make_check(
+            HealthCheckId::BoostTracking,
+            HealthStatus::Attention,
+            (
+                "Turbocharger pressure rose above target".to_owned(),
+                "Turbocharger Overboost Detected".to_owned(),
+            ),
+            (
+                format!(
+                    "Measured boost exceeded target by {overshoot_psi:.1} pounds per square inch at peak load. {parity_plain}{throttle_plain} Inspect the wastegate control solenoid, vacuum reference hoses, and wastegate actuator."
+                ),
+                format!(
+                    "TIP actual peaked at {:.1} kPa vs {:.1} kPa desired (max overshoot {:+.1} kPa / {:+.1} psi at frame {}). Idle TIP/BARO parity: {}. Inspect wastegate solenoid, reference hoses, and actuator.",
+                    bt.peak_actual_kpa,
+                    bt.desired_at_peak_kpa,
+                    bt.max_overshoot_kpa,
+                    overshoot_psi,
+                    bt.max_overshoot_frame,
+                    bt.idle_sensor_baro_delta_kpa
+                        .map_or_else(|| "N/A".to_owned(), |d| format!("{d:.1} kPa"))
+                ),
+            ),
+            (
+                format!("+{overshoot_psi:.1} pounds per square inch over target"),
+                format!(
+                    "{:+.1} kPa ({:+.1} psi)",
+                    bt.max_overshoot_kpa, overshoot_psi
+                ),
+            ),
+            jump_ids,
+            Some((window_start, window_end)),
+        ));
+    }
+
+    if bt.max_undershoot_kpa <= -25.0 {
+        let window_start = bt.max_undershoot_frame.saturating_sub(3);
+        let window_end = (bt.max_undershoot_frame + 3).min(session.frame_count().saturating_sub(1));
+        return Some(make_check(
+            HealthCheckId::BoostTracking,
+            HealthStatus::Watch,
+            (
+                "Turbocharger pressure lagged below target".to_owned(),
+                "Turbocharger Underboost Observed".to_owned(),
+            ),
+            (
+                format!(
+                    "Measured boost fell {undershoot_psi:.1} pounds per square inch below target. Inspect intercooler couplers, bypass valve diaphragm, and wastegate linkage."
+                ),
+                format!(
+                    "TIP actual trailed desired by {:.1} kPa (-{undershoot_psi:.1} psi) at frame {}. Check charge pipes, BPV diaphragm, and wastegate preload.",
+                    bt.max_undershoot_kpa, bt.max_undershoot_frame
+                ),
+            ),
+            (
+                format!("-{undershoot_psi:.1} pounds per square inch below target"),
+                format!(
+                    "{:.1} kPa (-{undershoot_psi:.1} psi)",
+                    bt.max_undershoot_kpa
+                ),
+            ),
+            jump_ids,
+            Some((window_start, window_end)),
+        ));
+    }
+
+    Some(make_check(
+        HealthCheckId::BoostTracking,
+        HealthStatus::Normal,
+        (
+            "Turbocharger pressure tracks target".to_owned(),
+            "Boost Tracking Normal".to_owned(),
+        ),
+        (
+            "Measured turbocharger pressure stayed closely aligned with the engine computer target across the drive.".to_owned(),
+            format!(
+                "TIP actual tracked desired across {} frames (peak {:.1} kPa vs {:.1} kPa desired, max delta {:+.1} kPa).",
+                bt.sample_count, bt.peak_actual_kpa, bt.desired_at_peak_kpa, bt.max_overshoot_kpa
+            ),
+        ),
+        (
+            "Tracks target cleanly".to_owned(),
+            format!("Max {:+.1} kPa", bt.max_overshoot_kpa),
+        ),
+        jump_ids,
+        None,
+    ))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "evaluates fuel rail pressure stability across PFI and GDI architectures"
 )]
 fn check_fuel_rail_pressure(
     session: &Session,

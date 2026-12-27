@@ -95,6 +95,7 @@ pub struct FaultCode {
     code: Box<str>,
     status: FaultStatus,
     description: Option<Box<str>>,
+    module: Option<Box<str>>,
 }
 
 impl FaultCode {
@@ -126,7 +127,24 @@ impl FaultCode {
             code: normalized.into_boxed_str(),
             status,
             description: None,
+            module: None,
         })
+    }
+
+    /// Attaches an optional owning ECU module identifier such as `"PCM"`, `"BCMII"`, or `"RCM"`.
+    #[must_use]
+    pub fn with_module(mut self, module: &str) -> Self {
+        let trimmed = module.trim();
+        if !trimmed.is_empty() {
+            self.module = Some(trimmed.to_ascii_uppercase().into_boxed_str());
+        }
+        self
+    }
+
+    /// Returns the optional owning ECU module code if recorded.
+    #[must_use]
+    pub fn module(&self) -> Option<&str> {
+        self.module.as_deref()
     }
 
     /// Attaches an optional human-readable fault description.

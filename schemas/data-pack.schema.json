@@ -1,5 +1,115 @@
 {
   "$defs": {
+    "CanonicalChannel": {
+      "description": "Canonical automotive telemetry signal roles recognized by the analyzer.",
+      "oneOf": [
+        {
+          "const": "rpm",
+          "description": "Engine speed in `rpm`.",
+          "type": "string"
+        },
+        {
+          "const": "map",
+          "description": "Intake manifold absolute pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "baro",
+          "description": "Ambient barometric pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "stft",
+          "description": "Bank 1 short-term fuel trim in `%`.",
+          "type": "string"
+        },
+        {
+          "const": "ltft",
+          "description": "Bank 1 long-term fuel trim in `%`.",
+          "type": "string"
+        },
+        {
+          "const": "lambda",
+          "description": "Primary oxygen sensor equivalence ratio in `lambda`.",
+          "type": "string"
+        },
+        {
+          "const": "frp",
+          "description": "Actual fuel rail pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "frp_desired",
+          "description": "Desired or target fuel rail pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "lpfp_actual",
+          "description": "Actual low-side fuel supply pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "lpfp_desired",
+          "description": "Desired low-side fuel supply pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "evap_purge",
+          "description": "Commanded evaporative purge duty cycle in `%`.",
+          "type": "string"
+        },
+        {
+          "const": "fuel_system",
+          "description": "Categorical fuel system closed or open loop status.",
+          "type": "string"
+        },
+        {
+          "const": "coolant_temp",
+          "description": "Engine coolant temperature in `degC`.",
+          "type": "string"
+        },
+        {
+          "const": "intake_air_temp",
+          "description": "Intake air temperature in `degC`.",
+          "type": "string"
+        },
+        {
+          "const": "ambient_air_temp",
+          "description": "Ambient air temperature in `degC`.",
+          "type": "string"
+        },
+        {
+          "const": "battery_voltage",
+          "description": "Control module or battery charging system voltage in `V`.",
+          "type": "string"
+        },
+        {
+          "const": "boost_actual",
+          "description": "Measured turbocharger or throttle-inlet boost pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "boost_desired",
+          "description": "Desired or commanded turbocharger boost pressure in `kPa`.",
+          "type": "string"
+        },
+        {
+          "const": "wastegate_duty",
+          "description": "Turbocharger wastegate control solenoid duty cycle in `%`.",
+          "type": "string"
+        },
+        {
+          "const": "bypass_valve",
+          "description": "Turbocharger bypass or diverter valve command.",
+          "type": "string"
+        },
+        {
+          "const": "throttle_commanded",
+          "description": "Commanded electronic throttle actuator position in `%`.",
+          "type": "string"
+        }
+      ]
+    },
     "ConfigFieldKind": {
       "description": "Typed configuration field kind for auto-generated `/settings` forms.",
       "oneOf": [
@@ -301,6 +411,50 @@
         "title_technical",
         "summary_plain",
         "summary_technical"
+      ],
+      "type": "object"
+    },
+    "PidAliasPackEntry": {
+      "additionalProperties": false,
+      "description": "One manufacturer-specific channel label alias mapping an OEM PID into a [`CanonicalChannel`].",
+      "properties": {
+        "canonical_role": {
+          "$ref": "#/$defs/CanonicalChannel",
+          "description": "Target canonical VEDA signal role used by deterministic analysis and health checks."
+        },
+        "channel_match": {
+          "description": "Case-insensitive substring or exact channel label emitted by the OEM scanner.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "make": {
+          "default": null,
+          "description": "Optional manufacturer make scope such as `\"Ford\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "default": null,
+          "description": "Optional documentation note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit_hint": {
+          "default": null,
+          "description": "Optional unit hint such as `\"kPa\"`, `\"psi\"`, or `\"%\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "channel_match",
+        "canonical_role"
       ],
       "type": "object"
     },
@@ -954,6 +1108,14 @@
       "description": "Optional manufacturer-specific OEM trouble codes included in this pack.",
       "items": {
         "$ref": "#/$defs/OemDtcPackEntry"
+      },
+      "type": "array"
+    },
+    "pid_aliases": {
+      "default": [],
+      "description": "Optional OEM scanner channel label aliases mapped onto VEDA canonical signal roles.",
+      "items": {
+        "$ref": "#/$defs/PidAliasPackEntry"
       },
       "type": "array"
     },

@@ -299,3 +299,26 @@ pressure_psi = 10.0
     assert!(parse_data_pack_toml(reserved_id).is_err());
     Ok(())
 }
+
+#[test]
+fn data_pack_pid_aliases_parse_and_validate() -> Result<(), Box<dyn std::error::Error>> {
+    let pid_alias_pack = parse_data_pack_toml(
+        r#"
+[manifest]
+id = "ford-pcm-aliases"
+name = "Ford PCM Aliases"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web", "cli"]
+description = "OEM PID alias test."
+
+[[pid_aliases]]
+channel_match = "Measured Boost At Throttle Inlet Pressure Sensor"
+canonical_role = "boost_actual"
+make = "Ford"
+unit_hint = "kPa"
+"#,
+    )?;
+    assert_eq!(pid_alias_pack.pid_aliases.len(), 1);
+    Ok(())
+}

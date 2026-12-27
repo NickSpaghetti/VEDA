@@ -392,3 +392,89 @@ fn rich_at_idle_and_intermittent_overheat_are_classified_accurately()
     );
     Ok(())
 }
+
+#[test]
+fn boost_tracking_detects_real_mechanical_overboost_with_sensor_parity()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut session = build_base_session(vec![0, 1000, 2000, 3000, 4000, 5000]);
+    session.add_channel(Channel::numeric(
+        ChannelId::new("rpm")?,
+        "Engine Revolutions Per Minute(rpm)",
+        Unit::parse("rpm"),
+        vec![
+            Some(850.0),
+            Some(860.0),
+            Some(2176.0),
+            Some(2920.0),
+            Some(2400.0),
+            Some(900.0),
+        ],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("baro")?,
+        "Barometric Pressure1(kPa)/(psi)",
+        Unit::parse("kPa"),
+        vec![Some(97.0); 6],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("boost_des")?,
+        "Desired Boost Pressure(kPa)/(psi)",
+        Unit::parse("kPa"),
+        vec![
+            Some(98.0),
+            Some(98.0),
+            Some(167.3),
+            Some(172.0),
+            Some(136.0),
+            Some(98.0),
+        ],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("boost_act")?,
+        "Measured Boost At Throttle Inlet Pressure Sensor(kPa)/(psi)",
+        Unit::parse("kPa"),
+        vec![
+            Some(97.8),
+            Some(97.9),
+            Some(221.7),
+            Some(213.7),
+            Some(135.0),
+            Some(97.6),
+        ],
+    ))?;
+    session.add_channel(Channel::numeric(
+        ChannelId::new("thr_cmd")?,
+        "Commanded Throttle Actuator Control(%)",
+        Unit::parse("%"),
+        vec![
+            Some(3.0),
+            Some(3.0),
+            Some(58.4),
+            Some(22.8),
+            Some(20.0),
+            Some(3.0),
+        ],
+    ))?;
+
+    let analysis = analyze_session(&session);
+    let bt = analysis
+        .boost_tracking
+        .as_ref()
+        .ok_or("expected boost_tracking summary")?;
+    assert!((bt.max_overshoot_kpa - 54.4).abs() < 0.1);
+    assert_eq!(bt.max_overshoot_frame, 2);
+    assert!(bt.throttle_cut_during_overshoot);
+    assert!(bt.idle_sensor_baro_delta_kpa.is_some_and(|d| d < 1.5));
+
+    let checks = evaluate_first_look_health(&session, &analysis);
+    let boost = find_check(&checks, HealthCheckId::BoostTracking)
+        .ok_or("expected BoostTracking health check")?;
+    assert_eq!(boost.status, HealthStatus::Attention);
+    assert!(
+        boost
+            .detail_plain
+            .contains("confirming real physical overboost")
+    );
+    assert!(boost.detail_plain.contains("closed the throttle"));
+    Ok(())
+}
