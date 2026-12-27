@@ -1045,6 +1045,15 @@ pub async fn load_plugin_dashboard_cards() -> laravel::Result<Vec<PluginDashboar
             if !pack.oem_dtcs.is_empty() {
                 caps.push(format!("OEM codes: {}", pack.oem_dtcs.len()));
             }
+            if !pack.locations.is_empty() {
+                caps.push(format!("Locations: {}", pack.locations.len()));
+            }
+            if !pack.pinouts.is_empty() {
+                caps.push(format!("Pinouts: {}", pack.pinouts.len()));
+            }
+            if !pack.smoke_profiles.is_empty() {
+                caps.push(format!("Smoke profiles: {}", pack.smoke_profiles.len()));
+            }
             let req_mem = m.requested_memory_mb();
             let config_fields = build_config_field_views(m, Some(r.id), &plain_rows);
             let has_settings = !config_fields.is_empty();
@@ -1098,6 +1107,7 @@ pub async fn load_enabled_data_packs() -> laravel::Result<Vec<DataPack>> {
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::ENABLED).eq(1_i64))
+        .order_by(col(installed_plugins::ID).asc())
         .get::<InstalledPluginRow>()
         .await?;
 
@@ -1609,6 +1619,7 @@ pub async fn invoke_enabled_wasm_vin_enrichers(
             installed_plugins::ENABLED,
         ])
         .filter(col(installed_plugins::ENABLED).eq(1_i64))
+        .order_by(col(installed_plugins::ID).asc())
         .get::<InstalledPluginRow>()
         .await?;
 

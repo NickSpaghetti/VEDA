@@ -199,6 +199,15 @@ export class WorkbenchViewExposer {
             });
         }
 
+        const packSelect = /** @type {HTMLSelectElement | null} */ (
+            document.getElementById("pack-select")
+        );
+        if (packSelect) {
+            packSelect.addEventListener("change", () => {
+                this.service.setPack(packSelect.value).catch(() => undefined);
+            });
+        }
+
         const btnProj = document.getElementById("btn-proj");
         if (btnProj) {
             btnProj.addEventListener("click", () => this.service.toggleProjection());
@@ -858,9 +867,18 @@ export class WorkbenchViewExposer {
         }
         if (inspDesc) {
             if (selectedNode) {
-                inspDesc.textContent = isTech
+                const baseSummary = isTech
                     ? selectedNode.summary_technical || selectedNode.summary_plain
                     : selectedNode.summary_plain || selectedNode.summary_technical;
+                const extras = [];
+                if (selectedNode.connector_id) {
+                    extras.push(`Connector: ${selectedNode.connector_id}`);
+                }
+                if (selectedNode.access_note && selectedNode.access_note !== baseSummary) {
+                    extras.push(`Access: ${selectedNode.access_note}`);
+                }
+                inspDesc.textContent =
+                    extras.length > 0 ? `${baseSummary} ${extras.join(" | ")}` : baseSummary;
             } else {
                 inspDesc.textContent = "";
             }
@@ -921,7 +939,10 @@ export class WorkbenchViewExposer {
         const pinTableTitle = document.getElementById("pin-table-title");
         const activeMeta = this.service.getActiveSchematicMeta();
         if (pinTableTitle) {
-            if (activeMeta) {
+            const packConnector = this.service.getActivePackConnectorId();
+            if (packConnector) {
+                pinTableTitle.textContent = `${packConnector} Connector Pinout`;
+            } else if (activeMeta) {
                 const connectorPlain =
                     "connector_plain" in activeMeta && activeMeta.connector_plain
                         ? activeMeta.connector_plain
@@ -943,6 +964,60 @@ export class WorkbenchViewExposer {
         this.renderPinoutTable(state);
         this.renderFaultPanel(state);
         this.renderAgentControlPill(state);
+        this.renderPackProvenance(plan, state);
+    }
+
+    /**
+     * Renders the active Tier-1 Data Pack provenance pill, syncs `#pack-select`,
+     * and applies mode-matched smoke guidance.
+     *
+     * @param {RankedLocatorPlan | null} plan
+     * @param {WorkbenchState} state
+     * @returns {void}
+     */
+    renderPackProvenance(plan, state) {
+        const pillEl = document.getElementById("pack-provenance-pill");
+        const packSelect = /** @type {HTMLSelectElement | null} */ (
+            document.getElementById("pack-select")
+        );
+        const activePack = plan?.active_pack;
+        if (packSelect) {
+            const targetVal = state.packId || activePack?.id || "none";
+            if (packSelect.value !== targetVal) {
+                packSelect.value = targetVal;
+            }
+        }
+        if (pillEl) {
+            if (activePack?.name) {
+                pillEl.textContent = activePack.version
+                    ? `Pack: ${activePack.name} v${activePack.version}`
+                    : `Pack: ${activePack.name}`;
+                pillEl.style.display = "";
+            } else if (state.packId && state.packId !== "none") {
+                pillEl.textContent = "Pack has no entries for this archetype";
+                pillEl.style.display = "";
+            } else {
+                pillEl.textContent = "";
+                pillEl.style.display = "none";
+            }
+        }
+        const smokeTextEl = document.getElementById("smoke-panel-text");
+        const guide = plan?.smoke_guide;
+        if (smokeTextEl && guide?.hookup_point && guide.mode === state.smokeMode) {
+            const parts = [
+                `[${guide.mode.toUpperCase()}] Hookup: ${guide.hookup_point} (max ${guide.pressure_psi} psi)`,
+            ];
+            if (Array.isArray(guide.blockoff_points) && guide.blockoff_points.length > 0) {
+                parts.push(`Block off: ${guide.blockoff_points.join(", ")}`);
+            }
+            if (Array.isArray(guide.known_leak_points) && guide.known_leak_points.length > 0) {
+                parts.push(`Common leaks: ${guide.known_leak_points.join(", ")}`);
+            }
+            if (guide.notes) {
+                parts.push(guide.notes);
+            }
+            smokeTextEl.textContent = parts.join(" | ");
+        }
     }
 
     /**

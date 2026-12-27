@@ -612,6 +612,25 @@ fn push_indent(spaces: usize, out: &mut String) {
     }
 }
 
+/// Generates the JSON Schema 2020-12 contract for Tier-1 Declarative TOML Data Packs.
+///
+/// Derived directly from [`crate::data_pack::DataPack`] via `schemars::JsonSchema` so
+/// Rust struct fields, enum variants, and doc comments are the single source of truth.
+#[must_use]
+pub fn data_pack_schema_json() -> Value {
+    let schema = schemars::schema_for!(crate::data_pack::DataPack);
+    let mut val = serde_json::to_value(schema).unwrap_or_else(|_| json!({}));
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert(
+            "$id".to_owned(),
+            Value::String(
+                "https://raw.githubusercontent.com/NickSpaghetti/VEDA/main/schemas/data-pack.schema.json".to_owned(),
+            ),
+        );
+    }
+    val
+}
+
 /// Returns all canonical `veda-core` open data contract `(filename, json)` pairs.
 #[must_use]
 pub fn core_contract_files() -> Vec<(&'static str, Value)> {
@@ -619,6 +638,7 @@ pub fn core_contract_files() -> Vec<(&'static str, Value)> {
         ("report.schema.json", report_schema_json()),
         ("session.schema.json", session_schema_json()),
         ("analysis.schema.json", analysis_schema_json()),
+        ("data-pack.schema.json", data_pack_schema_json()),
         ("openapi.json", openapi_spec_json()),
     ]
 }

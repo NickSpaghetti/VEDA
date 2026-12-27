@@ -1614,6 +1614,7 @@
   data-initial-focus="{{ initial_focus }}"
   data-session-id="{{ session_id }}"
   data-archetype="{{ active_archetype }}"
+  data-pack-id="{{ active_pack_id }}"
 >
 
   <!-- Transparent Top Bar sitting directly on --canvas -->
@@ -1627,9 +1628,20 @@
         <option value="{{ a.0 }}" data-plain="{{ a.1 }}" data-tech="{{ a.2 }}" {% if a.0 == active_archetype %}selected{% endif %}>{{ a.1 }}</option>
         {% endfor %}
       </select>
+      {% if available_packs | length > 0 %}
+      <select class="loc-vehicle-select" id="pack-select" aria-label="Data Pack Overlay">
+        <option value="none" {% if not active_pack_id %}selected{% endif %}>Generic Archetype</option>
+        {% for pk in available_packs %}
+        <option value="{{ pk.0 }}" {% if pk.0 == active_pack_id %}selected{% endif %}>Pack: {{ pk.1 }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
       <div class="loc-status-pill" id="top-status-pill">
         <span class="loc-status-dot {% if plan.status_code == 'danger' %}signal-fault{% elif plan.status_code == 'warn' %}signal-warn{% else %}signal-ok{% endif %}" id="top-status-dot"></span>
         <span id="top-status-text">{{ plan.status_label }}</span>
+      </div>
+      <div class="loc-status-pill mono" id="pack-provenance-pill" {% if not plan.active_pack %}style="display:none;"{% endif %}>
+        {% if plan.active_pack %}Pack: {{ plan.active_pack.name }} v{{ plan.active_pack.version }}{% endif %}
       </div>
     </div>
 

@@ -33,6 +33,7 @@ async function bootstrapLocatorWorkbench() {
     const sessionId = shellEl.getAttribute(DATA_ATTRIBUTES.SESSION_ID) || "";
     const archetype = shellEl.getAttribute(DATA_ATTRIBUTES.ARCHETYPE) || DEFAULT_ARCHETYPE_SLUG;
     const initialFocus = shellEl.getAttribute(DATA_ATTRIBUTES.INITIAL_FOCUS) || "";
+    const initialPackId = shellEl.getAttribute(DATA_ATTRIBUTES.PACK_ID) || "";
     const rawTheme = document.documentElement.getAttribute(DATA_ATTRIBUTES.THEME);
     const initialTheme = rawTheme === THEMES.LIGHT ? THEMES.LIGHT : THEMES.DARK;
 
@@ -73,7 +74,7 @@ async function bootstrapLocatorWorkbench() {
 
     new WorkbenchViewExposer(orchestrationService);
 
-    await orchestrationService.initialize(sessionId, archetype, initialFocus);
+    await orchestrationService.initialize(sessionId, archetype, initialFocus, initialPackId);
 }
 
 window.addEventListener("DOMContentLoaded", () => {

@@ -20,14 +20,15 @@ use veda_core::dtc::parse_dtc;
 use veda_core::health::evaluate_first_look_health;
 use veda_core::locator::{
     EngineArchetype, FaultModelSpec, LocatorDirective, PinoutRowSpec, RankedLocatorPlan,
-    archetype_scene_spec, infer_archetype, rank_suspects, validate_directive,
+    archetype_scene_spec, infer_archetype, rank_suspects, select_and_apply_data_pack,
+    validate_directive,
 };
 use veda_core::schematics::{
     SchematicDiagram, find_schematic, render_svg, schematic_for_node, schematic_summaries,
 };
 
 use crate::handlers::load_session_and_analysis;
-use crate::plugins::is_plugin_enabled;
+use crate::plugins::{is_plugin_enabled, load_enabled_data_packs};
 use crate::realtime::{
     LocatorDirectiveEvent, publish_locator_directives, subscribe_locator_directives,
 };
@@ -68,6 +69,9 @@ pub struct LocatorWorkbenchQuery {
     /// Optional initial component node ID to focus.
     #[serde(default)]
     pub focus: Option<String>,
+    /// Optional Tier-1 Data Pack plugin slug override (`"none"` disables auto-match).
+    #[serde(default)]
+    pub pack: Option<String>,
 }
 
 /// Query parameters accepted by `GET /tools/engine-locator/panel`.
@@ -176,6 +180,9 @@ pub async fn api_locator_schematic(
                 wire_color,
                 swatch_color,
                 live_label: pin.koer_expected.clone(),
+                node_id: None,
+                connector_id: None,
+                notes: None,
             }
         })
         .collect();
@@ -257,10 +264,25 @@ pub async fn asset_locator_module(
     response
 }
 
+struct ResolvedLocator {
+    plan: RankedLocatorPlan,
+    session_id: Option<String>,
+    session_title: Option<String>,
+    available_packs: Vec<(String, String)>,
+}
+
 async fn resolve_plan(
     session_public_id: Option<&str>,
     archetype_slug: Option<&str>,
-) -> laravel::Result<(RankedLocatorPlan, Option<String>, Option<String>)> {
+    pack_id: Option<&str>,
+) -> laravel::Result<Result<ResolvedLocator, String>> {
+    let packs = load_enabled_data_packs().await?;
+    let available_packs: Vec<(String, String)> = packs
+        .iter()
+        .filter(|p| p.has_locator_data())
+        .map(|p| (p.manifest.id.clone(), p.manifest.name.clone()))
+        .collect();
+
     if let Some(pid) = session_public_id.map(str::trim).filter(|s| !s.is_empty())
         && let Ok((row, session, analysis)) = load_session_and_analysis(pid).await
     {
@@ -277,15 +299,31 @@ async fn resolve_plan(
             .collect();
         let mut plan = rank_suspects(archetype, Some(&analysis), &health, &dtcs);
         plan.metrics.session_label = Some(row.title.clone());
-        return Ok((plan, Some(row.public_id), Some(row.title)));
+        if let Err(err) = select_and_apply_data_pack(&mut plan, &packs, pack_id, Some(&row.title)) {
+            return Ok(Err(err));
+        }
+        return Ok(Ok(ResolvedLocator {
+            plan,
+            session_id: Some(row.public_id),
+            session_title: Some(row.title),
+            available_packs,
+        }));
     }
 
     let archetype = archetype_slug
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map_or(EngineArchetype::Inline4Na, EngineArchetype::from_slug);
-    let plan = rank_suspects(archetype, None, &[], &[]);
-    Ok((plan, None, None))
+    let mut plan = rank_suspects(archetype, None, &[], &[]);
+    if let Err(err) = select_and_apply_data_pack(&mut plan, &packs, pack_id, None) {
+        return Ok(Err(err));
+    }
+    Ok(Ok(ResolvedLocator {
+        plan,
+        session_id: None,
+        session_title: None,
+        available_packs,
+    }))
 }
 
 /// Returns the declarative 3D scene specification JSON for one engine archetype.
@@ -343,8 +381,23 @@ pub async fn api_locator_plan(
         return Ok(resp);
     }
 
-    let (plan, _, _) = resolve_plan(query.session.as_deref(), query.archetype.as_deref()).await?;
-    let body = serde_json::to_string(&plan).unwrap_or_else(|_| "{}".to_owned());
+    let resolved = match resolve_plan(
+        query.session.as_deref(),
+        query.archetype.as_deref(),
+        query.pack.as_deref(),
+    )
+    .await?
+    {
+        Ok(r) => r,
+        Err(err) => {
+            let body = serde_json::json!({ "error": err }).to_string();
+            return Ok(json_response(
+                laravel::axum::http::StatusCode::BAD_REQUEST,
+                &body,
+            ));
+        }
+    };
+    let body = serde_json::to_string(&resolved.plan).unwrap_or_else(|_| "{}".to_owned());
 
     let mut resp = laravel::axum::response::Response::new(laravel::axum::body::Body::from(body));
     let _ = resp.headers_mut().insert(
@@ -371,8 +424,30 @@ pub async fn locator_workbench_page(query: LocatorWorkbenchQuery) -> laravel::Re
             .into_response());
     }
 
-    let (plan, session_id, session_title) =
-        resolve_plan(query.session.as_deref(), query.archetype.as_deref()).await?;
+    let resolved = match resolve_plan(
+        query.session.as_deref(),
+        query.archetype.as_deref(),
+        query.pack.as_deref(),
+    )
+    .await?
+    {
+        Ok(r) => r,
+        Err(err) => return Ok((StatusCode::BAD_REQUEST, err).into_response()),
+    };
+    let ResolvedLocator {
+        plan,
+        session_id,
+        session_title,
+        available_packs,
+    } = resolved;
+    let active_pack_id = if query.pack.as_deref().map(str::trim) == Some("none") {
+        "none".to_owned()
+    } else {
+        plan.active_pack
+            .as_ref()
+            .map(|p| p.id.clone())
+            .unwrap_or_default()
+    };
 
     let initial_focus = query
         .focus
@@ -393,7 +468,9 @@ pub async fn locator_workbench_page(query: LocatorWorkbenchQuery) -> laravel::Re
             session_id => session_id.unwrap_or_default(),
             session_title => session_title.unwrap_or_default(),
             archetypes => archetypes,
-            active_archetype => plan.archetype.slug()
+            active_archetype => plan.archetype.slug(),
+            available_packs => available_packs,
+            active_pack_id => active_pack_id
         },
     )
     .into_response())
@@ -415,7 +492,15 @@ pub async fn tools_engine_locator_panel(
             .into_response());
     }
 
-    let (plan, session_id, session_title) = resolve_plan(query.session.as_deref(), None).await?;
+    let Ok(resolved) = resolve_plan(query.session.as_deref(), None, None).await? else {
+        return Ok((StatusCode::BAD_REQUEST, "Invalid Data Pack selection.").into_response());
+    };
+    let ResolvedLocator {
+        plan,
+        session_id,
+        session_title,
+        ..
+    } = resolved;
     let top_suspects: Vec<_> = plan.suspects.iter().take(3).cloned().collect();
     let workbench_href = if let Some(pid) = session_id.as_deref() {
         format!("/p/engine-locator/workbench?session={pid}")

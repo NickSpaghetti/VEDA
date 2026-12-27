@@ -1,0 +1,990 @@
+{
+  "$defs": {
+    "ConfigFieldKind": {
+      "description": "Typed configuration field kind for auto-generated `/settings` forms.",
+      "oneOf": [
+        {
+          "const": "string",
+          "description": "Plain string setting.",
+          "type": "string"
+        },
+        {
+          "const": "bool",
+          "description": "Boolean toggle.",
+          "type": "string"
+        },
+        {
+          "const": "secret",
+          "description": "Sensitive API key or bearer token stored AEAD-encrypted at rest.",
+          "type": "string"
+        }
+      ]
+    },
+    "ConfigFieldSpec": {
+      "description": "One typed configuration field declared by a plugin.",
+      "properties": {
+        "default_value": {
+          "default": null,
+          "description": "Optional default value, which must be `None` for `Secret` fields.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "description": "Short explanation of what the field controls or where to obtain the key.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Stable `snake_case` config key such as `\"api_key\"`.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConfigFieldKind",
+          "description": "Field data kind: `string`, `bool`, or `secret`."
+        },
+        "label": {
+          "description": "Human-readable label shown in `/settings`.",
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "description": "Whether this field must be populated before the plugin can be enabled.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "description",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "FuelType": {
+      "description": "Primary fuel type for a vehicle build profile.",
+      "oneOf": [
+        {
+          "const": "gasoline",
+          "description": "Standard pump gasoline, typically 87 to 93 AKI.",
+          "type": "string"
+        },
+        {
+          "const": "e85",
+          "description": "High-ethanol blend at roughly 85% ethanol.",
+          "type": "string"
+        },
+        {
+          "const": "flex_fuel",
+          "description": "Flex-fuel sensor-equipped build.",
+          "type": "string"
+        },
+        {
+          "const": "diesel",
+          "description": "Compression-ignition diesel.",
+          "type": "string"
+        },
+        {
+          "const": "race_gas",
+          "description": "High-octane unleaded or leaded race fuel.",
+          "type": "string"
+        },
+        {
+          "const": "methanol",
+          "description": "Methanol fuel system.",
+          "type": "string"
+        },
+        {
+          "const": "cng",
+          "description": "Compressed natural gas.",
+          "type": "string"
+        },
+        {
+          "const": "lpg",
+          "description": "Liquefied petroleum gas.",
+          "type": "string"
+        }
+      ]
+    },
+    "FuelingArchitecture": {
+      "description": "Fuel delivery architecture.",
+      "oneOf": [
+        {
+          "const": "pfi",
+          "description": "Port fuel injection, typically 250 to 450 kPa rail pressure.",
+          "type": "string"
+        },
+        {
+          "const": "gdi",
+          "description": "Gasoline direct injection, typically 3,000 to 25,000 kPa rail pressure.",
+          "type": "string"
+        },
+        {
+          "const": "dual_pfi_gdi",
+          "description": "Combined port + direct injection.",
+          "type": "string"
+        },
+        {
+          "const": "diesel_crdi",
+          "description": "Common-rail direct-injection diesel, typically 30,000 to 250,000 kPa.",
+          "type": "string"
+        },
+        {
+          "const": "tbi",
+          "description": "Throttle-body injection.",
+          "type": "string"
+        },
+        {
+          "const": "carbureted",
+          "description": "Carbureted fuel system.",
+          "type": "string"
+        }
+      ]
+    },
+    "InductionType": {
+      "description": "Engine induction configuration.",
+      "oneOf": [
+        {
+          "const": "na",
+          "description": "Naturally aspirated.",
+          "type": "string"
+        },
+        {
+          "const": "turbo",
+          "description": "Single turbocharger.",
+          "type": "string"
+        },
+        {
+          "const": "twin_turbo",
+          "description": "Twin turbochargers.",
+          "type": "string"
+        },
+        {
+          "const": "supercharged",
+          "description": "Mechanical supercharger.",
+          "type": "string"
+        },
+        {
+          "const": "twincharged",
+          "description": "Supercharger plus turbocharger.",
+          "type": "string"
+        }
+      ]
+    },
+    "LocationPackEntry": {
+      "additionalProperties": false,
+      "description": "One engine-bay component location override or addition inside a Tier-1 Data Pack.",
+      "properties": {
+        "access_note": {
+          "description": "Physical access note describing where the part sits and what tool removes it.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "archetype": {
+          "default": null,
+          "description": "Optional engine archetype slug filter such as `\"inline4-turbo\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connector_id": {
+          "default": null,
+          "description": "Optional factory connector identifier such as `\"C134\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine_code": {
+          "default": null,
+          "description": "Optional engine code filter hint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label_plain": {
+          "description": "Plain English component name with zero abbreviations.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "label_technical": {
+          "description": "Shop-technician component label.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "layer": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SpatialLayer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional subsystem layer owning this component."
+        },
+        "make": {
+          "default": null,
+          "description": "Optional manufacturer make filter hint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "description": "Optional model filter hint.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "node_id": {
+          "description": "Stable lowercase node slug matching an archetype node or introducing a vehicle-specific part.",
+          "pattern": "^[a-z0-9_-]+$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "label_plain",
+        "label_technical",
+        "access_note"
+      ],
+      "type": "object"
+    },
+    "OemDtcPackEntry": {
+      "additionalProperties": false,
+      "description": "One manufacturer-specific OEM trouble code entry inside a Tier-1 TOML Data Pack.",
+      "properties": {
+        "channels": {
+          "default": [],
+          "description": "Suggested canonical channel keywords to inspect.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "code": {
+          "description": "Standardized 5-character code such as `\"P1450\"` or `\"U1000\"`.",
+          "pattern": "^[PBCU][0-9A-Fa-f]{4}$",
+          "type": "string"
+        },
+        "make": {
+          "description": "Manufacturer make this code applies to, such as `\"Ford\"`.",
+          "type": "string"
+        },
+        "summary_plain": {
+          "description": "Plain English diagnostic hint.",
+          "type": "string"
+        },
+        "summary_technical": {
+          "description": "Shop-technician diagnostic hint.",
+          "type": "string"
+        },
+        "title_plain": {
+          "description": "Plain English headline with zero abbreviations.",
+          "type": "string"
+        },
+        "title_technical": {
+          "description": "Shop-technician headline.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "make",
+        "title_plain",
+        "title_technical",
+        "summary_plain",
+        "summary_technical"
+      ],
+      "type": "object"
+    },
+    "PinoutPackEntry": {
+      "additionalProperties": false,
+      "description": "One vehicle-specific connector pinout entry inside a Tier-1 Data Pack.",
+      "properties": {
+        "archetype": {
+          "default": null,
+          "description": "Optional engine archetype slug filter such as `\"inline4-turbo\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "circuit_id": {
+          "default": null,
+          "description": "Optional fuse, relay, or splice identifier such as `\"F18 15A\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connector_id": {
+          "default": null,
+          "description": "Optional factory connector identifier such as `\"C134\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "koeo_spec": {
+          "description": "Expected Key On Engine Off voltage or continuity reference.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "koer_spec": {
+          "description": "Expected Key On Engine Running live signal reference.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "node_id": {
+          "description": "Target component node slug such as `\"b1s1-o2\"` or `\"maf-sensor\"`.",
+          "pattern": "^[a-z0-9_-]+$",
+          "type": "string"
+        },
+        "notes": {
+          "default": null,
+          "description": "Optional diagnostic note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pin": {
+          "description": "Pin number label such as `\"Pin 1\"`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "resistance_spec": {
+          "description": "Expected disconnected resistance reference.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "role": {
+          "description": "Circuit electrical role such as `\"Heater 12V Power\"`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "wire_color": {
+          "description": "Wire insulation color such as `\"BLU/WHT\"`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "pin",
+        "wire_color",
+        "role",
+        "koeo_spec",
+        "koer_spec",
+        "resistance_spec"
+      ],
+      "type": "object"
+    },
+    "PluginCapabilities": {
+      "description": "Declared default-deny capabilities shown on the Capability Consent Card.",
+      "properties": {
+        "allowed_http_hosts": {
+          "default": [],
+          "description": "Allowlisted HTTPS hostnames the host may proxy on the plugin's behalf.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_memory_mb": {
+          "default": null,
+          "description": "Requested maximum WASM linear memory in MiB, defaulting to 8 MiB.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reads_masked_vin": {
+          "default": false,
+          "description": "Plugin receives a masked 11-character VIN prefix with the serial stripped.",
+          "type": "boolean"
+        },
+        "reads_session_telemetry": {
+          "default": false,
+          "description": "Plugin receives read-only normalized telemetry channels.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "PluginManifest": {
+      "description": "Unified manifest shared by built-in plugins, Tier-1 Data Packs, and Tier-2 WASM plugins.",
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/PluginCapabilities",
+          "default": {
+            "allowed_http_hosts": [],
+            "max_memory_mb": null,
+            "reads_masked_vin": false,
+            "reads_session_telemetry": false
+          },
+          "description": "Declared runtime capabilities."
+        },
+        "config_fields": {
+          "default": [],
+          "description": "Typed configuration fields auto-rendered in `/settings`.",
+          "items": {
+            "$ref": "#/$defs/ConfigFieldSpec"
+          },
+          "type": "array"
+        },
+        "default_enabled": {
+          "default": false,
+          "description": "Whether first-party built-ins seed as enabled on first boot.",
+          "type": "boolean"
+        },
+        "description": {
+          "description": "Concise Plain English description shown on the plugin card.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Unique lowercase slug such as `\"nhtsa-vpic\"` or `\"auto-dev-vin\"`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Human-readable display name.",
+          "type": "string"
+        },
+        "targets": {
+          "description": "Supported VEDA host surfaces.",
+          "items": {
+            "$ref": "#/$defs/PluginTarget"
+          },
+          "type": "array"
+        },
+        "tier": {
+          "$ref": "#/$defs/PluginTier",
+          "description": "Execution tier: `builtin`, `data_pack`, or `wasm`."
+        },
+        "ui_pages": {
+          "default": [],
+          "description": "Optional full pages contributed to the Left Navigation Sidebar.",
+          "items": {
+            "$ref": "#/$defs/PluginPageSpec"
+          },
+          "type": "array"
+        },
+        "ui_panels": {
+          "default": [],
+          "description": "Optional Right Tool Rail panels contributed by this plugin.",
+          "items": {
+            "$ref": "#/$defs/PluginPanelSpec"
+          },
+          "type": "array"
+        },
+        "version": {
+          "description": "Semantic version string such as `\"1.0.0\"`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "version",
+        "tier",
+        "targets",
+        "description"
+      ],
+      "type": "object"
+    },
+    "PluginPageSpec": {
+      "description": "Declarative full-page route registered by a plugin in the Left Navigation Sidebar.",
+      "properties": {
+        "icon": {
+          "default": "plug",
+          "description": "Built-in VEDA icon key.",
+          "type": "string"
+        },
+        "slug": {
+          "description": "Unique lowercase URL slug within this plugin.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Display title shown in the Left Navigation Sidebar.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slug",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PluginPanelScope": {
+      "description": "Scope determining where a plugin's Right Tool Rail panel is available.",
+      "oneOf": [
+        {
+          "const": "global",
+          "description": "Available on every page in VEDA.",
+          "type": "string"
+        },
+        {
+          "const": "session",
+          "description": "Available only inside the Session Workbench and bound to the active recording.",
+          "type": "string"
+        }
+      ]
+    },
+    "PluginPanelSpec": {
+      "description": "Declarative Right Tool Rail panel registered by a built-in or Tier-2 WASM plugin.",
+      "properties": {
+        "icon": {
+          "default": "plug",
+          "description": "Built-in VEDA icon key such as `search`, `calculator`, `activity`, `wrench`, or `plug`.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Unique lowercase panel slug within this plugin.",
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/PluginPanelScope",
+          "default": "global",
+          "description": "Whether this panel is global or bound to a diagnostic session."
+        },
+        "subscribes_to_cursor": {
+          "default": false,
+          "description": "When true, session panels receive debounced chart cursor updates.",
+          "type": "boolean"
+        },
+        "title": {
+          "description": "Display title shown in the drawer header and icon tooltip.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PluginTarget": {
+      "description": "Host runtime surfaces a plugin opts into supporting.",
+      "oneOf": [
+        {
+          "const": "web",
+          "description": "`veda-web` Laravel Rust web application.",
+          "type": "string"
+        },
+        {
+          "const": "cli",
+          "description": "`veda-cli` command-line tool.",
+          "type": "string"
+        },
+        {
+          "const": "tui",
+          "description": "`veda-tui` `OpenTUI` terminal interface.",
+          "type": "string"
+        },
+        {
+          "const": "mcp",
+          "description": "`veda-mcp` Model Context Protocol server.",
+          "type": "string"
+        }
+      ]
+    },
+    "PluginTier": {
+      "description": "Execution tier in VEDA's Hybrid 3-Tier BYOP Plugin Architecture.",
+      "oneOf": [
+        {
+          "const": "builtin",
+          "description": "First-party Rust plugin compiled into VEDA.",
+          "type": "string"
+        },
+        {
+          "const": "data_pack",
+          "description": "Tier-1 declarative TOML Data Pack with zero executable code.",
+          "type": "string"
+        },
+        {
+          "const": "wasm",
+          "description": "Tier-2 sandboxed WebAssembly plugin executed in ephemeral `wasmi` stores.",
+          "type": "string"
+        }
+      ]
+    },
+    "SmokeProfilePackEntry": {
+      "additionalProperties": false,
+      "description": "One engine-specific pressurized smoke-test profile inside a Tier-1 Data Pack.",
+      "properties": {
+        "archetype": {
+          "default": null,
+          "description": "Optional engine archetype slug filter.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blockoff_points": {
+          "default": [],
+          "description": "Ports or hoses to cap before pressurizing the tract.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hookup_point": {
+          "description": "Exact physical hookup port for the smoke machine adapter.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "known_leak_points": {
+          "default": [],
+          "description": "Common failure-prone leak points for this engine family.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "$ref": "#/$defs/SmokeTestMode",
+          "description": "Target pressurized smoke-test tract mode."
+        },
+        "notes": {
+          "default": null,
+          "description": "Optional safety or service manual citation note.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pressure_psi": {
+          "description": "Safe test pressure ceiling in pounds per square inch.",
+          "format": "float",
+          "maximum": 25.0,
+          "minimum": 0.1,
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode",
+        "hookup_point",
+        "pressure_psi"
+      ],
+      "type": "object"
+    },
+    "SmokeTestMode": {
+      "description": "Recommended smoke-test tract mode for leak diagnosis.",
+      "oneOf": [
+        {
+          "const": "intake",
+          "description": "Intake boot, crankcase vent hose, vacuum tees, and manifold gasket.",
+          "type": "string"
+        },
+        {
+          "const": "boost",
+          "description": "Turbo charge pipes, intercooler couplers, and diverter valve.",
+          "type": "string"
+        },
+        {
+          "const": "evap",
+          "description": "Fuel vapor lines, purge solenoid, and filler cap under 1 PSI.",
+          "type": "string"
+        },
+        {
+          "const": "exhaust",
+          "description": "Stone-cold exhaust manifold flange and pre-sensor joints.",
+          "type": "string"
+        }
+      ]
+    },
+    "SpatialLayer": {
+      "description": "Toggleable physical subsystem layer inside the 3D engine bay.",
+      "oneOf": [
+        {
+          "const": "block",
+          "description": "Engine block, cylinder head, oil pan, and valve cover.",
+          "type": "string"
+        },
+        {
+          "const": "intake",
+          "description": "Airbox, mass airflow sensor, intake boot, throttle body, and plenum.",
+          "type": "string"
+        },
+        {
+          "const": "fuel",
+          "description": "Fuel rail, injectors, and rail pressure sensor.",
+          "type": "string"
+        },
+        {
+          "const": "ignition",
+          "description": "Ignition coils and spark plug leads.",
+          "type": "string"
+        },
+        {
+          "const": "exhaust",
+          "description": "Exhaust manifold, flange gaskets, catalytic converter, and oxygen sensors.",
+          "type": "string"
+        },
+        {
+          "const": "wiring",
+          "description": "Sensor harnesses and engine control computer connectors.",
+          "type": "string"
+        },
+        {
+          "const": "grounds",
+          "description": "Engine block and chassis ground straps.",
+          "type": "string"
+        }
+      ]
+    },
+    "VehicleSpecPackEntry": {
+      "additionalProperties": false,
+      "description": "One vehicle specification entry inside a Tier-1 TOML Data Pack.",
+      "properties": {
+        "engine_code": {
+          "default": null,
+          "description": "Optional engine code, such as `\"YVDA\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ethanol_content_pct": {
+          "default": null,
+          "description": "Optional ethanol content percentage.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "fuel_octane_aki": {
+          "default": null,
+          "description": "Optional North American AKI octane rating.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fuel_type": {
+          "$ref": "#/$defs/FuelType",
+          "description": "Primary fuel type."
+        },
+        "fueling_architecture": {
+          "$ref": "#/$defs/FuelingArchitecture",
+          "description": "Fueling architecture."
+        },
+        "idle_rpm_target": {
+          "default": null,
+          "description": "Optional warm closed-loop idle RPM target.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "induction_type": {
+          "$ref": "#/$defs/InductionType",
+          "description": "Engine induction configuration."
+        },
+        "key": {
+          "description": "Stable lowercase slug unique within the pack, such as `\"focus-rs-mk3-23-ecoboost\"`.",
+          "type": "string"
+        },
+        "make": {
+          "default": null,
+          "description": "Optional manufacturer make filter hint, such as `\"Ford\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_iat_c": {
+          "default": null,
+          "description": "Optional safe intake air temperature ceiling in degrees Celsius.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "model": {
+          "default": null,
+          "description": "Optional model filter hint, such as `\"Focus RS\"`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Human-readable display name shown on the 1-click preset button.",
+          "type": "string"
+        },
+        "notes": {
+          "default": null,
+          "description": "Optional citation or build notes, such as a factory service manual reference.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redline_rpm": {
+          "default": null,
+          "description": "Optional engine redline RPM.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "summary": {
+          "description": "Short Plain English summary of matching vehicles/engines.",
+          "type": "string"
+        },
+        "target_boost_gauge_kpa": {
+          "default": null,
+          "description": "Optional gauge boost target in `kPa`, or `None` for NA.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target_cruise_lambda": {
+          "default": null,
+          "description": "Optional cruise lambda target.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target_frp_idle_kpa": {
+          "default": null,
+          "description": "Optional base / idle fuel rail pressure in `kPa`.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target_frp_wot_kpa": {
+          "default": null,
+          "description": "Optional full-throttle fuel rail pressure in `kPa`.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "target_wot_lambda": {
+          "default": null,
+          "description": "Optional full-throttle lambda target.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "thermostat_open_c": {
+          "default": null,
+          "description": "Optional thermostat opening temperature in degrees Celsius.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "year_max": {
+          "default": null,
+          "description": "Optional final production model year.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "year_min": {
+          "default": null,
+          "description": "Optional first production model year.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "summary",
+        "fuel_type",
+        "induction_type",
+        "fueling_architecture"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/NickSpaghetti/VEDA/main/schemas/data-pack.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Parsed and validated Tier-1 Declarative TOML Data Pack.",
+  "properties": {
+    "locations": {
+      "default": [],
+      "description": "Optional vehicle-specific 3D engine-bay component location overrides and additions.",
+      "items": {
+        "$ref": "#/$defs/LocationPackEntry"
+      },
+      "type": "array"
+    },
+    "manifest": {
+      "$ref": "#/$defs/PluginManifest",
+      "description": "Unified plugin manifest declaring `tier = \"data_pack\"`."
+    },
+    "oem_dtcs": {
+      "default": [],
+      "description": "Optional manufacturer-specific OEM trouble codes included in this pack.",
+      "items": {
+        "$ref": "#/$defs/OemDtcPackEntry"
+      },
+      "type": "array"
+    },
+    "pinouts": {
+      "default": [],
+      "description": "Optional vehicle-specific connector pinout tables.",
+      "items": {
+        "$ref": "#/$defs/PinoutPackEntry"
+      },
+      "type": "array"
+    },
+    "smoke_profiles": {
+      "default": [],
+      "description": "Optional engine-specific pressurized smoke-test hookup and leak profiles.",
+      "items": {
+        "$ref": "#/$defs/SmokeProfilePackEntry"
+      },
+      "type": "array"
+    },
+    "vehicle_specs": {
+      "default": [],
+      "description": "Optional vehicle specification presets included in this pack.",
+      "items": {
+        "$ref": "#/$defs/VehicleSpecPackEntry"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "manifest"
+  ],
+  "title": "DataPack",
+  "type": "object"
+}

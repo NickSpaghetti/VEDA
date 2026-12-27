@@ -1417,3 +1417,59 @@ async fn unified_runelite_plugin_settings_and_model_discovery(
 
     Ok(())
 }
+
+#[laravel::test(app = test_app)]
+async fn data_pack_locator_overlay_and_provenance_badge_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    let example_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("data-packs")
+        .join("inline4-turbo-gdi-reference.toml");
+    let pack_bytes = std::fs::read(example_path)?;
+    let sha = veda_core::data_pack::data_pack_sha256(&pack_bytes);
+
+    app.post(web::SETTINGS_PLUGIN_INSTALL_PACK)
+        .attach(
+            "pack_file",
+            Attachment::from_data(pack_bytes, "inline4-turbo-gdi-reference.toml"),
+        )
+        .form([("expected_sha256", sha.as_str())])
+        .await
+        .assert_redirect();
+
+    app.get("/settings/plugins/inline4-turbo-gdi-reference/panel?surface=settings")
+        .await
+        .assert_ok()
+        .assert_see("Locations: 2")
+        .assert_see("Pinouts: 2")
+        .assert_see("Smoke profiles: 1");
+
+    app.post("/settings/plugins/engine-locator/toggle")
+        .await
+        .assert_redirect();
+
+    app.get("/p/engine-locator/workbench?archetype=inline4-turbo&pack=inline4-turbo-gdi-reference")
+        .await
+        .assert_ok()
+        .assert_see("pack-select")
+        .assert_see("Pack: Inline-4 Turbo GDI Reference Pack v1.0.0");
+
+    app.get(
+        "/api/v1/plugins/engine-locator/plan?archetype=inline4-turbo&pack=inline4-turbo-gdi-reference",
+    )
+    .await
+    .assert_ok()
+    .assert_see("\"connector_id\":\"C134\"")
+    .assert_see("C134-1")
+    .assert_see("4.8 Ohms cold")
+    .assert_see("\"pressure_psi\":14.0");
+
+    app.get("/api/v1/plugins/engine-locator/plan?archetype=inline4-turbo&pack=does-not-exist")
+        .await
+        .assert_status(400);
+
+    Ok(())
+}

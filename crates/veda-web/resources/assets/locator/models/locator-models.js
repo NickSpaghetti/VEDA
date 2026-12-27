@@ -480,7 +480,8 @@ export const DEFAULT_SCHEMATIC_SLUG = "o2-narrowband";
  *   EVENTS: string,
  *   DIRECTIVES: string,
  *   QUERY_SESSION: string,
- *   QUERY_ARCHETYPE: string
+ *   QUERY_ARCHETYPE: string,
+ *   QUERY_PACK: string
  * }>}
  */
 export const API_ENDPOINTS = Object.freeze({
@@ -492,6 +493,7 @@ export const API_ENDPOINTS = Object.freeze({
     DIRECTIVES: "/api/v1/plugins/engine-locator/directives",
     QUERY_SESSION: "session",
     QUERY_ARCHETYPE: "archetype",
+    QUERY_PACK: "pack",
 });
 
 /**
@@ -681,7 +683,8 @@ export const CUSTOM_EVENTS = Object.freeze({
  *   THEME: string,
  *   SESSION_ID: string,
  *   ARCHETYPE: string,
- *   INITIAL_FOCUS: string
+ *   INITIAL_FOCUS: string,
+ *   PACK_ID: string
  * }>}
  */
 export const DATA_ATTRIBUTES = Object.freeze({
@@ -689,6 +692,7 @@ export const DATA_ATTRIBUTES = Object.freeze({
     SESSION_ID: "data-session-id",
     ARCHETYPE: "data-archetype",
     INITIAL_FOCUS: "data-initial-focus",
+    PACK_ID: "data-pack-id",
 });
 
 /**

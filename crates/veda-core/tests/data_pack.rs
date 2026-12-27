@@ -111,3 +111,191 @@ description = "Contains no entries."
 "#;
     assert!(parse_data_pack_toml(empty).is_err());
 }
+
+#[test]
+fn reference_example_data_pack_overlays_locator_locations_pinouts_and_smoke_profiles()
+-> Result<(), Box<dyn std::error::Error>> {
+    let example_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("data-packs")
+        .join("inline4-turbo-gdi-reference.toml");
+    let raw = std::fs::read_to_string(example_path)?;
+    let pack = parse_data_pack_toml(&raw)?;
+    assert_eq!(pack.locations.len(), 2);
+    assert_eq!(pack.pinouts.len(), 2);
+    assert_eq!(pack.smoke_profiles.len(), 1);
+    assert!(pack.has_locator_data());
+    assert!(pack.matches_vehicle_hint("2020 Reference Turbo GDI TGDI20"));
+
+    let mut plan = veda_core::locator::rank_suspects(
+        veda_core::locator::EngineArchetype::Inline4Turbo,
+        None,
+        &[],
+        &[],
+    );
+    veda_core::locator::select_and_apply_data_pack(
+        &mut plan,
+        std::slice::from_ref(&pack),
+        None,
+        Some("2020 Turbo GDI TGDI20"),
+    )?;
+
+    let active = plan
+        .active_pack
+        .as_ref()
+        .ok_or("active pack provenance missing")?;
+    assert_eq!(active.id, "inline4-turbo-gdi-reference");
+    assert_eq!(active.locations_applied, 2);
+    assert_eq!(active.pinouts_applied, 2);
+    assert_eq!(active.smoke_profiles_available, 1);
+
+    let o2 = plan
+        .nodes
+        .iter()
+        .find(|n| n.id == "b1s1-o2")
+        .ok_or("b1s1-o2 node missing")?;
+    assert_eq!(o2.connector_id.as_deref(), Some("C134"));
+    assert!(
+        o2.access_note
+            .as_deref()
+            .is_some_and(|n| n.contains("22mm"))
+    );
+    assert_eq!(plan.pinouts.len(), 6);
+    assert_eq!(plan.pinouts[0].pin_number, "C134-1");
+    assert_eq!(plan.pinouts[0].node_id.as_deref(), Some("b1s1-o2"));
+    assert!(
+        plan.smoke_guide
+            .as_ref()
+            .is_some_and(|s| (s.pressure_psi - 14.0).abs() < 0.01)
+    );
+
+    let mut no_pack_plan = veda_core::locator::rank_suspects(
+        veda_core::locator::EngineArchetype::Inline4Turbo,
+        None,
+        &[],
+        &[],
+    );
+    veda_core::locator::select_and_apply_data_pack(
+        &mut no_pack_plan,
+        std::slice::from_ref(&pack),
+        Some("none"),
+        Some("2020 Turbo GDI TGDI20"),
+    )?;
+    assert!(no_pack_plan.active_pack.is_none());
+
+    assert!(
+        veda_core::locator::select_and_apply_data_pack(
+            &mut no_pack_plan,
+            &[pack],
+            Some("unknown-pack"),
+            None,
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn data_pack_validation_and_token_boundary_matching_reject_bad_inputs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let short_model_pack = parse_data_pack_toml(
+        r#"
+[manifest]
+id = "civic-si-pack"
+name = "Civic Si Pack"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web"]
+description = "Short model token test."
+
+[[vehicle_specs]]
+key = "civic-si"
+name = "Civic Si"
+summary = "Test."
+make = "Honda"
+model = "Si"
+engine_code = "LS"
+fuel_type = "gasoline"
+induction_type = "na"
+fueling_architecture = "pfi"
+"#,
+    )?;
+    assert!(!short_model_pack.matches_vehicle_hint("Diagnosis session 2024"));
+    assert!(!short_model_pack.matches_vehicle_hint("Idle controls log"));
+
+    let bad_archetype = r#"
+[manifest]
+id = "bad-arch"
+name = "Bad Arch"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web"]
+description = "Invalid archetype."
+
+[[locations]]
+node_id = "b1s1-o2"
+archetype = "inline4-turboo"
+label_plain = "O2"
+label_technical = "B1S1"
+access_note = "Top"
+"#;
+    let err = parse_data_pack_toml(bad_archetype)
+        .err()
+        .ok_or("expected bad archetype error")?;
+    assert!(err.contains("locations[0].archetype"));
+
+    let bad_pressure = r#"
+[manifest]
+id = "bad-smoke"
+name = "Bad Smoke"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web"]
+description = "Overpressure."
+
+[[smoke_profiles]]
+mode = "boost"
+hookup_point = "Intake boot"
+pressure_psi = 99.0
+"#;
+    let err = parse_data_pack_toml(bad_pressure)
+        .err()
+        .ok_or("expected bad pressure error")?;
+    assert!(err.contains("smoke_profiles[0].pressure_psi"));
+
+    let unknown_field = r#"
+[manifest]
+id = "typo-pack"
+name = "Typo Pack"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web"]
+description = "Unknown key."
+
+[[smoke_profiles]]
+mode = "boost"
+hookup_point = "Intake boot"
+pressure_psi = 10.0
+note = "typo should fail deny_unknown_fields"
+"#;
+    assert!(parse_data_pack_toml(unknown_field).is_err());
+
+    let reserved_id = r#"
+[manifest]
+id = "none"
+name = "Reserved"
+version = "1.0.0"
+tier = "data_pack"
+targets = ["web"]
+description = "Reserved id."
+
+[[smoke_profiles]]
+mode = "boost"
+hookup_point = "Intake boot"
+pressure_psi = 10.0
+"#;
+    assert!(parse_data_pack_toml(reserved_id).is_err());
+    Ok(())
+}

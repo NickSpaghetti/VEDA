@@ -9,9 +9,11 @@
 
 use std::collections::BTreeMap;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::SessionAnalysis;
+use crate::data_pack::{ActiveDataPackSummary, DataPack, SmokeProfilePackEntry};
 use crate::dtc::ParsedDtc;
 use crate::health::{HealthCheckId, HealthCheckResult, HealthStatus};
 
@@ -134,7 +136,7 @@ pub fn infer_archetype(induction_hint: Option<&str>, engine_hint: Option<&str>) 
 }
 
 /// Toggleable physical subsystem layer inside the 3D engine bay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SpatialLayer {
     /// Engine block, cylinder head, oil pan, and valve cover.
@@ -172,7 +174,7 @@ pub enum NetKind {
 }
 
 /// Recommended smoke-test tract mode for leak diagnosis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SmokeTestMode {
     /// Intake boot, crankcase vent hose, vacuum tees, and manifold gasket.
@@ -232,6 +234,12 @@ pub struct SpatialNode {
     pub summary_technical: String,
     /// Multimeter and oscilloscope probe targets.
     pub probe: ProbeSpec,
+    /// Optional factory connector identifier supplied by an active Data Pack.
+    #[serde(default)]
+    pub connector_id: Option<String>,
+    /// Optional physical access note supplied by an active Data Pack.
+    #[serde(default)]
+    pub access_note: Option<String>,
 }
 
 /// Normalized electrical circuit net shared between 2D schematics and 3D harnesses.
@@ -268,6 +276,15 @@ pub struct PinoutRowSpec {
     pub swatch_color: String,
     /// Typical live value reference.
     pub live_label: String,
+    /// Optional owning component node ID when supplied by a Tier-1 Data Pack.
+    #[serde(default)]
+    pub node_id: Option<String>,
+    /// Optional factory connector ID when supplied by a Tier-1 Data Pack.
+    #[serde(default)]
+    pub connector_id: Option<String>,
+    /// Optional diagnostic note when supplied by a Tier-1 Data Pack.
+    #[serde(default)]
+    pub notes: Option<String>,
 }
 
 /// Interactive What-If multimeter fault scenario rendered by the inspector.
@@ -366,6 +383,12 @@ pub struct RankedLocatorPlan {
     pub pinouts: Vec<PinoutRowSpec>,
     /// Interactive What-If multimeter fault scenarios.
     pub fault_models: Vec<FaultModelSpec>,
+    /// Provenance summary when a Tier-1 Data Pack overlay is active.
+    #[serde(default)]
+    pub active_pack: Option<ActiveDataPackSummary>,
+    /// Engine-specific smoke-test hookup guide supplied by an active Data Pack.
+    #[serde(default)]
+    pub smoke_guide: Option<SmokeProfilePackEntry>,
 }
 
 /// Declarative 3D solid primitive consumed by the frontend `SceneBroker`.
@@ -573,6 +596,10 @@ pub fn default_locator_catalog(archetype: EngineArchetype) -> (Vec<SpatialNode>,
     (default_nodes(archetype), default_nets())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "declarative reference node catalog for engine bay archetypes"
+)]
 fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
     let intake_boot_plain = match archetype {
         EngineArchetype::Inline4Turbo => {
@@ -607,6 +634,8 @@ fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
                 normal_range_label: "Normal: -5% to +5%".to_owned(),
                 scope_kind: "flat_5v".to_owned(),
             },
+            connector_id: None,
+            access_note: None,
         },
         SpatialNode {
             id: "pcv-hose".to_owned(),
@@ -623,6 +652,8 @@ fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
                 normal_range_label: "Normal: 17 to 21 inHg".to_owned(),
                 scope_kind: "flat_5v".to_owned(),
             },
+            connector_id: None,
+            access_note: None,
         },
         SpatialNode {
             id: "exhaust-flange".to_owned(),
@@ -639,6 +670,8 @@ fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
                 normal_range_label: "Normal: 0.1 to 0.9 V".to_owned(),
                 scope_kind: "o2_switch".to_owned(),
             },
+            connector_id: None,
+            access_note: None,
         },
         SpatialNode {
             id: "b1s1-o2".to_owned(),
@@ -655,6 +688,8 @@ fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
                 normal_range_label: "Heater: 4 to 10 Ohms".to_owned(),
                 scope_kind: "o2_switch".to_owned(),
             },
+            connector_id: None,
+            access_note: None,
         },
         SpatialNode {
             id: "maf-sensor".to_owned(),
@@ -671,6 +706,8 @@ fn default_nodes(archetype: EngineArchetype) -> Vec<SpatialNode> {
                 normal_range_label: "Ref: 4.95 to 5.05 V".to_owned(),
                 scope_kind: "flat_5v".to_owned(),
             },
+            connector_id: None,
+            access_note: None,
         },
     ]
 }
@@ -730,6 +767,9 @@ fn default_pinouts() -> Vec<PinoutRowSpec> {
             wire_color: "Green/White".to_owned(),
             swatch_color: "#26a439".to_owned(),
             live_label: "0.12 to 0.86 V".to_owned(),
+            node_id: None,
+            connector_id: None,
+            notes: None,
         },
         PinoutRowSpec {
             wire_id: "pin2".to_owned(),
@@ -739,6 +779,9 @@ fn default_pinouts() -> Vec<PinoutRowSpec> {
             wire_color: "Black/Blue".to_owned(),
             swatch_color: "#8b909d".to_owned(),
             live_label: "< 0.05 V".to_owned(),
+            node_id: None,
+            connector_id: None,
+            notes: None,
         },
         PinoutRowSpec {
             wire_id: "pin3".to_owned(),
@@ -748,6 +791,9 @@ fn default_pinouts() -> Vec<PinoutRowSpec> {
             wire_color: "White/Red".to_owned(),
             swatch_color: "#e5484d".to_owned(),
             live_label: "12.6 V".to_owned(),
+            node_id: None,
+            connector_id: None,
+            notes: None,
         },
         PinoutRowSpec {
             wire_id: "pin4".to_owned(),
@@ -757,6 +803,9 @@ fn default_pinouts() -> Vec<PinoutRowSpec> {
             wire_color: "Yellow/Black".to_owned(),
             swatch_color: "#cdac08".to_owned(),
             live_label: "PWM Duty".to_owned(),
+            node_id: None,
+            connector_id: None,
+            notes: None,
         },
     ]
 }
@@ -2089,7 +2138,168 @@ pub fn rank_suspects(
         nets,
         pinouts: default_pinouts(),
         fault_models: default_fault_models(),
+        active_pack: None,
+        smoke_guide: None,
     }
+}
+
+fn build_pack_pinout_rows(pack: &DataPack, arch_slug: &str) -> Vec<PinoutRowSpec> {
+    let mut pack_rows = Vec::new();
+    for pin in &pack.pinouts {
+        if let Some(ref filter) = pin.archetype
+            && filter.trim() != arch_slug
+        {
+            continue;
+        }
+        let idx = pack_rows.len() + 1;
+        let role_tech = match pin.circuit_id.as_deref() {
+            Some(cid) if !cid.trim().is_empty() => format!("{} ({cid})", pin.role),
+            _ => pin.role.clone(),
+        };
+        let clean_pin = pin
+            .pin
+            .trim()
+            .strip_prefix("Pin ")
+            .or_else(|| pin.pin.trim().strip_prefix("pin "))
+            .unwrap_or(pin.pin.trim());
+        pack_rows.push(PinoutRowSpec {
+            wire_id: format!("pack-{}-{idx}", pin.node_id),
+            pin_number: match pin.connector_id.as_deref() {
+                Some(conn) if !conn.trim().is_empty() => format!("{conn}-{clean_pin}"),
+                _ => clean_pin.to_owned(),
+            },
+            circuit_plain: pin.role.clone(),
+            circuit_technical: role_tech,
+            wire_color: pin.wire_color.clone(),
+            swatch_color: "#7aa2f7".to_owned(),
+            live_label: format!(
+                "KOEO {} | KOER {} | {}",
+                pin.koeo_spec, pin.koer_spec, pin.resistance_spec
+            ),
+            node_id: Some(pin.node_id.clone()),
+            connector_id: pin.connector_id.clone(),
+            notes: pin.notes.clone(),
+        });
+    }
+    pack_rows
+}
+
+/// Overlays a single Tier-1 [`DataPack`]'s locations, pinouts, and smoke profiles onto `plan`.
+pub fn apply_data_pack_to_plan(plan: &mut RankedLocatorPlan, pack: &DataPack) {
+    let arch_slug = plan.archetype.slug();
+    let mut locations_applied = 0_usize;
+
+    for loc in &pack.locations {
+        if let Some(ref filter) = loc.archetype
+            && filter.trim() != arch_slug
+        {
+            continue;
+        }
+        locations_applied += 1;
+        if let Some(existing) = plan.nodes.iter_mut().find(|n| n.id == loc.node_id) {
+            existing.label_plain.clone_from(&loc.label_plain);
+            existing.label_technical.clone_from(&loc.label_technical);
+            existing.connector_id.clone_from(&loc.connector_id);
+            existing.access_note = Some(loc.access_note.clone());
+            if let Some(layer) = loc.layer {
+                existing.layer = layer;
+            }
+        } else {
+            plan.nodes.push(SpatialNode {
+                id: loc.node_id.clone(),
+                label_plain: loc.label_plain.clone(),
+                label_technical: loc.label_technical.clone(),
+                layer: loc.layer.unwrap_or(SpatialLayer::Wiring),
+                primary_net_id: "ref5v".to_owned(),
+                summary_plain: loc.access_note.clone(),
+                summary_technical: loc.access_note.clone(),
+                probe: ProbeSpec {
+                    koeo_expected: "See pinout".to_owned(),
+                    koer_expected: "See pinout".to_owned(),
+                    resistance_key_off: "See pinout".to_owned(),
+                    normal_range_label: "Pack reference".to_owned(),
+                    scope_kind: "flat_5v".to_owned(),
+                },
+                connector_id: loc.connector_id.clone(),
+                access_note: Some(loc.access_note.clone()),
+            });
+        }
+    }
+
+    let mut pack_rows = build_pack_pinout_rows(pack, arch_slug);
+    let pinouts_applied = pack_rows.len();
+    if !pack_rows.is_empty() {
+        pack_rows.append(&mut plan.pinouts);
+        plan.pinouts = pack_rows;
+    }
+
+    let smoke_guide = pack
+        .smoke_profiles
+        .iter()
+        .find(|s| {
+            s.mode == plan.recommended_smoke_mode
+                && s.archetype.as_deref().is_none_or(|a| a.trim() == arch_slug)
+        })
+        .or_else(|| {
+            pack.smoke_profiles
+                .iter()
+                .find(|s| s.archetype.as_deref().is_none_or(|a| a.trim() == arch_slug))
+        })
+        .cloned();
+    plan.smoke_guide = smoke_guide;
+
+    if locations_applied > 0 || pinouts_applied > 0 || plan.smoke_guide.is_some() {
+        plan.active_pack = Some(ActiveDataPackSummary {
+            id: pack.manifest.id.clone(),
+            name: pack.manifest.name.clone(),
+            version: pack.manifest.version.clone(),
+            locations_applied,
+            pinouts_applied,
+            smoke_profiles_available: pack.smoke_profiles.len(),
+        });
+    }
+}
+
+/// Selects the requested or highest-scoring auto-matched [`DataPack`] and overlays it onto `plan`.
+///
+/// # Errors
+///
+/// Returns an error if an explicit `requested_pack_id` does not match any enabled Data Pack.
+pub fn select_and_apply_data_pack(
+    plan: &mut RankedLocatorPlan,
+    packs: &[DataPack],
+    requested_pack_id: Option<&str>,
+    vehicle_hint: Option<&str>,
+) -> Result<(), String> {
+    let explicit = requested_pack_id.map(str::trim).filter(|s| !s.is_empty());
+    if explicit == Some("none") {
+        return Ok(());
+    }
+    let chosen = if let Some(pid) = explicit {
+        let Some(found) = packs.iter().find(|p| p.manifest.id == pid) else {
+            return Err(format!("Unknown or disabled Data Pack '{pid}'."));
+        };
+        Some(found)
+    } else if let Some(hint) = vehicle_hint.map(str::trim).filter(|s| !s.is_empty()) {
+        packs
+            .iter()
+            .filter(|p| p.has_locator_data())
+            .filter_map(|p| {
+                let score = p.vehicle_match_score(hint);
+                (score > 0).then_some((score, p))
+            })
+            .max_by(|(sa, pa), (sb, pb)| {
+                sa.cmp(sb).then_with(|| pb.manifest.id.cmp(&pa.manifest.id))
+            })
+            .map(|(_, p)| p)
+    } else {
+        None
+    };
+
+    if let Some(pack) = chosen {
+        apply_data_pack_to_plan(plan, pack);
+    }
+    Ok(())
 }
 
 fn build_plan_summary(primary: PrimaryFault) -> (String, String, String, String, String, String) {
