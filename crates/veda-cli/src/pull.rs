@@ -17,6 +17,7 @@ use veda_core::{SanitizeOptions, TcParseError, sanitize_tc_in_place};
 
 /// Options controlling `veda pull`.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct PullOptions {
     /// Local directory where pulled `.TC` files are saved.
     pub output_dir: PathBuf,
@@ -26,6 +27,8 @@ pub struct PullOptions {
     pub scrub_timestamps: bool,
     /// When `true`, report discovered files without pulling them.
     pub dry_run: bool,
+    /// When `true`, pull `DiagnoseLog` files instead of `.TC` recordings.
+    pub diagnoselog: bool,
 }
 
 /// Summary of a completed `veda pull` invocation.
@@ -142,7 +145,11 @@ pub fn pull_tc_files<A: AdbRunner>(
     options: &PullOptions,
 ) -> Result<PullSummary, PullError> {
     let (device_serial, recovered_daemon) = detect_device_with_recovery(adb)?;
-    let remote_files = discover_remote_tc_files(adb, &device_serial)?;
+    let remote_files = if options.diagnoselog {
+        discover_remote_diagnoselog_files(adb, &device_serial)?
+    } else {
+        discover_remote_tc_files(adb, &device_serial)?
+    };
 
     if !options.dry_run {
         fs::create_dir_all(&options.output_dir)?;
@@ -185,7 +192,7 @@ pub fn pull_tc_files<A: AdbRunner>(
         }
         summary.pulled += 1;
 
-        if options.sanitize {
+        if options.sanitize && !options.diagnoselog {
             sanitize_local_file(&local_path, sanitize_opts)?;
             summary.sanitized += 1;
         }
@@ -247,6 +254,37 @@ fn discover_remote_tc_files<A: AdbRunner>(
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("/sdcard/") && has_tc_extension(line))
+        .map(ToOwned::to_owned)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    Ok(paths)
+}
+
+fn discover_remote_diagnoselog_files<A: AdbRunner>(
+    adb: &A,
+    device_serial: &str,
+) -> Result<Vec<String>, PullError> {
+    let out = adb.run(&[
+        "-s",
+        device_serial,
+        "shell",
+        "find /sdcard/ -maxdepth 10 -type f -path '*/DiagnoseLog/*' ! -name '*.dat' ! -name '*.tmp' 2>/dev/null",
+    ])?;
+    if !out.success && out.stdout.trim().is_empty() {
+        return Err(PullError::AdbCommandFailed {
+            step: "shell find diagnoselog",
+            detail: first_non_empty(&out.stderr, &out.stdout),
+        });
+    }
+
+    let mut paths: Vec<String> = out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            line.starts_with("/sdcard/") && line.to_ascii_lowercase().contains("diagnoselog")
+        })
         .map(ToOwned::to_owned)
         .collect();
     paths.sort();
@@ -415,6 +453,7 @@ mod tests {
             sanitize: true,
             scrub_timestamps: true,
             dry_run: false,
+            diagnoselog: false,
         };
 
         let summary = pull_tc_files(&mock, &opts)?;
@@ -446,6 +485,7 @@ mod tests {
             sanitize: false,
             scrub_timestamps: false,
             dry_run: true,
+            diagnoselog: false,
         };
         assert!(matches!(
             pull_tc_files(&mock, &opts),

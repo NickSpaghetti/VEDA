@@ -14,18 +14,17 @@ veda/
 ├── Makefile               # Build, test, lint, audit, and layer shell targets
 ├── .githooks/             # Tracked pre-commit and pre-push hooks
 ├── crates/
+│   ├── veda-plugin-sdk/   # Zero-unsafe fluent UI builder SDK for Tier-2 WASM plugins
 │   ├── veda-core/         # Pure Rust domain library
-│   └── veda-cli/          # Single-binary CLI and stdio MCP server
+│   ├── veda-obd/          # Sans-I/O live OBD-II, ISO-TP, and raw-CAN VCI transports
+│   ├── veda-cli/          # Single-binary CLI and stdio/HTTP MCP server
+│   ├── veda-tui/          # OpenTUI terminal interface built in pure Rust
+│   └── veda-web/          # Laravel Rust web application (SQLite / PostgreSQL)
+├── examples/              # Reference Tier-1 Data Packs and Tier-2 WASM plugins
+├── schemas/               # Compiler-derived JSON Schema 2020-12 and OpenAPI 3.1 contracts
+├── fixtures/              # Sanitized sample logs and golden test cases
 └── docs/                  # Architecture, database, style, performance, CI, gotchas
 ```
-
-Planned sibling directories and crates added in upcoming milestones:
-
-- `crates/veda-tui/` (v1): OpenTUI terminal interface built in pure Rust.
-- `crates/veda-web/` (v1): Laravel Rust web application with SQLite and PostgreSQL support.
-- `schemas/report.schema.json` (v1): Open JSON Schema for evidence-backed diagnostic reports.
-- `fixtures/` (v1): Sanitized sample logs and golden test cases.
-- `crates/veda-obd/` (v2): Direct OBD-II, WiCAN, and SocketCAN live capture.
 
 ## Crate responsibilities
 
@@ -86,13 +85,31 @@ Full-stack Laravel Rust web application importing `veda-core` directly:
 - Generates read-only shareable shop links (`/reports/{token}`) requiring zero login or software install for a technician.
 - Pushes real-time updates over WebSockets when an agent validates and publishes a report.
 
-### `crates/veda-obd` (planned, v2)
+### `crates/veda-obd`
 
-Direct live vehicle capture crate:
+Sans-I/O live OBD-II, ISO 15765-2 (ISO-TP), and raw-CAN VCI transport library (`#![forbid(unsafe_code)]`, zero regex):
 
-- Supports ELM327, STN, OBDLink, and WiCAN transports over BLE, USB serial, Wi-Fi TCP, and Linux SocketCAN.
-- Ships diagnostic PID presets (such as a lean-condition preset with a guided 5-second KOEO start).
-- Streams directly into `Session` with real per-frame timestamps.
+- **Transport traits (`transport.rs`)**: `ByteStream`, `CanTransport`, and `ObdTransport` with deterministic `MockByteStream` and `MockCanTransport` implementations for CI testing.
+- **Software ISO-TP (`isotp.rs`)**: Pure-Rust ISO 15765-2 Single Frame, First Frame, Flow Control (`30 00 00`), and Consecutive Frame (`0x21..0x2F`) reassembly shared across raw-CAN backends.
+- **OBD-II and UDS probe layer (`obd.rs`)**: SAE J1979 Mode `01` decoders, Mode `09` PID `02` multi-frame VIN (always redacted by default via `RedactedVin`), and ISO 14229-1 UDS Mode `22` (`ReadDataByIdentifier`).
+- **KingBolen KingPro / Launch EasyDiag 4 VCI (`kingpro/`)**:
+  - `frame.rs`: `55 AA | DIR | LEN | PAYLOAD | CS` codec with XOR checksum validation, garbage resync, and NACK detection.
+  - `diagnoselog.rs`: Streaming, early-stop, zero-regex `DiagnoseLog` extractor matching by service prefix (`21 18 02` and `21 17 00`) with outer checksum validation and generous payload size bounds.
+  - `session.rs`: Sans-I/O cold-start state machine (identity `21 03`, firmware `21 05` compatibility check, Layer 1 unlock, post-unlock rolling `SEQ` starting at `0x10`, pin-mux `27 01 60 01`, raw CAN `27 01 63 01/05/04/03/02`).
+  - `rfcomm.rs`: Cross-platform byte streams — native Linux BlueZ `AF_BLUETOOTH` RFCOMM channel 1 via `bluer` (default on Linux, zero `dbus`, zero `sudo rfcomm bind`, with `EBUSY` retry and `BT_CONNECTED` gate) plus safe `DeviceByteStream` for `/dev/rfcommN`, macOS `/dev/cu.*`, and Windows `\\.\COMx`.
+- **Extensible for future backends**: Downstream ELM327/STN (including pre-2008 K-Line, ISO-9141, KWP2000, and J1850) and SocketCAN transports plug into `ObdTransport` and `CanTransport` without refactoring callers.
+
+### Live capture and Tier-2 wizard secret boundary
+
+```mermaid
+flowchart LR
+    user["User DiagnoseLog upload or veda pull --diagnoselog"] --> scanner["veda-obd DiagnoseLogScanner (streaming, early-stop)"]
+    scanner -->|"21 18 02 + 21 17 00"| aead["veda-web ChaCha20-Poly1305 (plugin_config_values is_secret=1)"]
+    scanner -->|"Safe metadata only (byte lengths, pack name)"| status["host_status JSON"]
+    aead -->|"Server-side decrypt in spawn_blocking"| obd["veda-obd KingProSession -> IsoTpChannel -> Vehicle CAN"]
+    obd -->|"Safe readings (RPM, V, masked VIN, fw badge)"| status
+    status -->|"Read-only PanelRequest.state"| wasm["Tier-2 WASM kingpro-setup-wizard (no secrets ever enter WASM)"]
+```
 
 ## Data flow
 

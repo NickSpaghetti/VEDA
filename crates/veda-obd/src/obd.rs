@@ -1,0 +1,376 @@
+//! Minimal SAE J1979 (OBD-II Mode 01 & Mode 09) and ISO 14229-1 (UDS Mode 22) probe layer.
+
+use std::fmt;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::ObdError;
+use crate::transport::{CanBus, ObdTransport};
+
+/// Default functional OBD-II request CAN identifier.
+pub const OBD2_FUNCTIONAL_TX_ID: u32 = 0x07DF;
+/// Default PCM physical request CAN identifier.
+pub const PCM_PHYSICAL_TX_ID: u32 = 0x07E0;
+/// Default PCM physical response CAN identifier.
+pub const PCM_PHYSICAL_RX_ID: u32 = 0x07E8;
+
+/// Redacted Vehicle Identification Number that never prints raw trailing serial digits.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RedactedVin {
+    masked: String,
+}
+
+impl RedactedVin {
+    /// Constructs a redacted VIN from a 17-character ASCII VIN, masking the final 6 digits.
+    #[must_use]
+    pub fn from_raw(raw: &str) -> Self {
+        let clean: String = raw
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let masked = if clean.len() >= 11 {
+            format!("{}******", &clean[..11])
+        } else if clean.is_empty() {
+            "*****************".to_owned()
+        } else {
+            let keep = clean.len().saturating_sub(4).min(6);
+            format!("{}******", &clean[..keep])
+        };
+        Self { masked }
+    }
+
+    /// Returns the masked VIN string safe for logs, UI, and JSON output.
+    #[must_use]
+    pub fn as_masked(&self) -> &str {
+        &self.masked
+    }
+}
+
+impl fmt::Display for RedactedVin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.masked)
+    }
+}
+
+impl fmt::Debug for RedactedVin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RedactedVin({:?})", self.masked)
+    }
+}
+
+/// Supported Mode 01 diagnostic PIDs for quick live verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode01Pid {
+    /// PID `0x00`: Supported PIDs `[01..=20]` bitmask.
+    SupportedPids01To20,
+    /// PID `0x05`: Engine coolant temperature (`°C`).
+    CoolantTempC,
+    /// PID `0x0B`: Intake manifold absolute pressure (`kPa`).
+    IntakeMapKpa,
+    /// PID `0x0C`: Engine speed (`RPM`).
+    EngineRpm,
+    /// PID `0x0D`: Vehicle speed (`km/h`).
+    VehicleSpeedKmh,
+    /// PID `0x0F`: Intake air temperature (`°C`).
+    IntakeAirTempC,
+    /// PID `0x11`: Relative throttle position (`%`).
+    ThrottlePositionPct,
+    /// PID `0x42`: Control module voltage (`V`).
+    ControlModuleVoltageV,
+}
+
+impl Mode01Pid {
+    /// Returns the SAE J1979 PID byte.
+    #[must_use]
+    pub const fn pid_byte(self) -> u8 {
+        match self {
+            Self::SupportedPids01To20 => 0x00,
+            Self::CoolantTempC => 0x05,
+            Self::IntakeMapKpa => 0x0B,
+            Self::EngineRpm => 0x0C,
+            Self::VehicleSpeedKmh => 0x0D,
+            Self::IntakeAirTempC => 0x0F,
+            Self::ThrottlePositionPct => 0x11,
+            Self::ControlModuleVoltageV => 0x42,
+        }
+    }
+
+    /// Decodes the raw data bytes following `41 <pid>` into a numeric value.
+    ///
+    /// # Errors
+    /// Returns [`ObdError::Protocol`] if the data slice is too short for the PID.
+    pub fn decode(self, data: &[u8]) -> Result<f64, ObdError> {
+        match self {
+            Self::SupportedPids01To20 => {
+                if data.len() < 4 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x00 requires 4 data bytes".to_owned(),
+                    ));
+                }
+                let mask = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+                Ok(f64::from(mask))
+            }
+            Self::CoolantTempC | Self::IntakeAirTempC => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "temperature PID requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) - 40.0)
+            }
+            Self::IntakeMapKpa | Self::VehicleSpeedKmh => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "1-byte Mode 01 PID requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a))
+            }
+            Self::EngineRpm => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x0C (RPM) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
+                Ok(f64::from(raw) / 4.0)
+            }
+            Self::ThrottlePositionPct => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "PID 0x11 (Throttle) requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) * 100.0 / 255.0)
+            }
+            Self::ControlModuleVoltageV => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x42 (Voltage) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
+                Ok(f64::from(raw) / 1000.0)
+            }
+        }
+    }
+}
+
+/// Queries a single Mode 01 PID over any [`ObdTransport`].
+///
+/// # Errors
+/// Returns [`ObdError`] on timeout, negative response, or malformed payload.
+pub fn query_mode01_pid<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    pid: Mode01Pid,
+    timeout: Duration,
+) -> Result<f64, ObdError> {
+    let pid_byte = pid.pid_byte();
+    let resp = transport.request_payload(tx_id, rx_id, &[0x01, pid_byte], timeout)?;
+    if resp.len() < 2 || resp[0] != 0x41 || resp[1] != pid_byte {
+        return Err(ObdError::Protocol(format!(
+            "unexpected Mode 01 PID 0x{pid_byte:02X} response header"
+        )));
+    }
+    pid.decode(&resp[2..])
+}
+
+/// Queries Mode 09 PID 02 (Vehicle Identification Number) and returns it redacted by default.
+///
+/// # Errors
+/// Returns [`ObdError`] on timeout or malformed response.
+pub fn query_mode09_vin<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    timeout: Duration,
+) -> Result<RedactedVin, ObdError> {
+    let resp = transport.request_payload(tx_id, rx_id, &[0x09, 0x02], timeout)?;
+    if resp.len() < 4 || resp[0] != 0x49 || resp[1] != 0x02 {
+        return Err(ObdError::Protocol(
+            "unexpected Mode 09 PID 02 response header".to_owned(),
+        ));
+    }
+    // Standard CAN Mode 09 PID 02 includes a 1-byte message count (0x01) before the 17 ASCII bytes.
+    let ascii_bytes = if resp.len() >= 20 && resp[2] <= 0x05 {
+        &resp[3..]
+    } else {
+        &resp[2..]
+    };
+    let raw = String::from_utf8_lossy(ascii_bytes);
+    Ok(RedactedVin::from_raw(&raw))
+}
+
+/// Queries a UDS Mode `0x22` (`ReadDataByIdentifier`) DID and returns the raw data payload.
+///
+/// # Errors
+/// Returns [`ObdError`] on timeout, UDS negative response (`0x7F`), or unexpected header.
+pub fn read_uds_did<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    did: u16,
+    timeout: Duration,
+) -> Result<Vec<u8>, ObdError> {
+    let [hi, lo] = did.to_be_bytes();
+    let resp = transport.request_payload(tx_id, rx_id, &[0x22, hi, lo], timeout)?;
+    if resp.len() >= 3 && resp[0] == 0x7F && resp[1] == 0x22 {
+        return Err(ObdError::Protocol(format!(
+            "UDS 0x22 negative response NRC 0x{:02X} for DID 0x{did:04X}",
+            resp[2]
+        )));
+    }
+    if resp.len() < 3 || resp[0] != 0x62 || resp[1] != hi || resp[2] != lo {
+        return Err(ObdError::Protocol(format!(
+            "unexpected UDS 0x22 response header for DID 0x{did:04X}"
+        )));
+    }
+    Ok(resp[3..].to_vec())
+}
+
+/// Safe summary returned by a live vehicle sanity check (no raw VINs or secrets).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LiveSanityCheckResult {
+    /// CAN bus profile used during the check.
+    pub bus: CanBus,
+    /// Decoded engine speed in RPM, if supported by the vehicle.
+    pub rpm: Option<f64>,
+    /// Decoded control module voltage in volts, if supported by the vehicle.
+    pub voltage_v: Option<f64>,
+    /// Decoded engine coolant temperature in degrees Celsius, if supported.
+    pub coolant_c: Option<f64>,
+    /// Masked VIN (`1FMCU0GX0DU******`) if Mode 09 PID 02 succeeded.
+    pub masked_vin: Option<String>,
+}
+
+/// Runs a standard live sanity check (RPM, battery voltage, coolant temp, and masked VIN).
+///
+/// # Errors
+/// Returns [`ObdError`] if every live probe fails (indicating no ECU communication).
+pub fn run_live_sanity_check<T: ObdTransport>(
+    transport: &mut T,
+    bus: CanBus,
+    timeout: Duration,
+) -> Result<LiveSanityCheckResult, ObdError> {
+    let rpm = query_mode01_pid(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Mode01Pid::EngineRpm,
+        timeout,
+    )
+    .ok();
+    let voltage_v = query_mode01_pid(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Mode01Pid::ControlModuleVoltageV,
+        timeout,
+    )
+    .ok();
+    let coolant_c = query_mode01_pid(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Mode01Pid::CoolantTempC,
+        timeout,
+    )
+    .ok();
+    let masked_vin = query_mode09_vin(transport, PCM_PHYSICAL_TX_ID, PCM_PHYSICAL_RX_ID, timeout)
+        .ok()
+        .map(|v| v.as_masked().to_owned());
+
+    if rpm.is_none() && voltage_v.is_none() && coolant_c.is_none() && masked_vin.is_none() {
+        return Err(ObdError::Timeout {
+            operation: "live ECU sanity check (verify ignition is ON and bus matches vehicle)",
+        });
+    }
+
+    Ok(LiveSanityCheckResult {
+        bus,
+        rpm,
+        voltage_v,
+        coolant_c,
+        masked_vin,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{Mode01Pid, RedactedVin, query_mode01_pid, query_mode09_vin, read_uds_did};
+    use crate::isotp::IsoTpChannel;
+    use crate::transport::{CanFrame, MockCanTransport};
+
+    #[test]
+    fn decodes_mode01_pids_accurately() {
+        assert_eq!(Mode01Pid::CoolantTempC.decode(&[130]).ok(), Some(90.0));
+        assert_eq!(Mode01Pid::IntakeMapKpa.decode(&[101]).ok(), Some(101.0));
+        assert_eq!(Mode01Pid::EngineRpm.decode(&[0x0B, 0xB8]).ok(), Some(750.0));
+        assert_eq!(Mode01Pid::VehicleSpeedKmh.decode(&[88]).ok(), Some(88.0));
+        assert_eq!(Mode01Pid::IntakeAirTempC.decode(&[65]).ok(), Some(25.0));
+        let throttle = Mode01Pid::ThrottlePositionPct.decode(&[255]).ok();
+        assert_eq!(throttle, Some(100.0));
+        assert_eq!(
+            Mode01Pid::ControlModuleVoltageV.decode(&[0x36, 0xB0]).ok(),
+            Some(14.0)
+        );
+    }
+
+    #[test]
+    fn redacts_vin_in_display_and_debug() {
+        let vin = RedactedVin::from_raw("1FA6P8CF0H5000001");
+        assert_eq!(vin.as_masked(), "1FA6P8CF0H5******");
+        assert!(!format!("{vin}").contains("000001"));
+        assert!(!format!("{vin:?}").contains("000001"));
+    }
+
+    #[test]
+    fn queries_mode01_mode09_and_uds_mode22_over_isotp() {
+        let mut mock = MockCanTransport::new();
+        // Mode 01 RPM = 800.0 (0x0C80)
+        mock.push_rx_batch(vec![CanFrame::new(
+            0x7E8,
+            &[0x04, 0x41, 0x0C, 0x0C, 0x80, 0x00, 0x00, 0x00],
+        )]);
+        // Mode 09 VIN multi-frame
+        mock.push_rx_batch(vec![CanFrame::new(
+            0x7E8,
+            &[0x10, 0x14, 0x49, 0x02, 0x01, b'1', b'F', b'A'],
+        )]);
+        mock.push_rx_batch(vec![
+            CanFrame::new(0x7E8, &[0x21, b'6', b'P', b'8', b'C', b'F', b'0', b'H']),
+            CanFrame::new(0x7E8, &[0x22, b'5', b'1', b'2', b'3', b'4', b'5', b'6']),
+        ]);
+        // UDS 22 F4 0C -> 62 F4 0C 0C 80
+        mock.push_rx_batch(vec![CanFrame::new(
+            0x7E8,
+            &[0x05, 0x62, 0xF4, 0x0C, 0x0C, 0x80, 0x00, 0x00],
+        )]);
+
+        let mut ch = IsoTpChannel::new(mock).with_poll_interval(Duration::from_millis(1));
+        let rpm = query_mode01_pid(
+            &mut ch,
+            0x7E0,
+            0x7E8,
+            Mode01Pid::EngineRpm,
+            Duration::from_millis(50),
+        )
+        .ok();
+        assert_eq!(rpm, Some(800.0));
+
+        let vin = query_mode09_vin(&mut ch, 0x7E0, 0x7E8, Duration::from_millis(50)).ok();
+        assert_eq!(
+            vin.as_ref().map(RedactedVin::as_masked),
+            Some("1FA6P8CF0H5******")
+        );
+
+        let did = read_uds_did(&mut ch, 0x7E0, 0x7E8, 0xF40C, Duration::from_millis(50)).ok();
+        assert_eq!(did, Some(vec![0x0C, 0x80]));
+    }
+}

@@ -25,7 +25,11 @@ Hard-won lessons from reverse-engineering real scanner logs and working with aut
 
 ## 4. Hardware dongles and pre-OBD-II
 
-- **Kingbolen eDiag and ThinkDiag dongles**: These adapters speak Launch's proprietary authenticated Bluetooth protocol rather than standard ELM327 AT commands. Support them through `.TC` import and `veda pull`, not direct BLE.
+- **Kingbolen KingPro / Launch EasyDiag 4 dongles (Layer 1 vs. Layer 2)**:
+  - These adapters connect over Classic Bluetooth SPP **RFCOMM channel 1** (Just Works pairing, no SDP records) and gate raw CAN (`27 01 63`) behind a **Layer 1** static unlock (`21 18 02` auth token + `21 17 00` software load) plus pin-mux initialization (`27 01 60 01`).
+  - **Layer 2** dynamic challenge-response (`27 01 60 28`) only gates Launch's obfuscated diagnostic wrappers (`27 01 62` / `27 01 64`) and is **not** required for direct raw CAN or software ISO-TP.
+  - **Firmware auto-update caveat**: After extracting your adapter's own `DiagnoseLog` unlock frames and completing setup in VEDA, **unpair the dongle from your phone** and do not reconnect it to the eDiag app. eDiag automatically updates dongle firmware on connect, which can break compatibility with the verified `V1.33.001 / V33.02` baseline.
+  - **CAN-only scope**: Direct `KingPro` raw-CAN mode covers CAN-based vehicles (HS-CAN 500 kbps on pins 6/14 and MS-CAN 125 kbps on pins 3/11). Pre-2008 non-CAN vehicles (K-Line, ISO-9141, KWP2000, J1850) require an ELM327/STN transport backend rather than raw CAN.
 - **WiCAN PRO compared to WiCAN OBD**: Vehicles that use secondary CAN buses (such as MS-CAN alongside HS-CAN) require **WiCAN PRO**, which adds multi-bus CAN, STN commands, and microSD logging with an RTC.
 - **Pre-OBD-II vehicles**: Stock OBD-I ECUs often expose no digital live-data stream on the diagnostic connector, only blink codes and analog sensor signals. `Session` must support fault-only and manual point-measurement sessions without requiring time-series PIDs.
 

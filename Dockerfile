@@ -27,6 +27,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
+        adb \
+        bluez \
         ca-certificates \
         curl \
         libssl3 \
@@ -121,18 +123,20 @@ WORKDIR /src
 COPY --chown=${USER_UID}:${USER_GID} Cargo.toml Cargo.lock ./
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-plugin-sdk/Cargo.toml crates/veda-plugin-sdk/Cargo.toml
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-core/Cargo.toml crates/veda-core/Cargo.toml
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-obd/Cargo.toml crates/veda-obd/Cargo.toml
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-cli/Cargo.toml crates/veda-cli/Cargo.toml
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-tui/Cargo.toml crates/veda-tui/Cargo.toml
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/Cargo.toml crates/veda-web/Cargo.toml
 COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/build.rs crates/veda-web/build.rs
 
 # Pre-compile all workspace dependencies into a cacheable Docker layer so CI
-# (`cache-to: type=gha`) only recompiles the 4 VEDA crates on source edits.
+# (`cache-to: type=gha`) only recompiles the VEDA crates on source edits.
 RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
     --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
     mkdir -p \
         crates/veda-plugin-sdk/src \
         crates/veda-core/src \
+        crates/veda-obd/src \
         crates/veda-cli/src \
         crates/veda-tui/src \
         crates/veda-web/src \
@@ -140,6 +144,7 @@ RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${U
         crates/veda-web/resources/views \
     && printf 'pub fn _stub() {}\n' > crates/veda-plugin-sdk/src/lib.rs \
     && printf 'pub fn _stub() {}\n' > crates/veda-core/src/lib.rs \
+    && printf 'pub fn _stub() {}\n' > crates/veda-obd/src/lib.rs \
     && printf 'fn main() {}\n' > crates/veda-cli/src/main.rs \
     && printf 'pub fn _stub() {}\n' > crates/veda-tui/src/lib.rs \
     && printf 'fn main() {}\n' > crates/veda-tui/src/main.rs \
@@ -149,6 +154,7 @@ RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${U
     && rm -rf \
         crates/veda-plugin-sdk/src \
         crates/veda-core/src \
+        crates/veda-obd/src \
         crates/veda-cli/src \
         crates/veda-tui/src \
         crates/veda-web/src \

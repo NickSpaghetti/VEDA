@@ -1,0 +1,18 @@
+[package]
+name = "veda-obd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Sans-I/O live OBD-II, ISO-TP, and raw-CAN VCI transport library for VEDA."
+
+[dependencies]
+serde.workspace = true
+tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+bluer = { version = "0.17", default-features = false, features = ["rfcomm"] }
+
+[lints]
+workspace = true
