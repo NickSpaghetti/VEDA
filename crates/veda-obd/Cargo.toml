@@ -10,6 +10,7 @@ description = "Sans-I/O live OBD-II, ISO-TP, and raw-CAN VCI transport library f
 [dependencies]
 serde.workspace = true
 tokio = { workspace = true, features = ["time"] }
+veda-core.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bluer = { version = "0.17", default-features = false, features = ["rfcomm"] }

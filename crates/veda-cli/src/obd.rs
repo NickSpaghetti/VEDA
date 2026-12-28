@@ -10,7 +10,13 @@ use clap::Subcommand;
 use veda_obd::kingpro::{
     DEFAULT_MAX_LOG_BYTES, KingProSession, extract_unlock_blobs_from_reader, open_kingpro_stream,
 };
-use veda_obd::{CanBus, CanFilter, CanTransport, IsoTpChannel, run_live_sanity_check};
+use veda_obd::{
+    CanBus, CanFilter, CanTransport, Elm327Transport, IsoTpChannel, Obd2DtcMode, ObdTransport,
+    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, open_elm327_stream, query_obd2_dtcs,
+    query_uds_dtcs_by_status_mask, run_live_sanity_check,
+};
+
+use crate::live::LiveAdapter;
 
 /// Top-level `veda obd` subcommands.
 #[derive(Debug, Subcommand)]
@@ -19,6 +25,21 @@ pub enum ObdAction {
     Kingpro {
         #[command(subcommand)]
         action: KingProAction,
+    },
+    /// Run a live OBD-II (Modes `03`/`07`/`0A`) and UDS `0x19` DTC scan over `kingpro` or `elm327`.
+    Scan {
+        /// Adapter backend (`kingpro` or `elm327`).
+        #[arg(long, value_enum, default_value_t = LiveAdapter::Elm327)]
+        adapter: LiveAdapter,
+        /// Bluetooth MAC, TCP `host:port`, or serial device path.
+        #[arg(long)]
+        target: String,
+        /// Path to a local `DiagnoseLog` (required for `--adapter kingpro`).
+        #[arg(long)]
+        diagnoselog: Option<PathBuf>,
+        /// Target CAN bus profile (`hs-can` or `ms-can`).
+        #[arg(long, default_value = "hs-can")]
+        bus: String,
     },
 }
 
@@ -61,7 +82,169 @@ pub fn run_obd(action: ObdAction) -> ExitCode {
                 bus,
             } => run_check(&target, &diagnoselog, &bus),
         },
+        ObdAction::Scan {
+            adapter,
+            target,
+            diagnoselog,
+            bus,
+        } => run_scan(adapter, &target, diagnoselog.as_deref(), &bus),
     }
+}
+
+fn run_scan(
+    adapter: LiveAdapter,
+    target: &str,
+    diagnoselog: Option<&Path>,
+    bus_slug: &str,
+) -> ExitCode {
+    let Some(bus) = CanBus::from_slug(bus_slug) else {
+        return emit_obd_error("unsupported --bus value; expected 'hs-can' or 'ms-can'");
+    };
+    let timeout = Duration::from_secs(2);
+
+    match adapter {
+        LiveAdapter::Elm327 => {
+            let stream = match open_elm327_stream(target, Duration::from_secs(5)) {
+                Ok(s) => s,
+                Err(err) => return emit_obd_error(&err.to_string()),
+            };
+            let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
+            if let Err(err) = elm.initialize() {
+                return emit_obd_error(&err.to_string());
+            }
+            if let Err(err) = elm.switch_bus(bus) {
+                return emit_obd_error(&err.to_string());
+            }
+            emit_scan_json(&mut elm, timeout)
+        }
+        LiveAdapter::Kingpro => {
+            let Some(log_path) = diagnoselog else {
+                return emit_obd_error("--diagnoselog <path> is required for --adapter kingpro");
+            };
+            let file = match File::open(log_path) {
+                Ok(f) => f,
+                Err(err) => {
+                    return emit_obd_error(&format!(
+                        "failed to open {}: {err}",
+                        log_path.display()
+                    ));
+                }
+            };
+            let extracted =
+                match extract_unlock_blobs_from_reader(BufReader::new(file), DEFAULT_MAX_LOG_BYTES)
+                {
+                    Ok(ext) => ext,
+                    Err(err) => return emit_obd_error(&err.to_string()),
+                };
+            let stream = match open_kingpro_stream(target, Duration::from_secs(5)) {
+                Ok(s) => s,
+                Err(err) => return emit_obd_error(&err.to_string()),
+            };
+            let mut session = KingProSession::new(stream).with_timeout(Duration::from_secs(3));
+            if let Err(err) = session.unlock_layer1(&extracted.blobs) {
+                return emit_obd_error(&err.to_string());
+            }
+            if let Err(err) = session.open_can(bus, CanFilter::obd2_responses()) {
+                return emit_obd_error(&err.to_string());
+            }
+            let mut isotp = IsoTpChannel::new(session);
+            let code = emit_scan_json(&mut isotp, timeout);
+            let mut session = isotp.into_inner();
+            let _ = session.close_can();
+            code
+        }
+        LiveAdapter::Replay => {
+            emit_obd_error("veda obd scan requires a live adapter ('elm327' or 'kingpro')")
+        }
+    }
+}
+
+fn emit_scan_json<T: ObdTransport>(transport: &mut T, timeout: Duration) -> ExitCode {
+    let mut any_ok = false;
+    let mut last_err: Option<String> = None;
+
+    let stored = match query_obd2_dtcs(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Obd2DtcMode::Stored,
+        timeout,
+    ) {
+        Ok(v) => {
+            any_ok = true;
+            v
+        }
+        Err(e) => {
+            last_err = Some(e.to_string());
+            Vec::new()
+        }
+    };
+    let pending = match query_obd2_dtcs(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Obd2DtcMode::Pending,
+        timeout,
+    ) {
+        Ok(v) => {
+            any_ok = true;
+            v
+        }
+        Err(e) => {
+            last_err = Some(e.to_string());
+            Vec::new()
+        }
+    };
+    let permanent = match query_obd2_dtcs(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Obd2DtcMode::Permanent,
+        timeout,
+    ) {
+        Ok(v) => {
+            any_ok = true;
+            v
+        }
+        Err(e) => {
+            last_err = Some(e.to_string());
+            Vec::new()
+        }
+    };
+    let uds = match query_uds_dtcs_by_status_mask(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        0xFF,
+        timeout,
+    ) {
+        Ok(v) => {
+            any_ok = true;
+            v
+        }
+        Err(e) => {
+            last_err = Some(e.to_string());
+            Vec::new()
+        }
+    };
+
+    if !any_ok {
+        return emit_obd_error(
+            last_err
+                .as_deref()
+                .unwrap_or("ECU did not respond to any OBD-II or UDS DTC query"),
+        );
+    }
+
+    if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
+        "stored_dtcs": stored,
+        "pending_dtcs": pending,
+        "permanent_dtcs": permanent,
+        "uds_dtcs": uds,
+    })) {
+        println!("{json}");
+    }
+    ExitCode::SUCCESS
 }
 
 fn emit_obd_error(msg: &str) -> ExitCode {
