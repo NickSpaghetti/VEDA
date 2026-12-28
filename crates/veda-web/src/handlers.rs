@@ -618,6 +618,7 @@ pub(crate) async fn ingest_raw_tc_session(
 pub(crate) async fn ingest_raw_csv_session(
     filename: &str,
     title: &str,
+    explicit_vehicle_id: Option<i64>,
     raw_bytes: &[u8],
 ) -> laravel::Result<Result<String, String>> {
     let clean_name = sanitize_filename(filename);
@@ -628,13 +629,89 @@ pub(crate) async fn ingest_raw_csv_session(
     let created = ingest_parsed_session(
         clean_name,
         title.to_owned(),
-        None,
+        explicit_vehicle_id,
         raw_bytes,
         SourceFormat::Csv,
         &session,
     )
     .await?;
     Ok(Ok(created.id))
+}
+
+/// Returns the application HMAC key used for keyed VIN fingerprinting.
+pub(crate) fn vin_hmac_key() -> String {
+    std::env::var(env_keys::APP_KEY)
+        .ok()
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| "veda-local-dev-vin-hmac-key".to_owned())
+}
+
+/// Matched vehicle or NHTSA vPIC prefill suggestion resolved from an OBD-II Mode 09 VIN.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct VinMatchSuggestion {
+    /// Masked VIN prefix (`1FA6P8CF*H5******`), safe for UI display.
+    pub masked_vin: String,
+    /// Existing matched vehicle public ID, if already in VEDA.
+    pub matched_vehicle_id: Option<String>,
+    /// Existing matched vehicle name, if already in VEDA.
+    pub matched_vehicle_name: Option<String>,
+    /// Suggested display name for inline `+ Add Vehicle` (from NHTSA vPIC or WMI).
+    pub suggested_name: String,
+    /// Suggested make (e.g. `"Ford"`).
+    pub suggested_make: Option<String>,
+    /// Suggested model (e.g. `"Escape"`).
+    pub suggested_model: Option<String>,
+    /// Suggested model year (e.g. `2013`).
+    pub suggested_year: Option<u16>,
+}
+
+#[derive(Debug, FromRow)]
+struct MatchedVehicleRow {
+    public_id: String,
+    name: String,
+}
+
+/// Matches a Mode 09 VIN fingerprint against `vehicles::TABLE`, or resolves NHTSA vPIC / WMI
+/// suggestions so `/live` can pre-fill its inline `+ Add Vehicle` form in the Save modal.
+pub(crate) async fn resolve_live_vin_suggestion(
+    fingerprint: &str,
+    decoded: &veda_core::vin::DecodedVin,
+) -> laravel::Result<VinMatchSuggestion> {
+    if let Some(existing) = db::table(vehicles::TABLE)
+        .select([vehicles::PUBLIC_ID, vehicles::NAME])
+        .filter(col(vehicles::VIN_FINGERPRINT).eq(fingerprint))
+        .first::<MatchedVehicleRow>()
+        .await?
+    {
+        return Ok(VinMatchSuggestion {
+            masked_vin: decoded.masked_prefix.clone(),
+            matched_vehicle_id: Some(existing.public_id),
+            matched_vehicle_name: Some(existing.name.clone()),
+            suggested_name: existing.name,
+            suggested_make: decoded.make.clone(),
+            suggested_model: None,
+            suggested_year: decoded.model_year,
+        });
+    }
+
+    let app_settings = crate::settings::load_settings().await?;
+    let enrichment = crate::settings::run_enabled_vin_enrichers(&app_settings, decoded).await;
+    let model = enrichment.as_ref().and_then(|e| e.model.clone());
+    let suggested_name = match (&model, decoded.model_year, decoded.make.as_deref()) {
+        (Some(m), Some(yr), Some(mk)) => format!("{yr} {mk} {m}"),
+        (Some(m), None, Some(mk)) => format!("{mk} {m}"),
+        _ => decoded.default_display_name(),
+    };
+
+    Ok(VinMatchSuggestion {
+        masked_vin: decoded.masked_prefix.clone(),
+        matched_vehicle_id: None,
+        matched_vehicle_name: None,
+        suggested_name,
+        suggested_make: decoded.make.clone(),
+        suggested_model: model,
+        suggested_year: decoded.model_year,
+    })
 }
 
 async fn ingest_parsed_session(

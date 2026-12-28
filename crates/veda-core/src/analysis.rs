@@ -357,10 +357,7 @@ pub fn is_closed_loop_frame(session: &Session, frame: FrameIndex) -> bool {
     let Some(ch) = resolve_canonical_channel(session, CanonicalChannel::FuelSystem) else {
         return true;
     };
-    let Some(status) = ch.category_at(frame) else {
-        return false;
-    };
-    is_closed_loop_label(status)
+    is_closed_loop_channel_frame(ch, frame)
 }
 
 /// Runs deterministic diagnostic analyses over `session`.
@@ -385,7 +382,7 @@ pub fn analyze_session(session: &Session) -> SessionAnalysis {
     for i in 0..frame_count {
         let frame = FrameIndex::new(i);
         let is_cl = match fuel_sys_ch {
-            Some(ch) => ch.category_at(frame).is_some_and(is_closed_loop_label),
+            Some(ch) => is_closed_loop_channel_frame(ch, frame),
             None => true,
         };
         if is_cl {
@@ -474,6 +471,17 @@ pub fn analyze_session(session: &Session) -> SessionAnalysis {
         evap_correlation,
         boost_tracking,
     }
+}
+
+fn is_closed_loop_channel_frame(ch: &Channel, frame: FrameIndex) -> bool {
+    if let Some(status) = ch.category_at(frame) {
+        return is_closed_loop_label(status);
+    }
+    if let Some(code) = ch.numeric_at(frame) {
+        // SAE J1979 Mode 01 PID 0x03: 2 = Closed Loop (O2 sensor), 4 = Closed Loop (O2 fault).
+        return (code - 2.0).abs() < 0.1 || (code - 4.0).abs() < 0.1;
+    }
+    false
 }
 
 fn is_closed_loop_label(raw: &str) -> bool {

@@ -518,6 +518,27 @@
     align-items: center;
     gap: 4px;
   }
+  .live-icon-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 8px;
+    border: none;
+    background: var(--surface-inset);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .live-icon-btn:hover:not(:disabled) { background: var(--surface-2); }
+  .live-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .live-icon-btn-primary {
+    background: var(--accent);
+    color: #ffffff;
+  }
+  .live-icon-btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--accent); }
   .live-event-btn {
     height: 30px;
     padding: 0 9px;
@@ -546,6 +567,242 @@
     color: var(--text-2);
     white-space: nowrap;
   }
+
+  /* Live Poll vs. Plot domain-grouped channel rail */
+  .live-hz-est {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .live-poll-plot-groups {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .live-pp-group {
+    background: var(--surface-inset);
+    border-radius: 8px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .live-pp-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    display: flex;
+    justify-content: space-between;
+  }
+  .live-pp-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .live-pp-toggles {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+    color: var(--text-2);
+    font-size: 11px;
+  }
+  .live-pp-toggles label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 0;
+    cursor: pointer;
+  }
+  .live-pp-toggles input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Collapsible Raw CAN / OBD Frame Inspector drawer (closed by default) */
+  .live-raw-drawer {
+    background: var(--island-muted);
+    border-radius: 10px;
+    padding: 8px 12px;
+    border: none;
+  }
+  .live-raw-drawer summary {
+    font-size: 12.5px;
+    color: var(--text-2);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .live-raw-drawer summary::-webkit-details-marker { display: none; }
+  .live-raw-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+  }
+  .live-probe-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .live-probe-bar select,
+  .live-probe-bar input {
+    width: auto;
+    margin-bottom: 0;
+    background: var(--surface-inset);
+    color: var(--text);
+    border: none;
+    border-radius: 7px;
+    padding: 0 9px;
+    height: 30px;
+    font-size: 12px;
+    font-family: inherit;
+  }
+  .live-probe-bar input { width: 110px; }
+  .live-raw-table-wrap {
+    margin-top: 8px;
+    max-height: 210px;
+    overflow-y: auto;
+    background: var(--surface-inset);
+    border-radius: 8px;
+    padding: 6px 8px;
+  }
+  .live-raw-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11.5px;
+    color: var(--text-2);
+  }
+  .live-raw-table th {
+    text-align: left;
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    padding: 4px 6px;
+    font-weight: 600;
+  }
+  .live-raw-table td {
+    padding: 4px 6px;
+    vertical-align: top;
+    white-space: nowrap;
+  }
+  .live-raw-table td.live-raw-decoded {
+    white-space: normal;
+    color: var(--text);
+  }
+  .live-dir-tx { color: var(--accent); font-weight: 600; }
+  .live-dir-rx { color: var(--c-lam); font-weight: 600; }
+  .live-raw-redacted {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--c-trim);
+    font-size: 10.5px;
+    margin-left: 6px;
+  }
+
+  /* Matte borderless modals (Auto-DTC scan + Save capture) */
+  .live-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.58);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 60;
+  }
+  .live-modal-backdrop.is-open { display: flex; }
+  .live-modal {
+    width: 100%;
+    max-width: 460px;
+    background: var(--island);
+    border-radius: 12px;
+    padding: 18px 20px;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    color: var(--text);
+  }
+  .live-modal h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .live-modal p {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-2);
+    line-height: 1.45;
+  }
+  .live-modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .live-modal-field label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+    margin-bottom: 0;
+  }
+  .live-modal-field input,
+  .live-modal-field select {
+    width: 100%;
+    margin-bottom: 0;
+    background: var(--surface-inset);
+    color: var(--text);
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .live-modal-grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .live-modal-new-veh {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--island-muted);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .live-modal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+  }
+  .live-modal-actions a.live-btn {
+    text-decoration: none;
+    margin-right: auto;
+  }
 </style>
 {% endblock %}
 
@@ -558,6 +815,9 @@
   data-stop-url="{{ routes.stop }}"
   data-status-url="{{ routes.status }}"
   data-scan-url="{{ routes.scan }}"
+  data-probe-url="{{ routes.probe }}"
+  data-save-url="{{ routes.save }}"
+  data-download-url="{{ routes.download }}"
 >
   <header class="live-toolbar" aria-label="Live Telemetry controls">
     <div class="live-toolbar-group">
@@ -599,7 +859,8 @@
       <span class="live-status-pill" aria-live="polite">
         <span id="live-dot" class="live-dot"></span>
         <span id="live-badge">Idle</span>
-        <span class="mono" style="margin-left:6px; color:var(--text);" id="live-frames">0</span>
+        <span id="live-bus-hz" class="mono" style="margin-left:6px; color:var(--text-3); display:none;"></span>
+        <span class="mono" style="margin-left:6px; color:var(--text);" id="live-frames">0 frames</span>
       </span>
       <button id="live-btn-start" type="button" class="live-btn live-btn-primary" style="display:none;">Start</button>
       <button id="live-btn-stop" type="button" class="live-btn live-btn-stop" style="display:none;" disabled>Stop &amp; Save</button>
@@ -631,7 +892,44 @@
         <input id="live-hz" class="mono" type="number" min="0.2" max="20" step="0.5" value="1.5">
       </div>
     </div>
+    <div id="live-hz-est" class="live-hz-est mono" style="display:none;"></div>
     <div id="live-pid-checks" class="live-pid-checks"></div>
+  </details>
+
+  <details class="live-raw-drawer" id="live-raw-inspector">
+    <summary>
+      <span>Raw CAN / OBD Frame Inspector</span>
+      <span id="live-raw-count" class="mono" style="color:var(--text-3);">0 frames</span>
+    </summary>
+    <div class="live-raw-controls">
+      <div class="live-probe-bar">
+        <select id="live-probe-mode" aria-label="Probe service mode">
+          <option value="01">Mode 01 PID</option>
+          <option value="22">UDS Mode 22 DID</option>
+        </select>
+        <input id="live-probe-code" class="mono" type="text" placeholder="0C or F40C" aria-label="Hex PID or DID">
+        <button id="live-btn-probe" type="button" class="live-event-btn">Probe</button>
+      </div>
+      <div class="live-event-nav">
+        <button id="live-raw-pause" type="button" class="live-event-btn" aria-pressed="false">Pause</button>
+        <button id="live-raw-clear" type="button" class="live-event-btn">Clear</button>
+      </div>
+    </div>
+    <div class="live-raw-table-wrap">
+      <table class="live-raw-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Bus</th>
+            <th>Dir</th>
+            <th>CAN ID</th>
+            <th>Hex</th>
+            <th>Decoded</th>
+          </tr>
+        </thead>
+        <tbody id="live-raw-tbody"></tbody>
+      </table>
+    </div>
   </details>
 
   <div class="live-island" aria-label="Live telemetry channels">
@@ -671,16 +969,23 @@
   </div>
 
   <footer id="live-transport" class="live-transport" aria-label="Timeline playback">
-    <button id="live-btn-play" type="button" class="live-btn live-btn-primary" style="min-width:78px; justify-content:center;">Pause</button>
+    <div class="live-event-nav" role="group" aria-label="Transport and event controls">
+      <button id="live-btn-prev-event" type="button" class="live-icon-btn" title="Previous event ([)" aria-label="Previous event ([)" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+      </button>
+      <button id="live-btn-play" type="button" class="live-icon-btn live-icon-btn-primary" title="Pause (Space)" aria-label="Pause (Space)">
+        <svg id="live-icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none" style="display:none;"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <svg id="live-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+      </button>
+      <button id="live-btn-next-event" type="button" class="live-icon-btn" title="Next event (])" aria-label="Next event (])" disabled>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+      </button>
+    </div>
     <div class="live-speed-group" role="group" aria-label="Playback speed">
       <button type="button" class="live-speed-btn mono" data-speed="0.5" aria-pressed="false">0.5x</button>
       <button type="button" class="live-speed-btn mono" data-speed="1" aria-pressed="true">1x</button>
       <button type="button" class="live-speed-btn mono" data-speed="2" aria-pressed="false">2x</button>
       <button type="button" class="live-speed-btn mono" data-speed="5" aria-pressed="false">5x</button>
-    </div>
-    <div class="live-event-nav" role="group" aria-label="Jump between events">
-      <button id="live-btn-prev-event" type="button" class="live-event-btn" title="Previous event ([)" disabled>&lt; Event</button>
-      <button id="live-btn-next-event" type="button" class="live-event-btn" title="Next event (])" disabled>Event &gt;</button>
     </div>
     <div class="live-scrubber-col">
       <div id="live-event-track" class="live-event-track" aria-label="Timeline events"></div>
@@ -688,6 +993,74 @@
     </div>
     <span id="live-time-readout" class="live-time-readout mono">Frame 0 / 0  00:00.0 / 00:00.0</span>
   </footer>
+
+  <!-- Auto-DTC Scan Preset Recommendation Modal -->
+  <div id="live-dtc-modal" class="live-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="live-dtc-modal-title">
+    <div class="live-modal">
+      <h2 id="live-dtc-modal-title">Trouble Codes Found</h2>
+      <div id="live-dtc-modal-codes"></div>
+      <p id="live-dtc-modal-msg"></p>
+      <div class="live-modal-actions">
+        <button id="live-dtc-keep" type="button" class="live-btn">Keep Current</button>
+        <button id="live-dtc-use" type="button" class="live-btn live-btn-primary">Use Recommended</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Save Live Capture Modal (Title + OBD-II VIN Vehicle Auto-Match / Inline Add Vehicle) -->
+  <div id="live-save-modal" class="live-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="live-save-modal-title">
+    <div class="live-modal">
+      <h2 id="live-save-modal-title">Save Live Capture</h2>
+      <p id="live-save-vin-note" style="display:none;"></p>
+      <div class="live-modal-field">
+        <label for="live-save-title">Session Title</label>
+        <input id="live-save-title" type="text" placeholder="e.g. Escape Cold Start + Pull">
+      </div>
+      <div class="live-modal-field">
+        <label for="live-save-vehicle">Vehicle</label>
+        <div style="display:flex; gap:6px;">
+          <select id="live-save-vehicle" style="flex:1;">
+            <option value="">Unassigned</option>
+            {% for v in vehicles %}
+            <option value="{{ v.public_id }}">{{ v.name }}</option>
+            {% endfor %}
+          </select>
+          <button id="live-save-add-veh-btn" type="button" class="live-btn" style="flex-shrink:0;">+ Add Vehicle</button>
+        </div>
+      </div>
+      <div id="live-save-new-veh" class="live-modal-new-veh">
+        <div class="live-modal-field">
+          <label for="live-new-veh-name">Vehicle Name</label>
+          <input id="live-new-veh-name" type="text" placeholder="2013 Ford Escape 1.6L">
+        </div>
+        <div class="live-modal-grid2">
+          <div class="live-modal-field">
+            <label for="live-new-veh-make">Make</label>
+            <input id="live-new-veh-make" type="text" placeholder="Ford">
+          </div>
+          <div class="live-modal-field">
+            <label for="live-new-veh-model">Model</label>
+            <input id="live-new-veh-model" type="text" placeholder="Escape">
+          </div>
+        </div>
+        <div class="live-modal-grid2">
+          <div class="live-modal-field">
+            <label for="live-new-veh-year">Year</label>
+            <input id="live-new-veh-year" class="mono" type="number" min="1980" max="2035" placeholder="2013">
+          </div>
+          <div class="live-modal-field">
+            <label for="live-new-veh-notes">Notes (optional)</label>
+            <input id="live-new-veh-notes" type="text" placeholder="1.6L EcoBoost">
+          </div>
+        </div>
+      </div>
+      <div class="live-modal-actions">
+        <a id="live-save-download" class="live-btn" href="{{ routes.download }}">Download CSV</a>
+        <button id="live-save-cancel" type="button" class="live-btn">Dismiss</button>
+        <button id="live-save-confirm" type="button" class="live-btn live-btn-primary">Save Session</button>
+      </div>
+    </div>
+  </div>
 </section>
 
 <script id="veda-guided-presets-json" type="application/json">{{ guided_presets | tojson }}</script>
@@ -701,7 +1074,10 @@ window.addEventListener("DOMContentLoaded", function () {
     start: rootEl.dataset.startUrl,
     stop: rootEl.dataset.stopUrl,
     status: rootEl.dataset.statusUrl,
-    scan: rootEl.dataset.scanUrl
+    scan: rootEl.dataset.scanUrl,
+    probe: rootEl.dataset.probeUrl,
+    save: rootEl.dataset.saveUrl,
+    download: rootEl.dataset.downloadUrl
   };
   const PRESETS = JSON.parse(document.getElementById("veda-guided-presets-json").textContent || "[]");
 
@@ -732,6 +1108,11 @@ window.addEventListener("DOMContentLoaded", function () {
     return "";
   }
 
+  function formatFrameCount(n) {
+    const count = Number(n) || 0;
+    return count + (count === 1 ? " frame" : " frames");
+  }
+
   function formatSec(sec) {
     const s = Math.max(0, Number(sec) || 0);
     const mins = Math.floor(s / 60);
@@ -749,7 +1130,7 @@ window.addEventListener("DOMContentLoaded", function () {
     if (lower.includes("coolant") && val > 105.0) {
       return { label: "High", severity: val > 112.0 ? "danger" : "warn" };
     }
-    if (lower.includes("voltage") && val > 0) {
+    if ((lower.includes("battery voltage") || lower.includes("control module voltage") || lower.includes("vbat") || lower.includes("charging voltage") || lower.includes("system voltage") || lower === "voltage") && val > 0) {
       if (val < 11.8) return { label: "Low", severity: val < 11.2 ? "danger" : "warn" };
       if (val > 15.2) return { label: "High", severity: "warn" };
     }
@@ -767,11 +1148,21 @@ window.addEventListener("DOMContentLoaded", function () {
   const btnScan = document.getElementById("live-btn-scan");
   const scanBox = document.getElementById("live-scan-box");
   const hzInput = document.getElementById("live-hz");
+  const hzEstEl = document.getElementById("live-hz-est");
   const advHwGrid = document.getElementById("live-adv-hw-grid");
   const pidChecksEl = document.getElementById("live-pid-checks");
+  const rawDrawer = document.getElementById("live-raw-inspector");
+  const rawCountEl = document.getElementById("live-raw-count");
+  const rawTbody = document.getElementById("live-raw-tbody");
+  const rawPauseBtn = document.getElementById("live-raw-pause");
+  const rawClearBtn = document.getElementById("live-raw-clear");
+  const probeModeSel = document.getElementById("live-probe-mode");
+  const probeCodeInput = document.getElementById("live-probe-code");
+  const btnProbe = document.getElementById("live-btn-probe");
   const btnStart = document.getElementById("live-btn-start");
   const btnStop = document.getElementById("live-btn-stop");
   const badge = document.getElementById("live-badge");
+  const busHzEl = document.getElementById("live-bus-hz");
   const statusDot = document.getElementById("live-dot");
   const framesEl = document.getElementById("live-frames");
   const planBanner = document.getElementById("live-plan-banner");
@@ -790,6 +1181,8 @@ window.addEventListener("DOMContentLoaded", function () {
   const savedEl = document.getElementById("live-saved");
   const transportBar = document.getElementById("live-transport");
   const btnPlay = document.getElementById("live-btn-play");
+  const iconPlay = document.getElementById("live-icon-play");
+  const iconPause = document.getElementById("live-icon-pause");
   const btnPrevEvent = document.getElementById("live-btn-prev-event");
   const btnNextEvent = document.getElementById("live-btn-next-event");
   const eventTrackEl = document.getElementById("live-event-track");
@@ -833,20 +1226,118 @@ window.addEventListener("DOMContentLoaded", function () {
     return PRESETS.find(function (p) { return p.slug === slug; }) || PRESETS[0] || null;
   }
 
+  let activeBusLabel = "HS-CAN";
+  let rawPaused = false;
+  let rawFrameCount = 0;
+  let livePlotHidden = new Set();
+
+  function classifyPidGroup(name) {
+    const lower = String(name || "").toLowerCase();
+    if (lower.includes("fuel") || lower.includes("trim") || lower.includes("lambda") || lower.includes("o2") || lower.includes("maf") || lower.includes("evap") || lower.includes("purge")) return "Air / Fuel";
+    if (lower.includes("timing") || lower.includes("misfire") || lower.includes("knock") || lower.includes("rpm") || lower.includes("engine speed")) return "Ignition / Engine";
+    if (lower.includes("map") || lower.includes("manifold") || lower.includes("baro") || lower.includes("boost") || lower.includes("throttle") || lower.includes("load")) return "Boost / Load";
+    if (lower.includes("temp") || lower.includes("coolant") || lower.includes("iat") || lower.includes("ambient")) return "Temperatures";
+    if (lower.includes("voltage") || lower.includes("battery") || lower.includes("control module")) return "Electrical";
+    return "General";
+  }
+
+  function estimatePollHz(adapter, count) {
+    const n = Math.max(1, count);
+    if (adapter === "kingpro") {
+      if (n <= 4) return 3.8;
+      if (n <= 8) return 1.5;
+      if (n <= 12) return 1.0;
+      return 0.5;
+    }
+    if (n <= 4) return 5.0;
+    if (n <= 8) return 2.5;
+    if (n <= 12) return 1.6;
+    return 1.0;
+  }
+
+  function updateEstimatedHz() {
+    if (adapterSel.value === "replay") {
+      hzEstEl.style.display = "none";
+      return;
+    }
+    const polled = pidChecksEl.querySelectorAll("input.live-poll-cb:checked").length;
+    const est = estimatePollHz(adapterSel.value, polled);
+    hzEstEl.textContent = "Estimated poll rate: ~" + est.toFixed(1) + " Hz for " + polled + " polled channel(s)";
+    hzEstEl.style.display = "block";
+  }
+
   function renderPidCheckboxes(slug) {
     const p = findPreset(slug);
     pidChecksEl.innerHTML = "";
     if (!p || !p.pids) return;
+    const groups = {};
     p.pids.forEach(function (pid) {
-      const lbl = document.createElement("label");
-      const cb = document.createElement("input");
-      cb.type = "checkbox";
-      cb.checked = true;
-      cb.value = String(pid.byte);
-      lbl.appendChild(cb);
-      lbl.appendChild(document.createTextNode(pid.name));
-      pidChecksEl.appendChild(lbl);
+      const g = classifyPidGroup(pid.name);
+      if (!groups[g]) groups[g] = [];
+      groups[g].push(pid);
     });
+    const wrap = document.createElement("div");
+    wrap.className = "live-poll-plot-groups";
+    Object.keys(groups).forEach(function (groupName) {
+      const box = document.createElement("div");
+      box.className = "live-pp-group";
+      const title = document.createElement("div");
+      title.className = "live-pp-title";
+      const tLeft = document.createElement("span");
+      tLeft.textContent = groupName;
+      const tRight = document.createElement("span");
+      tRight.textContent = "Poll / Plot";
+      title.appendChild(tLeft);
+      title.appendChild(tRight);
+      box.appendChild(title);
+
+      groups[groupName].forEach(function (pid) {
+        const row = document.createElement("div");
+        row.className = "live-pp-row";
+        const nameEl = document.createElement("span");
+        nameEl.textContent = pid.name;
+
+        const toggles = document.createElement("span");
+        toggles.className = "live-pp-toggles";
+
+        const pollLbl = document.createElement("label");
+        const pollCb = document.createElement("input");
+        pollCb.type = "checkbox";
+        pollCb.className = "live-poll-cb";
+        pollCb.checked = true;
+        pollCb.value = String(pid.byte);
+        pollCb.addEventListener("change", updateEstimatedHz);
+        pollLbl.appendChild(pollCb);
+        pollLbl.appendChild(document.createTextNode("Poll"));
+
+        const plotLbl = document.createElement("label");
+        const plotCb = document.createElement("input");
+        plotCb.type = "checkbox";
+        plotCb.className = "live-plot-cb";
+        plotCb.checked = !livePlotHidden.has(pid.name);
+        plotCb.addEventListener("change", function () {
+          if (plotCb.checked) livePlotHidden.delete(pid.name);
+          else livePlotHidden.add(pid.name);
+          for (let i = 0; i < channels.length; i++) {
+            if (channels[i].name === pid.name && rowWidgets[i]) {
+              rowWidgets[i].userChecked = plotCb.checked;
+            }
+          }
+          if (channels.length > 0) applyChannelFilters();
+        });
+        plotLbl.appendChild(plotCb);
+        plotLbl.appendChild(document.createTextNode("Plot"));
+
+        toggles.appendChild(pollLbl);
+        toggles.appendChild(plotLbl);
+        row.appendChild(nameEl);
+        row.appendChild(toggles);
+        box.appendChild(row);
+      });
+      wrap.appendChild(box);
+    });
+    pidChecksEl.appendChild(wrap);
+    updateEstimatedHz();
   }
   presetSel.addEventListener("change", function () { renderPidCheckboxes(presetSel.value); });
   renderPidCheckboxes(presetSel.value);
@@ -949,6 +1440,8 @@ window.addEventListener("DOMContentLoaded", function () {
     btnStop.style.display = isReplay ? "none" : "";
     advHwGrid.style.display = isReplay ? "none" : "";
     if (isReplay) {
+      hzEstEl.style.display = "none";
+      busHzEl.style.display = "none";
       renderReplayChannelCheckboxes();
     } else {
       renderPidCheckboxes(presetSel.value);
@@ -1330,7 +1823,7 @@ window.addEventListener("DOMContentLoaded", function () {
       cachedMaxPos = maxPos;
       scrubber.max = String(maxPos);
       scrubber.step = "any";
-      framesEl.textContent = String(timestampsS.length);
+      framesEl.textContent = formatFrameCount(timestampsS.length);
     }
 
     for (let c = 0; c < channels.length; c++) {
@@ -1440,9 +1933,17 @@ window.addEventListener("DOMContentLoaded", function () {
     rafId = requestAnimationFrame(playbackLoop);
   }
 
+  function syncPlayButtonIcon(isPlaying) {
+    iconPlay.style.display = isPlaying ? "none" : "block";
+    iconPause.style.display = isPlaying ? "block" : "none";
+    const lbl = isPlaying ? "Pause (Space)" : "Play (Space)";
+    btnPlay.title = lbl;
+    btnPlay.setAttribute("aria-label", lbl);
+  }
+
   function setPlaying(next) {
     playing = next;
-    btnPlay.textContent = playing ? "Pause" : "Play";
+    syncPlayButtonIcon(playing);
     setStatus(playing ? "Playing" : "Paused", playing);
     stopPlaybackTimer();
     if (playing) {
@@ -1462,7 +1963,7 @@ window.addEventListener("DOMContentLoaded", function () {
       setPlaying(true);
     } else {
       playing = false;
-      btnPlay.textContent = "Play";
+      syncPlayButtonIcon(false);
       stopPlaybackTimer();
     }
   }
@@ -1708,7 +2209,10 @@ window.addEventListener("DOMContentLoaded", function () {
 
   function renderPlan(plan) {
     if (adapterSel.value === "replay") return;
-    const parts = ["Bus " + (plan.active_bus || "hs-can").toUpperCase()];
+    activeBusLabel = (plan.active_bus || "hs-can").toUpperCase();
+    busHzEl.textContent = activeBusLabel;
+    busHzEl.style.display = "inline";
+    const parts = ["Bus " + activeBusLabel];
     if (plan.skipped_mode01_pids && plan.skipped_mode01_pids.length > 0) {
       parts.push("Auto-skipped " + plan.skipped_mode01_pids.length + " unsupported PID(s): " + plan.skipped_mode01_pids.join(", "));
     }
@@ -1716,6 +2220,101 @@ window.addEventListener("DOMContentLoaded", function () {
     planBanner.textContent = parts.join("  |  ");
     planBanner.style.display = "flex";
   }
+
+  function appendRawFrameRow(rec) {
+    if (rawPaused || !rec) return;
+    rawFrameCount += 1;
+    rawCountEl.textContent = rawFrameCount + (rawFrameCount === 1 ? " frame" : " frames");
+    const tr = document.createElement("tr");
+
+    const tdTime = document.createElement("td");
+    tdTime.className = "mono";
+    tdTime.textContent = String(rec.timestamp_ms || 0) + "ms";
+
+    const tdBus = document.createElement("td");
+    tdBus.className = "mono";
+    tdBus.textContent = String(rec.bus || "").toUpperCase();
+
+    const tdDir = document.createElement("td");
+    const isTx = String(rec.direction || "").toLowerCase() === "tx";
+    tdDir.className = "mono " + (isTx ? "live-dir-tx" : "live-dir-rx");
+    tdDir.textContent = isTx ? "TX" : "RX";
+
+    const tdId = document.createElement("td");
+    tdId.className = "mono";
+    tdId.textContent = rec.can_id || "";
+
+    const tdHex = document.createElement("td");
+    tdHex.className = "mono";
+    tdHex.textContent = rec.hex || "";
+
+    const tdDec = document.createElement("td");
+    tdDec.className = "live-raw-decoded";
+    tdDec.textContent = rec.decoded || "";
+    if (rec.redacted) {
+      const tag = document.createElement("span");
+      tag.className = "live-raw-redacted";
+      tag.textContent = "Redacted";
+      tdDec.appendChild(tag);
+    }
+
+    tr.appendChild(tdTime);
+    tr.appendChild(tdBus);
+    tr.appendChild(tdDir);
+    tr.appendChild(tdId);
+    tr.appendChild(tdHex);
+    tr.appendChild(tdDec);
+
+    rawTbody.insertBefore(tr, rawTbody.firstChild);
+    while (rawTbody.children.length > 200) {
+      rawTbody.removeChild(rawTbody.lastChild);
+    }
+  }
+
+  rawPauseBtn.addEventListener("click", function () {
+    rawPaused = !rawPaused;
+    rawPauseBtn.setAttribute("aria-pressed", rawPaused ? "true" : "false");
+    rawPauseBtn.textContent = rawPaused ? "Resume" : "Pause";
+  });
+
+  rawClearBtn.addEventListener("click", function () {
+    rawTbody.innerHTML = "";
+    rawFrameCount = 0;
+    rawCountEl.textContent = "0 frames";
+  });
+
+  btnProbe.addEventListener("click", async function () {
+    showError("");
+    const code = probeCodeInput.value.trim();
+    if (!code) { showError("Enter a hex PID (e.g. 0C) or DID (e.g. F40C)."); return; }
+    btnProbe.disabled = true;
+    btnProbe.textContent = "Probing...";
+    try {
+      const res = await fetch(ROUTES.probe, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-XSRF-TOKEN": getXsrfToken()
+        },
+        body: JSON.stringify({
+          adapter: adapterSel.value,
+          target: targetInput.value,
+          bus: document.getElementById("live-bus").value,
+          mode: probeModeSel.value,
+          code: code
+        })
+      });
+      const doc = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showError(doc.error || "Probe failed");
+        return;
+      }
+      if (!rawDrawer.open) rawDrawer.open = true;
+    } finally {
+      btnProbe.disabled = false;
+      btnProbe.textContent = "Probe";
+    }
+  });
 
   function renderGuidedPhase(phase) {
     if (!phase || adapterSel.value === "replay") { koeoBanner.style.display = "none"; return; }
@@ -1761,6 +2360,9 @@ window.addEventListener("DOMContentLoaded", function () {
   let liveOpenEvents = {};
   const sse = new EventSource(ROUTES.events);
   sse.addEventListener("plan", function (e) { renderPlan(JSON.parse(e.data)); });
+  sse.addEventListener("raw_frame", function (e) {
+    appendRawFrameRow(JSON.parse(e.data));
+  });
   sse.addEventListener("channels", function (e) {
     const payload = JSON.parse(e.data);
     timestampsS = [];
@@ -1769,6 +2371,11 @@ window.addEventListener("DOMContentLoaded", function () {
     liveOpenEvents = {};
     seriesData = (payload.channels || []).map(function () { return []; });
     buildChannelRows(payload.channels || []);
+    for (let i = 0; i < channels.length; i++) {
+      if (livePlotHidden.has(channels[i].name) && rowWidgets[i]) {
+        rowWidgets[i].userChecked = false;
+      }
+    }
     setActiveFilter("all");
     setLiveStreaming(true);
     showError("");
@@ -1776,6 +2383,10 @@ window.addEventListener("DOMContentLoaded", function () {
   sse.addEventListener("frame", function (e) {
     const ev = JSON.parse(e.data);
     if (ev.guided_phase) renderGuidedPhase(ev.guided_phase);
+    if (ev.actual_hz !== null && ev.actual_hz !== undefined && adapterSel.value !== "replay") {
+      busHzEl.textContent = activeBusLabel + " " + Number(ev.actual_hz).toFixed(1) + " Hz";
+      busHzEl.style.display = "inline";
+    }
     const frameIdx = timestampsS.length;
     timestampsS.push((ev.timestamp_ms || 0) / 1000.0);
     frameNumbers.push(frameIdx);
@@ -1881,15 +2492,37 @@ window.addEventListener("DOMContentLoaded", function () {
     }
   });
 
-  btnStart.addEventListener("click", async function () {
-    showError("");
-    showSaved(null, 0);
-    planBanner.style.display = "none";
-    koeoBanner.style.display = "none";
-    const target = targetInput.value.trim();
-    if (!target) { showError("Enter an adapter target."); return; }
+  const dtcModal = document.getElementById("live-dtc-modal");
+  const dtcModalTitle = document.getElementById("live-dtc-modal-title");
+  const dtcModalCodes = document.getElementById("live-dtc-modal-codes");
+  const dtcModalMsg = document.getElementById("live-dtc-modal-msg");
+  const dtcKeepBtn = document.getElementById("live-dtc-keep");
+  const dtcUseBtn = document.getElementById("live-dtc-use");
 
-    const checkedPids = Array.from(pidChecksEl.querySelectorAll("input[type=checkbox]:checked"))
+  const saveModal = document.getElementById("live-save-modal");
+  const saveVinNote = document.getElementById("live-save-vin-note");
+  const saveTitleInput = document.getElementById("live-save-title");
+  const saveVehSel = document.getElementById("live-save-vehicle");
+  const saveAddVehBtn = document.getElementById("live-save-add-veh-btn");
+  const saveNewVehWrap = document.getElementById("live-save-new-veh");
+  const newVehName = document.getElementById("live-new-veh-name");
+  const newVehMake = document.getElementById("live-new-veh-make");
+  const newVehModel = document.getElementById("live-new-veh-model");
+  const newVehYear = document.getElementById("live-new-veh-year");
+  const newVehNotes = document.getElementById("live-new-veh-notes");
+  const saveCancelBtn = document.getElementById("live-save-cancel");
+  const saveConfirmBtn = document.getElementById("live-save-confirm");
+
+  let pendingRecommendedSlug = null;
+  let addingNewVehicle = false;
+
+  async function executeLiveStart(presetSlugOverride) {
+    if (presetSlugOverride && Array.from(presetSel.options).some(function (o) { return o.value === presetSlugOverride; })) {
+      presetSel.value = presetSlugOverride;
+      renderPidCheckboxes(presetSlugOverride);
+    }
+    const target = targetInput.value.trim();
+    const checkedPids = Array.from(pidChecksEl.querySelectorAll("input.live-poll-cb:checked"))
       .map(function (cb) { return parseInt(cb.value, 10); })
       .filter(function (n) { return !Number.isNaN(n); });
     const presetObj = findPreset(presetSel.value);
@@ -1915,16 +2548,174 @@ window.addEventListener("DOMContentLoaded", function () {
     const doc = await res.json().catch(function () { return {}; });
     if (!res.ok) { showError(doc.error || "Failed to start capture"); setLiveStreaming(false); return; }
     setLiveStreaming(true);
+  }
+
+  dtcKeepBtn.addEventListener("click", async function () {
+    dtcModal.classList.remove("is-open");
+    await executeLiveStart(null);
+  });
+  dtcUseBtn.addEventListener("click", async function () {
+    const slug = pendingRecommendedSlug;
+    dtcModal.classList.remove("is-open");
+    await executeLiveStart(slug);
+  });
+
+  btnStart.addEventListener("click", async function () {
+    showError("");
+    showSaved(null, 0);
+    planBanner.style.display = "none";
+    koeoBanner.style.display = "none";
+    const target = targetInput.value.trim();
+    if (!target) { showError("Enter an adapter target."); return; }
+
+    btnStart.disabled = true;
+    btnStart.textContent = "Scanning DTCs...";
+    try {
+      const scanRes = await fetch(ROUTES.scan, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-XSRF-TOKEN": getXsrfToken()
+        },
+        body: JSON.stringify({
+          adapter: adapterSel.value,
+          target: target,
+          bus: document.getElementById("live-bus").value
+        })
+      });
+      if (scanRes.ok) {
+        const scanDoc = await scanRes.json().catch(function () { return {}; });
+        const codes = Array.from(new Set(
+          [].concat(scanDoc.stored_dtcs || []).concat(scanDoc.pending_dtcs || []).concat(scanDoc.permanent_dtcs || [])
+        ));
+        const recs = scanDoc.recommended_presets || [];
+        if (codes.length > 0 && recs.length > 0) {
+          const top = recs[0];
+          const slug = String(top.preset || "").toLowerCase().replace("fueltrim", "fuel-trim").replace("boostfuel", "boost-fuel");
+          const recObj = findPreset(slug);
+          if (recObj && slug !== presetSel.value) {
+            pendingRecommendedSlug = slug;
+            dtcModalTitle.textContent = "Found " + codes.slice(0, 3).join(", ") + " - switch to " + recObj.display_name + "?";
+            dtcModalCodes.innerHTML = "";
+            codes.forEach(function (c) {
+              const chip = document.createElement("span");
+              chip.className = "live-dtc-code mono";
+              chip.style.marginRight = "6px";
+              chip.textContent = c;
+              dtcModalCodes.appendChild(chip);
+            });
+            dtcModalMsg.textContent = top.reason || ("Recommended preset: " + recObj.display_name + ".");
+            dtcModal.classList.add("is-open");
+            btnStart.disabled = false;
+            btnStart.textContent = "Start";
+            return;
+          }
+        }
+      }
+    } catch (_) {
+      // Non-blocking: proceed to live start if DTC pre-scan fails.
+    } finally {
+      btnStart.textContent = "Start";
+    }
+    await executeLiveStart(null);
+  });
+
+  function setAddVehicleOpen(open) {
+    addingNewVehicle = open;
+    saveNewVehWrap.style.display = open ? "flex" : "none";
+    saveAddVehBtn.textContent = open ? "Cancel New" : "+ Add Vehicle";
+  }
+
+  saveAddVehBtn.addEventListener("click", function () {
+    setAddVehicleOpen(!addingNewVehicle);
+  });
+  saveCancelBtn.addEventListener("click", function () {
+    saveModal.classList.remove("is-open");
+  });
+
+  function openSaveModal(doc) {
+    saveTitleInput.value = doc.default_title || ("Live Capture (" + adapterSel.value + ")");
+    setAddVehicleOpen(false);
+    saveVinNote.style.display = "none";
+    saveVehSel.value = "";
+    newVehName.value = "";
+    newVehMake.value = "";
+    newVehModel.value = "";
+    newVehYear.value = "";
+    newVehNotes.value = "";
+
+    const vm = doc.vin_match;
+    if (vm) {
+      if (vm.matched_vehicle_id) {
+        saveVehSel.value = vm.matched_vehicle_id;
+        saveVinNote.textContent = "Matched OBD-II VIN (" + vm.masked_vin + ") to " + (vm.matched_vehicle_name || "existing vehicle") + ".";
+        saveVinNote.style.display = "block";
+      } else {
+        saveVinNote.textContent = "Read OBD-II VIN (" + vm.masked_vin + "). Not in VEDA yet - pre-filled + Add Vehicle below.";
+        saveVinNote.style.display = "block";
+        newVehName.value = vm.suggested_name || "";
+        newVehMake.value = vm.suggested_make || "";
+        newVehModel.value = vm.suggested_model || "";
+        if (vm.suggested_year) newVehYear.value = String(vm.suggested_year);
+        setAddVehicleOpen(true);
+      }
+    }
+    saveModal.classList.add("is-open");
+  }
+
+  saveConfirmBtn.addEventListener("click", async function () {
+    showError("");
+    saveConfirmBtn.disabled = true;
+    saveConfirmBtn.textContent = "Saving...";
+    try {
+      const payload = {
+        title: saveTitleInput.value.trim() || ("Live Capture (" + adapterSel.value + ")"),
+        vehicle_public_id: addingNewVehicle ? null : (saveVehSel.value || null),
+        new_vehicle: addingNewVehicle ? {
+          name: newVehName.value.trim(),
+          make: newVehMake.value.trim() || null,
+          model: newVehModel.value.trim() || null,
+          year: newVehYear.value ? parseInt(newVehYear.value, 10) : null,
+          notes: newVehNotes.value.trim() || null
+        } : null
+      };
+      const res = await fetch(ROUTES.save, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-XSRF-TOKEN": getXsrfToken()
+        },
+        body: JSON.stringify(payload)
+      });
+      const doc = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showError(doc.error || "Failed to save session");
+        return;
+      }
+      saveModal.classList.remove("is-open");
+      if (doc.session_url) showSaved(doc.session_url, doc.frames_written || timestampsS.length);
+    } finally {
+      saveConfirmBtn.disabled = false;
+      saveConfirmBtn.textContent = "Save Session";
+    }
   });
 
   btnStop.addEventListener("click", async function () {
     const res = await fetch(ROUTES.stop, {
       method: "POST",
-      headers: { "X-XSRF-TOKEN": getXsrfToken() }
+      headers: {
+        "Content-Type": "application/json",
+        "X-XSRF-TOKEN": getXsrfToken()
+      },
+      body: JSON.stringify({ defer_save: true })
     });
     const doc = await res.json().catch(function () { return {}; });
     setLiveStreaming(false);
-    if (doc.session_url) showSaved(doc.session_url, doc.frames_written || timestampsS.length);
+    if (doc.status === "pending_save") {
+      openSaveModal(doc);
+    } else if (doc.session_url) {
+      showSaved(doc.session_url, doc.frames_written || timestampsS.length);
+    }
   });
 
   fetch(ROUTES.status).then(function (r) { return r.json(); }).then(function (st) {

@@ -15,36 +15,40 @@ use std::time::{Duration, Instant};
 
 use async_stream::stream;
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use laravel::db::{self, FromRow, col};
+use laravel::db::{self, FromRow, Values, col};
 use laravel::view::{View, view};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 use veda_core::data_pack::{DataPack, SignalDefPackEntry};
 use veda_core::locator::LocatorDirective;
+use veda_core::vin::DecodedVin;
 use veda_obd::kingpro::{KingProSession, UnlockBlobs};
 use veda_obd::{
     CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, ElmChipKind,
     GuidedCapturePhase, IsoTpChannel, LiveAdapterKind, LiveChannelSpec, LivePreset,
     LiveSampleFrame, LiveSource, Mode01Pid, Obd2DtcMode, ObdPollingSource, ObdTransport,
-    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, PresetRecommendation, ReplaySource, SkippedSignalNote,
-    TransportProfile, UdsDtcRecord, build_capture_plan, evaluate_guided_phase, open_elm327_stream,
-    query_obd2_dtcs, query_supported_mode01_pids, query_uds_dtcs_by_status_mask,
-    recommend_presets_for_dtcs,
+    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, PresetRecommendation, RawFrameRecord, ReplaySource,
+    SkippedSignalNote, TapObdTransport, TransportProfile, UdsDtcRecord, build_capture_plan,
+    evaluate_guided_phase, open_elm327_stream, query_mode09_vin_fingerprint, query_obd2_dtcs,
+    query_supported_mode01_pids, query_uds_dtcs_by_status_mask, recommend_presets_for_dtcs,
 };
 
-use crate::handlers::{ingest_raw_csv_session, load_session_and_analysis};
+use crate::handlers::{
+    ingest_raw_csv_session, load_session_and_analysis, resolve_live_vin_suggestion, vin_hmac_key,
+};
 use crate::kingpro::{
     CONFIG_KEY_BT_ADDRESS, KINGPRO_PLUGIN_ID, SECRET_KEY_AUTH_TOKEN, SECRET_KEY_SW_LOAD,
 };
 use crate::plugins::{
     load_decrypted_plugin_secret, load_enabled_data_packs, load_plugin_plain_config,
 };
+use crate::public_id;
 use crate::realtime::{LocatorDirectiveEvent, publish_locator_directives};
 use crate::routes::{views, web};
-use crate::schema::diagnostic_sessions;
+use crate::schema::{diagnostic_sessions, vehicles};
 
 /// Bounded SSE broadcast capacity so memory remains flat inside the 64 MiB container budget.
 const LIVE_BROADCAST_CAPACITY: usize = 128;
@@ -74,6 +78,23 @@ pub struct LiveScanInput {
     /// Target CAN bus profile: `"hs-can"` or `"ms-can"`.
     #[serde(default = "default_bus")]
     pub bus: String,
+}
+
+/// Request body for `POST /live/probe`.
+#[derive(Debug, Deserialize)]
+pub struct LiveProbeInput {
+    /// Adapter backend: `"replay"`, `"elm327"`, or `"kingpro"`.
+    pub adapter: String,
+    /// BT MAC, TCP `host:port`, serial device path, or empty for `replay`.
+    #[serde(default)]
+    pub target: String,
+    /// Target CAN bus profile: `"hs-can"` or `"ms-can"`.
+    #[serde(default = "default_bus")]
+    pub bus: String,
+    /// Service mode: `"01"` (OBD-II Mode 01 PID) or `"22"` (UDS Mode 22 DID).
+    pub mode: String,
+    /// Hex PID (2 chars, e.g. `"0C"`) or DID (4 chars, e.g. `"F40C"`).
+    pub code: String,
 }
 
 /// Request body for `POST /live/start`.
@@ -170,7 +191,12 @@ pub enum LiveStreamEvent {
         frames_written: usize,
         /// Guided KOEO parity or drive-cue state when `guided` mode is active.
         guided_phase: Option<GuidedCapturePhase>,
+        /// Smoothed live sample rate in Hz measured across recent frames.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        actual_hz: Option<f64>,
     },
+    /// One redacted and decoded raw TX/RX frame for the collapsible Raw Inspector drawer.
+    RawFrame(RawFrameRecord),
     /// Capture stopped cleanly (and optionally persisted to the Session Library).
     Stopped {
         /// Total frames recorded.
@@ -195,6 +221,7 @@ impl LiveStreamEvent {
             Self::Channels { .. } => "channels",
             Self::Plan { .. } => "plan",
             Self::Frame { .. } => "frame",
+            Self::RawFrame(_) => "raw_frame",
             Self::Stopped { .. } => "stopped",
             Self::Error { .. } => "error",
         }
@@ -220,6 +247,48 @@ pub struct LiveStatusSnapshot {
     pub last_session_url: Option<String>,
 }
 
+/// Optional request body for `POST /live/stop`.
+#[derive(Debug, Default, Deserialize)]
+pub struct LiveStopInput {
+    /// When `true`, holds the completed CSV for the `/live` Save modal instead of auto-ingesting.
+    #[serde(default)]
+    pub defer_save: bool,
+}
+
+/// Inline `+ Add Vehicle` payload submitted from the `/live` Save modal.
+#[derive(Debug, Deserialize)]
+pub struct LiveNewVehicleInput {
+    /// Vehicle display name (e.g. `"2013 Ford Escape 1.6L"`).
+    pub name: String,
+    /// Optional make.
+    #[serde(default)]
+    pub make: Option<String>,
+    /// Optional model.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Optional model year.
+    #[serde(default)]
+    pub year: Option<i64>,
+    /// Optional notes.
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+/// Request body for `POST /live/save`.
+#[derive(Debug, Deserialize)]
+pub struct LiveSaveInput {
+    /// Session title entered in the Save modal.
+    pub title: String,
+    /// Optional existing vehicle `public_id` selected in the picker.
+    #[serde(default)]
+    pub vehicle_public_id: Option<String>,
+    /// Optional inline new vehicle to create and link to this session.
+    #[serde(default)]
+    pub new_vehicle: Option<LiveNewVehicleInput>,
+}
+
+type CapturedVinInfo = (String, DecodedVin);
+
 struct ActiveWorker {
     adapter: String,
     csv_path: PathBuf,
@@ -227,12 +296,21 @@ struct ActiveWorker {
     frames_written: Arc<AtomicUsize>,
     channels: Arc<Mutex<Vec<LiveChannelSpec>>>,
     error_slot: Arc<Mutex<Option<String>>>,
+    vin_slot: Arc<Mutex<Option<CapturedVinInfo>>>,
     handle: Option<JoinHandle<()>>,
+}
+
+struct PendingLiveCapture {
+    adapter: String,
+    csv_bytes: Vec<u8>,
+    frames_written: usize,
+    vin_info: Option<CapturedVinInfo>,
 }
 
 #[derive(Default)]
 struct LiveRuntime {
     active: Option<ActiveWorker>,
+    pending_save: Option<PendingLiveCapture>,
     last_adapter: Option<String>,
     last_channels: Vec<LiveChannelSpec>,
     last_frames_written: usize,
@@ -261,6 +339,17 @@ struct SessionChoiceRow {
     public_id: String,
     title: String,
     frame_count: i64,
+}
+
+#[derive(Debug, Clone, FromRow, Serialize)]
+struct VehicleChoiceRow {
+    public_id: String,
+    name: String,
+}
+
+#[derive(Debug, FromRow)]
+struct VehiclePkRow {
+    id: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -300,6 +389,14 @@ pub async fn live_index() -> laravel::Result<View> {
         .order_by(col(diagnostic_sessions::ID).desc())
         .limit(25)
         .get::<SessionChoiceRow>()
+        .await
+        .unwrap_or_default();
+
+    let vehicles_list: Vec<VehicleChoiceRow> = db::table(vehicles::TABLE)
+        .select([vehicles::PUBLIC_ID, vehicles::NAME])
+        .order_by(col(vehicles::ID).desc())
+        .limit(100)
+        .get::<VehicleChoiceRow>()
         .await
         .unwrap_or_default();
 
@@ -347,6 +444,7 @@ pub async fn live_index() -> laravel::Result<View> {
         serde_json::json!({
             "page_title": "Live Telemetry",
             "sessions": sessions,
+            "vehicles": vehicles_list,
             "signal_packs": signal_packs,
             "guided_presets": guided_presets,
             "saved_kingpro_bt": saved_bt,
@@ -357,6 +455,9 @@ pub async fn live_index() -> laravel::Result<View> {
                 "stop": web::LIVE_STOP,
                 "status": web::LIVE_STATUS,
                 "scan": web::LIVE_SCAN,
+                "probe": web::LIVE_PROBE,
+                "save": web::LIVE_SAVE,
+                "download": web::LIVE_DOWNLOAD,
             },
         }),
     ))
@@ -536,6 +637,178 @@ fn scan_transport_dtcs<T: ObdTransport>(
     })
 }
 
+/// Parses a Mode 01 PID (`"0C"` / `"0x0C"`) or UDS Mode 22 DID (`"F40C"` / `"0xF40C"`)
+/// into the request payload bytes without regular expressions.
+fn build_probe_payload(mode: &str, code: &str) -> Result<Vec<u8>, String> {
+    let service_str = mode
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
+    let hex_str = code
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
+    if hex_str.is_empty() || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(
+            "Probe code must be hexadecimal (e.g. 0C for Mode 01 or F40C for Mode 22)".to_owned(),
+        );
+    }
+    match service_str {
+        "01" | "1" => {
+            if hex_str.len() > 2 {
+                return Err("Mode 01 PID must be 1 byte (e.g. 0C)".to_owned());
+            }
+            let pid = u8::from_str_radix(hex_str, 16)
+                .map_err(|_| "Invalid Mode 01 PID hex".to_owned())?;
+            Ok(vec![0x01, pid])
+        }
+        "22" => {
+            if hex_str.len() > 4 {
+                return Err("UDS Mode 22 DID must be 2 bytes (e.g. F40C)".to_owned());
+            }
+            let did = u16::from_str_radix(hex_str, 16)
+                .map_err(|_| "Invalid UDS Mode 22 DID hex".to_owned())?;
+            let [hi, lo] = did.to_be_bytes();
+            Ok(vec![0x22, hi, lo])
+        }
+        _ => Err("mode must be '01' (OBD-II Mode 01) or '22' (UDS Mode 22)".to_owned()),
+    }
+}
+
+fn run_blocking_probe(
+    adapter: LiveAdapterKind,
+    target: &str,
+    blobs: Option<UnlockBlobs>,
+    bus: CanBus,
+    payload: &[u8],
+) -> Result<Vec<RawFrameRecord>, String> {
+    let mut captured = Vec::new();
+    match adapter {
+        LiveAdapterKind::Elm327 => {
+            let stream =
+                open_elm327_stream(target, Duration::from_secs(5)).map_err(|e| e.to_string())?;
+            let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
+            elm.initialize().map_err(|e| e.to_string())?;
+            elm.switch_bus(bus).map_err(|e| e.to_string())?;
+            let mut tapped = TapObdTransport::new(elm, bus, |rec| {
+                let _ = live_hub().send(LiveStreamEvent::RawFrame(rec.clone()));
+                captured.push(rec);
+            });
+            tapped
+                .request_payload(
+                    PCM_PHYSICAL_TX_ID,
+                    PCM_PHYSICAL_RX_ID,
+                    payload,
+                    Duration::from_secs(3),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(captured)
+        }
+        LiveAdapterKind::Kingpro => {
+            let Some(blobs) = blobs else {
+                return Err("Missing KingPro unlock blobs".to_owned());
+            };
+            let session = KingProSession::connect_and_open_can(
+                target,
+                &blobs,
+                bus,
+                CanFilter::obd2_responses(),
+                Duration::from_secs(5),
+                Duration::from_secs(3),
+            )
+            .map_err(|e| e.to_string())?;
+            let isotp = IsoTpChannel::new(session);
+            let mut tapped = TapObdTransport::new(isotp, bus, |rec| {
+                let _ = live_hub().send(LiveStreamEvent::RawFrame(rec.clone()));
+                captured.push(rec);
+            });
+            let res = tapped.request_payload(
+                PCM_PHYSICAL_TX_ID,
+                PCM_PHYSICAL_RX_ID,
+                payload,
+                Duration::from_secs(3),
+            );
+            let mut session = tapped.into_inner().into_inner();
+            let _ = session.close_can();
+            res.map_err(|e| e.to_string())?;
+            Ok(captured)
+        }
+        LiveAdapterKind::Replay => Err("Ad-hoc probe requires hardware".to_owned()),
+    }
+}
+
+/// Sends a single ad-hoc Mode 01 PID or UDS Mode 22 DID probe (`POST /live/probe`)
+/// and broadcasts the redacted TX/RX frames to the Raw Inspector stream.
+pub async fn live_probe(Json(input): Json<LiveProbeInput>) -> Response {
+    let Some(adapter) = LiveAdapterKind::from_slug(&input.adapter) else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "adapter must be 'replay', 'elm327', or 'kingpro'",
+        );
+    };
+    let Some(bus) = CanBus::from_slug(&input.bus) else {
+        return json_error(StatusCode::BAD_REQUEST, "bus must be 'hs-can' or 'ms-can'");
+    };
+    let payload = match build_probe_payload(&input.mode, &input.code) {
+        Ok(p) => p,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, &msg),
+    };
+
+    if adapter == LiveAdapterKind::Replay {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Ad-hoc PID/DID probe requires a live hardware adapter (KingPro or ELM327)",
+        );
+    }
+
+    if live_runtime().lock().is_ok_and(|g| g.active.is_some()) {
+        return json_error(
+            StatusCode::CONFLICT,
+            "Stop the active capture before running an ad-hoc probe",
+        );
+    }
+
+    let (target, blobs) = match adapter {
+        LiveAdapterKind::Kingpro => {
+            let resolved = match resolve_kingpro_target(&input.target).await {
+                Ok(t) => t,
+                Err((status, msg)) => return json_error(status, &msg),
+            };
+            let blobs = match load_kingpro_unlock_blobs().await {
+                Ok(b) => b,
+                Err(msg) => return json_error(StatusCode::BAD_REQUEST, &msg),
+            };
+            (resolved, Some(blobs))
+        }
+        LiveAdapterKind::Elm327 => {
+            let target = input.target.trim().to_owned();
+            if target.is_empty() {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "target is required for elm327 (e.g. 192.168.0.10:35000 or /dev/rfcomm0)",
+                );
+            }
+            (target, None)
+        }
+        LiveAdapterKind::Replay => unreachable!(),
+    };
+
+    let result = tokio::task::spawn_blocking(move || {
+        run_blocking_probe(adapter, &target, blobs, bus, &payload)
+    })
+    .await;
+
+    match result {
+        Ok(Ok(frames)) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "frames": frames })),
+        )
+            .into_response(),
+        Ok(Err(msg)) => json_error(StatusCode::BAD_GATEWAY, &msg),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
 /// Streams live telemetry frames over Server-Sent Events (`GET /live/events`).
 pub async fn live_events() -> Response {
     let mut rx = live_hub().subscribe();
@@ -683,6 +956,7 @@ async fn launch_live_worker(
     let frames_written = Arc::new(AtomicUsize::new(0));
     let channels_slot = Arc::new(Mutex::new(Vec::<LiveChannelSpec>::new()));
     let error_slot = Arc::new(Mutex::new(None::<String>));
+    let vin_slot = Arc::new(Mutex::new(None::<CapturedVinInfo>));
     let guided_preset = input.guided.then_some(preset);
     let custom_pids = input.custom_pids.clone();
     let domain_filter = input.domain.clone();
@@ -727,6 +1001,7 @@ async fn launch_live_worker(
                 Arc::clone(&frames_written),
                 Arc::clone(&channels_slot),
                 Arc::clone(&error_slot),
+                Arc::clone(&vin_slot),
             )
         }
         LiveAdapterKind::Kingpro => {
@@ -750,6 +1025,7 @@ async fn launch_live_worker(
                 Arc::clone(&frames_written),
                 Arc::clone(&channels_slot),
                 Arc::clone(&error_slot),
+                Arc::clone(&vin_slot),
             )
         }
     };
@@ -761,12 +1037,15 @@ async fn launch_live_worker(
         frames_written,
         channels: channels_slot,
         error_slot,
+        vin_slot,
         handle: Some(handle),
     })
 }
 
-/// Stops the active live capture, flushes the crash-safe CSV, and saves it into the Session Library (`POST /live/stop`).
-pub async fn live_stop() -> Response {
+/// Stops the active live capture, flushes the crash-safe CSV, and either saves it
+/// immediately or holds it for the `/live` Save modal when `defer_save` is `true` (`POST /live/stop`).
+pub async fn live_stop(input: Option<Json<LiveStopInput>>) -> Response {
+    let defer_save = input.is_some_and(|Json(v)| v.defer_save);
     let taken = {
         match live_runtime().lock() {
             Ok(mut guard) => guard.active.take(),
@@ -788,6 +1067,20 @@ pub async fn live_stop() -> Response {
             .into_response();
     };
 
+    if defer_save {
+        let (frames, default_title, vin_match) = finalize_worker_deferred(worker).await;
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "status": if frames > 0 { "pending_save" } else { "stopped" },
+                "frames_written": frames,
+                "default_title": default_title,
+                "vin_match": vin_match,
+            })),
+        )
+            .into_response();
+    }
+
     let (frames, session_id, session_url) = finalize_worker(worker, true).await;
 
     (
@@ -800,6 +1093,226 @@ pub async fn live_stop() -> Response {
         })),
     )
         .into_response()
+}
+
+async fn finalize_worker_deferred(
+    mut worker: ActiveWorker,
+) -> (usize, String, Option<crate::handlers::VinMatchSuggestion>) {
+    worker.stop_flag.store(true, Ordering::SeqCst);
+    if let Some(handle) = worker.handle.take() {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = handle.join();
+        })
+        .await;
+    }
+
+    let frames = worker.frames_written.load(Ordering::Relaxed);
+    let err_msg = worker.error_slot.lock().ok().and_then(|g| g.clone());
+    let channels = worker
+        .channels
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+    let vin_info = worker.vin_slot.lock().ok().and_then(|g| g.clone());
+
+    let csv_bytes = if frames > 0 {
+        fs::read(&worker.csv_path).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let _ = fs::remove_file(&worker.csv_path);
+
+    let vin_match = if let Some((ref fp, ref decoded)) = vin_info {
+        resolve_live_vin_suggestion(fp, decoded).await.ok()
+    } else {
+        None
+    };
+
+    let default_title = match vin_match
+        .as_ref()
+        .and_then(|m| m.matched_vehicle_name.as_deref())
+    {
+        Some(vname) => format!("{vname} Live Capture"),
+        None => format!("Live Capture ({})", worker.adapter),
+    };
+
+    if let Ok(mut guard) = live_runtime().lock() {
+        guard.last_adapter = Some(worker.adapter.clone());
+        guard.last_channels = channels;
+        guard.last_frames_written = frames;
+        guard.last_error = err_msg;
+        guard.pending_save = if frames > 0 && !csv_bytes.is_empty() {
+            Some(PendingLiveCapture {
+                adapter: worker.adapter,
+                csv_bytes,
+                frames_written: frames,
+                vin_info,
+            })
+        } else {
+            None
+        };
+    }
+
+    let _ = live_hub().send(LiveStreamEvent::Stopped {
+        frames_written: frames,
+        session_id: None,
+        session_url: None,
+    });
+
+    (frames, default_title, vin_match)
+}
+
+/// Saves the pending live capture with a custom title and vehicle assignment (`POST /live/save`).
+pub async fn live_save(Json(input): Json<LiveSaveInput>) -> Response {
+    let pending = {
+        match live_runtime().lock() {
+            Ok(mut guard) => guard.pending_save.take(),
+            Err(_) => None,
+        }
+    };
+    let Some(pending) = pending else {
+        return json_error(StatusCode::NOT_FOUND, "No pending live capture to save.");
+    };
+
+    let title = input.title.trim();
+    let title = if title.is_empty() {
+        format!("Live Capture ({})", pending.adapter)
+    } else {
+        title.to_owned()
+    };
+
+    let vehicle_id = match resolve_or_create_save_vehicle(
+        input.vehicle_public_id.as_deref(),
+        input.new_vehicle.as_ref(),
+        pending.vin_info.as_ref(),
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(msg) => {
+            if let Ok(mut guard) = live_runtime().lock() {
+                guard.pending_save = Some(pending);
+            }
+            return json_error(StatusCode::BAD_REQUEST, &msg);
+        }
+    };
+
+    let filename = format!("live_{}.csv", pending.adapter);
+    match ingest_raw_csv_session(&filename, &title, vehicle_id, &pending.csv_bytes).await {
+        Ok(Ok(id)) => {
+            let url = web::session_url(&id);
+            if let Ok(mut guard) = live_runtime().lock() {
+                guard.last_session_id = Some(id.clone());
+                guard.last_session_url = Some(url.clone());
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "status": "saved",
+                    "frames_written": pending.frames_written,
+                    "session_id": id,
+                    "session_url": url,
+                })),
+            )
+                .into_response()
+        }
+        Ok(Err(msg)) => json_error(StatusCode::BAD_REQUEST, &msg),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+async fn resolve_or_create_save_vehicle(
+    vehicle_public_id: Option<&str>,
+    new_vehicle: Option<&LiveNewVehicleInput>,
+    vin_info: Option<&CapturedVinInfo>,
+) -> Result<Option<i64>, String> {
+    if let Some(nv) = new_vehicle {
+        let name = nv.name.trim();
+        if name.is_empty() {
+            return Err("Vehicle name is required.".to_owned());
+        }
+        let now = crate::handlers::current_timestamp_string();
+        let mut vals = Values::new()
+            .set(vehicles::PUBLIC_ID, public_id::new_vehicle_id())
+            .set(vehicles::NAME, name.to_owned())
+            .set(
+                vehicles::MAKE,
+                nv.make
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            )
+            .set(
+                vehicles::MODEL,
+                nv.model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            )
+            .set(vehicles::YEAR, nv.year)
+            .set(vehicles::PROTOCOL, "obd2")
+            .set(
+                vehicles::NOTES,
+                nv.notes
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+            )
+            .set(vehicles::CREATED_AT, now.clone())
+            .set(vehicles::UPDATED_AT, now);
+        if let Some((fp, decoded)) = vin_info {
+            vals = vals
+                .set(vehicles::VIN_FINGERPRINT, fp.clone())
+                .set(vehicles::VIN_PREFIX, decoded.masked_prefix.clone())
+                .set(vehicles::VIN_WMI, decoded.wmi.clone());
+        }
+        let pk = db::table(vehicles::TABLE)
+            .insert_get_id(vals, vehicles::ID)
+            .await
+            .map_err(|e| format!("Could not create vehicle: {e}"))?;
+        return Ok(Some(pk));
+    }
+
+    let Some(pid) = vehicle_public_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let row = db::table(vehicles::TABLE)
+        .select([vehicles::ID])
+        .filter(col(vehicles::PUBLIC_ID).eq(pid))
+        .first::<VehiclePkRow>()
+        .await
+        .map_err(|e| format!("Could not look up vehicle: {e}"))?;
+    Ok(row.map(|r| r.id))
+}
+
+/// Downloads the pending live capture CSV (`GET /live/download`).
+pub async fn live_download() -> Response {
+    let bytes = live_runtime()
+        .lock()
+        .ok()
+        .and_then(|g| g.pending_save.as_ref().map(|p| p.csv_bytes.clone()));
+    match bytes {
+        Some(csv) if !csv.is_empty() => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"veda_live_capture.csv\"",
+                ),
+            ],
+            csv,
+        )
+            .into_response(),
+        _ => json_error(
+            StatusCode::NOT_FOUND,
+            "No pending live capture CSV available.",
+        ),
+    }
 }
 
 async fn finalize_worker(
@@ -830,7 +1343,7 @@ async fn finalize_worker(
             Ok(bytes) if !bytes.is_empty() => {
                 let title = format!("Live Capture ({})", worker.adapter);
                 let filename = format!("live_{}.csv", worker.adapter);
-                match ingest_raw_csv_session(&filename, &title, &bytes).await {
+                match ingest_raw_csv_session(&filename, &title, None, &bytes).await {
                     Ok(Ok(id)) => {
                         let url = web::session_url(&id);
                         (Some(id), Some(url))
@@ -1068,6 +1581,7 @@ fn spawn_elm327_worker(
     frames_written: Arc<AtomicUsize>,
     channels_slot: Arc<Mutex<Vec<LiveChannelSpec>>>,
     error_slot: Arc<Mutex<Option<String>>>,
+    vin_slot: Arc<Mutex<Option<CapturedVinInfo>>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let stream = match open_elm327_stream(&target, Duration::from_secs(5)) {
@@ -1102,6 +1616,17 @@ fn spawn_elm327_worker(
             Duration::from_secs(2),
         )
         .ok();
+        let hmac_key = vin_hmac_key();
+        if let Ok(vin_info) = query_mode09_vin_fingerprint(
+            &mut elm,
+            PCM_PHYSICAL_TX_ID,
+            PCM_PHYSICAL_RX_ID,
+            hmac_key.as_bytes(),
+            Duration::from_secs(2),
+        ) && let Ok(mut guard) = vin_slot.lock()
+        {
+            *guard = Some(vin_info);
+        }
         let plan = build_capture_plan(
             preset,
             profile,
@@ -1112,7 +1637,10 @@ fn spawn_elm327_worker(
         broadcast_capture_plan(&plan);
         let pids = filter_mode01_by_custom(plan.mode01_pids, custom_pids.as_deref());
         let signals = filter_oem_by_domain(plan.oem_signals, domain_filter.as_deref());
-        let mut source = ObdPollingSource::new(elm, pids, hz).with_signal_defs(signals);
+        let tapped = TapObdTransport::new(elm, plan.active_bus, |rec| {
+            let _ = live_hub().send(LiveStreamEvent::RawFrame(rec));
+        });
+        let mut source = ObdPollingSource::new(tapped, pids, hz).with_signal_defs(signals);
         run_source_loop(
             LiveAdapterKind::Elm327.as_str(),
             &mut source,
@@ -1144,6 +1672,7 @@ fn spawn_kingpro_worker(
     frames_written: Arc<AtomicUsize>,
     channels_slot: Arc<Mutex<Vec<LiveChannelSpec>>>,
     error_slot: Arc<Mutex<Option<String>>>,
+    vin_slot: Arc<Mutex<Option<CapturedVinInfo>>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
         let pre_plan = build_capture_plan(
@@ -1195,6 +1724,17 @@ fn spawn_kingpro_worker(
             Duration::from_secs(2),
         )
         .ok();
+        let hmac_key = vin_hmac_key();
+        if let Ok(vin_info) = query_mode09_vin_fingerprint(
+            &mut isotp,
+            PCM_PHYSICAL_TX_ID,
+            PCM_PHYSICAL_RX_ID,
+            hmac_key.as_bytes(),
+            Duration::from_secs(2),
+        ) && let Ok(mut guard) = vin_slot.lock()
+        {
+            *guard = Some(vin_info);
+        }
         let plan = build_capture_plan(
             preset,
             TransportProfile::KingProRawCan,
@@ -1205,7 +1745,10 @@ fn spawn_kingpro_worker(
         broadcast_capture_plan(&plan);
         let pids = filter_mode01_by_custom(plan.mode01_pids, custom_pids.as_deref());
         let signals = filter_oem_by_domain(plan.oem_signals, domain_filter.as_deref());
-        let mut source = ObdPollingSource::new(isotp, pids, hz).with_signal_defs(signals);
+        let tapped = TapObdTransport::new(isotp, plan.active_bus, |rec| {
+            let _ = live_hub().send(LiveStreamEvent::RawFrame(rec));
+        });
+        let mut source = ObdPollingSource::new(tapped, pids, hz).with_signal_defs(signals);
         run_source_loop(
             LiveAdapterKind::Kingpro.as_str(),
             &mut source,
@@ -1217,7 +1760,7 @@ fn spawn_kingpro_worker(
             &channels_slot,
             &error_slot,
         );
-        let mut session = source.into_inner().into_inner();
+        let mut session = source.into_inner().into_inner().into_inner();
         let _ = session.close_can();
     })
 }
@@ -1252,6 +1795,8 @@ fn run_source_loop<S: LiveSource>(
     };
 
     let mut last_locator_push: Option<Instant> = None;
+    let mut last_frame_at: Option<Instant> = None;
+    let mut smoothed_hz: Option<f64> = None;
 
     while !stop_flag.load(Ordering::Relaxed)
         && max_frames.is_none_or(|limit| recorder.frames_written() < limit)
@@ -1262,6 +1807,19 @@ fn run_source_loop<S: LiveSource>(
                     record_worker_error(error_slot, e.to_string());
                     break;
                 }
+                let now = Instant::now();
+                if let Some(prev) = last_frame_at {
+                    let dt = now.duration_since(prev).as_secs_f64();
+                    if dt > 0.001 {
+                        let inst_hz = 1.0 / dt;
+                        smoothed_hz = Some(match smoothed_hz {
+                            Some(prev_hz) => prev_hz * 0.7 + inst_hz * 0.3,
+                            None => inst_hz,
+                        });
+                    }
+                }
+                last_frame_at = Some(now);
+
                 let count = recorder.frames_written();
                 frames_written.store(count, Ordering::Relaxed);
                 maybe_emit_locator_anomaly(&frame, &mut last_locator_push);
@@ -1272,6 +1830,7 @@ fn run_source_loop<S: LiveSource>(
                     values: frame.values,
                     frames_written: count,
                     guided_phase,
+                    actual_hz: smoothed_hz.map(|hz| (hz * 10.0).round() / 10.0),
                 });
             }
             Ok(None) => break,

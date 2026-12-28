@@ -1659,6 +1659,10 @@ fn build_synthetic_diagnoselog() -> String {
 }
 
 #[laravel::test(app = test_app)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end live dashboard, scan, probe, replay, and stop integration flow"
+)]
 async fn live_dashboard_replay_start_status_and_stop_saves_session(
     app: Application,
 ) -> laravel::Result<()> {
@@ -1688,6 +1692,12 @@ async fn live_dashboard_replay_start_status_and_stop_saves_session(
         .assert_see("live-filter-bar")
         .assert_see("live-event-track")
         .assert_see("live-btn-prev-event")
+        .assert_see("live-raw-inspector")
+        .assert_see("live-dtc-modal")
+        .assert_see("live-save-modal")
+        .assert_see("/live/probe")
+        .assert_see("/live/save")
+        .assert_see("/live/download")
         .assert_see("X-XSRF-TOKEN")
         .assert_see("DOMContentLoaded")
         .assert_see(&src_id);
@@ -1717,6 +1727,28 @@ async fn live_dashboard_replay_start_status_and_stop_saves_session(
         }))
         .await;
     scan_resp.assert_ok().assert_see("recommended_presets");
+
+    // Verify POST /live/probe rejects invalid hex and non-hardware replay cleanly with 400.
+    app.post(web::LIVE_PROBE)
+        .json(serde_json::json!({
+            "adapter": "kingpro",
+            "target": "",
+            "bus": "hs-can",
+            "mode": "01",
+            "code": "ZZZZ"
+        }))
+        .await
+        .assert_status(400);
+    app.post(web::LIVE_PROBE)
+        .json(serde_json::json!({
+            "adapter": "replay",
+            "target": "",
+            "bus": "hs-can",
+            "mode": "01",
+            "code": "0C"
+        }))
+        .await
+        .assert_status(400);
 
     let start_resp = app
         .post(web::LIVE_START)

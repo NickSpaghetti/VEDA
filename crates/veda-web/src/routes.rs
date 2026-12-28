@@ -151,7 +151,14 @@ pub mod web {
     /// Current live capture status JSON endpoint.
     pub const LIVE_STATUS: &str = "/live/status";
     /// Run a live OBD-II and UDS DTC scan and recommend a generic capture preset.
+    /// Guided live DTC scan and preset recommender endpoint.
     pub const LIVE_SCAN: &str = "/live/scan";
+    /// Ad-hoc live Mode 01 PID or UDS Mode 22 DID probe endpoint.
+    pub const LIVE_PROBE: &str = "/live/probe";
+    /// Save a completed pending live capture with custom title and vehicle assignment.
+    pub const LIVE_SAVE: &str = "/live/save";
+    /// Download the completed pending live capture CSV.
+    pub const LIVE_DOWNLOAD: &str = "/live/download";
     /// Server-Sent Events stream pushing live telemetry frames to uPlot.
     pub const LIVE_EVENTS: &str = "/live/events";
     /// Binary Inspector playground route.

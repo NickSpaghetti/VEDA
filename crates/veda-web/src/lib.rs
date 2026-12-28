@@ -83,6 +83,9 @@ fn web_routes(route: &mut Router) {
     route.post(web::LIVE_STOP, live::live_stop);
     route.get(web::LIVE_STATUS, live::live_status);
     route.post(web::LIVE_SCAN, live::live_scan);
+    route.post(web::LIVE_PROBE, live::live_probe);
+    route.post(web::LIVE_SAVE, live::live_save);
+    route.get(web::LIVE_DOWNLOAD, live::live_download);
     route.get(web::LIVE_EVENTS, live::live_events);
     route.get(web::INSPECTOR, inspector::inspector_index);
     route.get(web::INSPECTOR_PRESET, inspector::inspector_preset);

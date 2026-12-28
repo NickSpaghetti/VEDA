@@ -1887,7 +1887,7 @@ fn detect_closed_loop_flags(session: &Session) -> Vec<bool> {
                     .collect(),
                 ChannelValues::Numeric(vals) => vals
                     .iter()
-                    .map(|opt| opt.is_some_and(|v| (v - 2.0).abs() < 0.1))
+                    .map(|opt| opt.is_some_and(|v| (v - 2.0).abs() < 0.1 || (v - 4.0).abs() < 0.1))
                     .collect(),
             };
         }
