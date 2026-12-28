@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use clap::{Subcommand, ValueEnum};
 use serde::Serialize;
 use veda_core::data_pack::{data_pack_sha256, parse_data_pack_toml};
+use veda_core::obdb::import_obdb_json;
 use veda_core::plugin::{DEFAULT_WASM_MAX_MEM_MB, parse_manifest_toml};
 use veda_core::plugin_ui::Panel;
 use veda_core::wasm_runtime::{
@@ -76,6 +77,23 @@ pub enum PluginAction {
         #[arg(long, default_value_t = false)]
         preview: bool,
     },
+    /// Convert an open-source `OBDb` `signalsets/v3/default.json` file into a validated Tier-1 Data Pack TOML.
+    ImportObdb {
+        /// Path to the `OBDb` JSON file (e.g. `signalsets/v3/default.json`).
+        input: PathBuf,
+        /// Unique lowercase plugin slug for the generated Data Pack (e.g. `ford-escape-obdb`).
+        #[arg(long)]
+        id: String,
+        /// Optional human-readable display name; defaults to `<id> OBDb Pack`.
+        #[arg(long)]
+        name: Option<String>,
+        /// Optional default CAN bus override (`hs-can` or `ms-can`) applied to imported signals.
+        #[arg(long)]
+        bus: Option<String>,
+        /// Output path for the generated `.toml` Data Pack; defaults to `<id>.toml`.
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -83,6 +101,16 @@ struct InitOutput<'a> {
     plugin_id: &'a str,
     tier: &'a str,
     path: String,
+    sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+struct ImportObdbOutput<'a> {
+    plugin_id: &'a str,
+    path: String,
+    commands_seen: usize,
+    signals_imported: usize,
+    signals_skipped: usize,
     sha256: String,
 }
 
@@ -98,6 +126,7 @@ struct VerifyOutput<'a> {
     location_count: usize,
     pinout_count: usize,
     smoke_profile_count: usize,
+    signal_def_count: usize,
     ui_panel_count: usize,
     ui_page_count: usize,
     sha256: String,
@@ -266,7 +295,79 @@ pub fn run_plugin(action: PluginAction) -> ExitCode {
             fuel,
             preview,
         } => run_bench(&wasm, &hook, &input, max_mem_mb, fuel, preview),
+        PluginAction::ImportObdb {
+            input,
+            id,
+            name,
+            bus,
+            output,
+        } => run_import_obdb(
+            &input,
+            &id,
+            name.as_deref(),
+            bus.as_deref(),
+            output.as_deref(),
+        ),
     }
+}
+
+fn run_import_obdb(
+    input: &Path,
+    id: &str,
+    name: Option<&str>,
+    bus: Option<&str>,
+    output: Option<&Path>,
+) -> ExitCode {
+    if !valid_slug(id) {
+        return emit_err(
+            "validation_error",
+            format!(
+                "Plugin id '{id}' must use 1-64 lowercase ASCII letters, digits, hyphens, or underscores."
+            ),
+        );
+    }
+    let json_text = match fs::read_to_string(input) {
+        Ok(s) => s,
+        Err(e) => {
+            return emit_err(
+                "io_error",
+                format!("Failed to read {}: {e}", input.display()),
+            );
+        }
+    };
+    let display_name = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("{id} OBDb Pack"), str::to_owned);
+    let imported = match import_obdb_json(&json_text, id, &display_name, bus) {
+        Ok(res) => res,
+        Err(msg) => return emit_err("validation_error", msg),
+    };
+    let out_path = output.map_or_else(|| PathBuf::from(format!("{id}.toml")), Path::to_path_buf);
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        return emit_err(
+            "io_error",
+            format!("Failed to create output directory: {e}"),
+        );
+    }
+    if let Err(e) = fs::write(&out_path, imported.toml.as_bytes()) {
+        return emit_err(
+            "io_error",
+            format!("Failed to write {}: {e}", out_path.display()),
+        );
+    }
+    let sha256 = data_pack_sha256(imported.toml.as_bytes());
+    emit_json(&ImportObdbOutput {
+        plugin_id: id,
+        path: out_path.display().to_string(),
+        commands_seen: imported.commands_seen,
+        signals_imported: imported.signals_imported,
+        signals_skipped: imported.signals_skipped,
+        sha256,
+    })
 }
 
 fn run_pack(manifest: &Path, wasm: &Path, output: &Path) -> ExitCode {
@@ -466,6 +567,7 @@ fn run_verify(path: &Path) -> ExitCode {
                 location_count: 0,
                 pinout_count: 0,
                 smoke_profile_count: 0,
+                signal_def_count: 0,
                 ui_panel_count: m.ui_panels.len(),
                 ui_page_count: m.ui_pages.len(),
                 sha256,
@@ -494,6 +596,7 @@ fn run_verify(path: &Path) -> ExitCode {
                 location_count: pack.locations.len(),
                 pinout_count: pack.pinouts.len(),
                 smoke_profile_count: pack.smoke_profiles.len(),
+                signal_def_count: pack.signal_defs.len(),
                 ui_panel_count: pack.manifest.ui_panels.len(),
                 ui_page_count: pack.manifest.ui_pages.len(),
                 sha256,
@@ -513,6 +616,7 @@ fn run_verify(path: &Path) -> ExitCode {
                 location_count: 0,
                 pinout_count: 0,
                 smoke_profile_count: 0,
+                signal_def_count: 0,
                 ui_panel_count: m.ui_panels.len(),
                 ui_page_count: m.ui_pages.len(),
                 sha256,

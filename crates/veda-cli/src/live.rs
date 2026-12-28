@@ -7,13 +7,14 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::ValueEnum;
+use veda_core::data_pack::{SignalDefPackEntry, parse_data_pack_toml};
 use veda_core::{parse_csv, parse_tc};
 use veda_obd::kingpro::{
     DEFAULT_MAX_LOG_BYTES, KingProSession, extract_unlock_blobs_from_reader, open_kingpro_stream,
 };
 use veda_obd::{
     CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, IsoTpChannel,
-    LivePreset, LiveSource, ObdPollingSource, ReplaySource, open_elm327_stream,
+    LivePreset, LiveSource, ObdPollingSource, PCM_PHYSICAL_RX_ID, ReplaySource, open_elm327_stream,
 };
 
 /// Adapter backend selected by `veda live --adapter`.
@@ -40,6 +41,10 @@ pub struct LiveOptions {
     pub bus: String,
     /// Generic Mode 01 polling preset (`basic`, `fuel-trim`, `powertrain`, `full`).
     pub preset: String,
+    /// Optional Tier-1 Data Pack `.toml` file supplying additional OEM `[[signal_defs]]`.
+    pub data_pack: Option<PathBuf>,
+    /// Optional diagnostic domain filter for `[[signal_defs]]` (e.g. `boost`, `misfire`, `fuel_trim`).
+    pub domain: Option<String>,
     /// Target polling frequency in Hz (`0.2..=20.0`).
     pub hz: f64,
     /// Optional frame limit (omit to record until interrupted or EOF).
@@ -89,6 +94,9 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
     let Some(bus) = CanBus::from_slug(&opts.bus) else {
         return Err("unsupported --bus; expected 'hs-can' or 'ms-can'".to_owned());
     };
+    let bus_slug = opts.bus.trim().to_ascii_lowercase();
+    let signal_defs =
+        load_pack_signals(opts.data_pack.as_deref(), &bus_slug, opts.domain.as_deref())?;
 
     match opts.adapter {
         LiveAdapter::Replay => {
@@ -102,7 +110,8 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
             let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
             let _ = elm.initialize().map_err(|e| e.to_string())?;
             elm.switch_bus(bus).map_err(|e| e.to_string())?;
-            let mut source = ObdPollingSource::new(elm, preset.pids().to_vec(), opts.hz);
+            let mut source = ObdPollingSource::new(elm, preset.pids().to_vec(), opts.hz)
+                .with_signal_defs(signal_defs);
             record_from_source(&mut source, &opts.output, opts.max_frames)
         }
         LiveAdapter::Kingpro => {
@@ -122,17 +131,69 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
             session
                 .unlock_layer1(&extracted.blobs)
                 .map_err(|e| e.to_string())?;
+            let can_filter = can_filter_for_signals(&signal_defs);
             session
-                .open_can(bus, CanFilter::obd2_responses())
+                .open_can(bus, can_filter)
                 .map_err(|e| e.to_string())?;
             let isotp = IsoTpChannel::new(session);
-            let mut source = ObdPollingSource::new(isotp, preset.pids().to_vec(), opts.hz);
+            let mut source = ObdPollingSource::new(isotp, preset.pids().to_vec(), opts.hz)
+                .with_signal_defs(signal_defs);
             let res = record_from_source(&mut source, &opts.output, opts.max_frames);
             let mut session = source.into_inner().into_inner();
             let _ = session.close_can();
             res
         }
     }
+}
+
+fn can_filter_for_signals(signal_defs: &[SignalDefPackEntry]) -> CanFilter {
+    let all_standard_obd = signal_defs
+        .iter()
+        .all(|sig| (0x7E8..=0x7EF).contains(&sig.rx_id));
+    if all_standard_obd {
+        return CanFilter::obd2_responses();
+    }
+
+    // Compute the tightest bitwise covering mask across PCM 0x7E8 and all active signal rx_ids.
+    let mut diff: u32 = 0;
+    let mut max_id: u32 = PCM_PHYSICAL_RX_ID;
+    for sig in signal_defs {
+        diff |= sig.rx_id ^ PCM_PHYSICAL_RX_ID;
+        max_id = max_id.max(sig.rx_id);
+    }
+    let full_mask: u32 = if max_id <= 0x7FF { 0x7FF } else { 0x1FFF_FFFF };
+    let mask = full_mask & !diff;
+    CanFilter {
+        id: PCM_PHYSICAL_RX_ID & mask,
+        mask,
+    }
+}
+
+fn load_pack_signals(
+    pack_path: Option<&Path>,
+    active_bus: &str,
+    domain_filter: Option<&str>,
+) -> Result<Vec<SignalDefPackEntry>, String> {
+    let Some(path) = pack_path else {
+        return Ok(Vec::new());
+    };
+    let raw = fs::read_to_string(path)
+        .map_err(|e| format!("failed to read data pack {}: {e}", path.display()))?;
+    let pack = parse_data_pack_toml(&raw)?;
+    let norm_domain = domain_filter.map(|d| d.trim().to_ascii_lowercase());
+    let filtered = pack
+        .signal_defs
+        .into_iter()
+        .filter(|sig| sig.effective_bus().eq_ignore_ascii_case(active_bus))
+        .filter(|sig| {
+            norm_domain.as_ref().is_none_or(|want| {
+                sig.domain
+                    .as_deref()
+                    .is_some_and(|have| have.eq_ignore_ascii_case(want))
+            })
+        })
+        .collect();
+    Ok(filtered)
 }
 
 fn record_from_source<S: LiveSource>(
@@ -163,5 +224,50 @@ fn load_session_for_replay(path: &Path) -> Result<veda_core::Session, String> {
         parse_tc(&bytes).map_err(|e| e.to_string())
     } else {
         parse_csv(bytes.as_slice()).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use veda_core::data_pack::SignalDefPackEntry;
+    use veda_obd::CanFilter;
+
+    use super::can_filter_for_signals;
+
+    fn dummy_sig(rx_id: u32) -> SignalDefPackEntry {
+        SignalDefPackEntry {
+            id: "s".to_owned(),
+            name: "S".to_owned(),
+            unit: String::new(),
+            tx_id: rx_id.saturating_sub(8),
+            rx_id,
+            service: 0x22,
+            pid: 0x0001,
+            bit_offset: 0,
+            bit_length: 8,
+            signed: false,
+            little_endian: false,
+            scale: 1.0,
+            offset: 0.0,
+            min: None,
+            max: None,
+            bus: None,
+            domain: None,
+            canonical_role: None,
+        }
+    }
+
+    #[test]
+    fn can_filter_stays_tight_for_standard_obd_and_widens_for_oem_ecus() {
+        assert_eq!(can_filter_for_signals(&[]), CanFilter::obd2_responses());
+        assert_eq!(
+            can_filter_for_signals(&[dummy_sig(0x7E8), dummy_sig(0x7E9)]),
+            CanFilter::obd2_responses()
+        );
+
+        let multi = can_filter_for_signals(&[dummy_sig(0x72E), dummy_sig(0x768)]);
+        for rx_id in [0x7E8_u32, 0x72E, 0x768] {
+            assert_eq!(rx_id & multi.mask, multi.id);
+        }
     }
 }

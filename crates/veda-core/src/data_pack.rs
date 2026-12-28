@@ -32,6 +32,8 @@ pub const MAX_PACK_PINOUTS: usize = 2_000;
 pub const MAX_PACK_SMOKE_PROFILES: usize = 64;
 /// Maximum `[[pid_aliases]]` entries permitted in a single Data Pack.
 pub const MAX_PACK_PID_ALIASES: usize = 512;
+/// Maximum `[[signal_defs]]` entries permitted in a single Data Pack.
+pub const MAX_PACK_SIGNAL_DEFS: usize = 2_048;
 
 /// One vehicle specification entry inside a Tier-1 TOML Data Pack.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -275,6 +277,171 @@ pub struct PidAliasPackEntry {
     pub notes: Option<String>,
 }
 
+/// Default linear scale factor (`1.0`) for [`SignalDefPackEntry`].
+const fn default_signal_scale() -> f64 {
+    1.0
+}
+
+/// Maximum valid 29-bit extended CAN arbitration ID (`0x1FFF_FFFF`).
+const MAX_CAN_ID: u32 = 0x1FFF_FFFF;
+
+/// One declarative OBD-II / UDS signal definition (for example imported from `OBDb`)
+/// enabling live polling and bit-level physical unit decoding without custom code.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SignalDefPackEntry {
+    /// Stable unique signal identifier within the pack (e.g. `"ford_boost_actual"`).
+    #[schemars(length(min = 1))]
+    pub id: String,
+    /// Human-readable channel display name (e.g. `"Turbo Boost Pressure"`).
+    #[schemars(length(min = 1))]
+    pub name: String,
+    /// Engineering unit string (e.g. `"kPa"`, `"%"`, `"rpm"`; empty if dimensionless).
+    #[serde(default)]
+    pub unit: String,
+    /// CAN transmit arbitration ID (11-bit `0x7E0` or 29-bit extended `<= 0x1FFF_FFFF`).
+    pub tx_id: u32,
+    /// CAN receive arbitration ID (11-bit `0x7E8` or 29-bit extended `<= 0x1FFF_FFFF`).
+    pub rx_id: u32,
+    /// OBD-II / UDS service byte (`0x01` Mode 01, `0x22` UDS `ReadDataByIdentifier`, `0x21`, etc.).
+    pub service: u8,
+    /// 1-byte PID (`0x00..=0xFF`) or 2-byte UDS DID (`0x0000..=0xFFFF`).
+    pub pid: u16,
+    /// 0-based big-endian bit offset into the response data bytes (after positive-response header).
+    #[serde(default)]
+    pub bit_offset: u16,
+    /// Signal width in bits (`1..=32`).
+    pub bit_length: u8,
+    /// Whether the raw extracted integer is two's-complement signed.
+    #[serde(default)]
+    pub signed: bool,
+    /// Whether multi-byte / bitfield extraction uses Intel little-endian (LSB-first) order.
+    #[serde(default)]
+    pub little_endian: bool,
+    /// Linear multiplier applied to the raw integer (`physical = raw * scale + offset`).
+    #[serde(default = "default_signal_scale")]
+    pub scale: f64,
+    /// Additive offset applied after `scale`.
+    #[serde(default)]
+    pub offset: f64,
+    /// Optional physical minimum clamp/metadata.
+    #[serde(default)]
+    pub min: Option<f64>,
+    /// Optional physical maximum clamp/metadata.
+    #[serde(default)]
+    pub max: Option<f64>,
+    /// Optional target CAN bus slug (`"hs-can"` or `"ms-can"`) for multi-bus routing.
+    #[serde(default)]
+    pub bus: Option<String>,
+    /// Optional diagnostic domain tag (e.g. `"misfire"`, `"fuel_trim"`, `"boost"`, `"cam_timing"`).
+    #[serde(default)]
+    pub domain: Option<String>,
+    /// Optional canonical VEDA analysis role mapped from this OEM signal.
+    #[serde(default)]
+    pub canonical_role: Option<CanonicalChannel>,
+}
+
+impl SignalDefPackEntry {
+    /// Builds the OBD-II / UDS request payload bytes (`[service, pid]` or `[service, hi, lo]`).
+    #[must_use]
+    pub fn build_request_payload(&self) -> Vec<u8> {
+        if self.service == 0x22 || self.pid > 0xFF {
+            let [hi, lo] = self.pid.to_be_bytes();
+            vec![self.service, hi, lo]
+        } else {
+            let pid_lo = self.pid.to_be_bytes()[1];
+            vec![self.service, pid_lo]
+        }
+    }
+
+    /// Builds the expected positive-response header prefix (`service + 0x40` followed by PID/DID).
+    #[must_use]
+    pub fn expected_response_prefix(&self) -> Vec<u8> {
+        let pos_svc = self.service.wrapping_add(0x40);
+        if self.service == 0x22 || self.pid > 0xFF {
+            let [hi, lo] = self.pid.to_be_bytes();
+            vec![pos_svc, hi, lo]
+        } else {
+            let pid_lo = self.pid.to_be_bytes()[1];
+            vec![pos_svc, pid_lo]
+        }
+    }
+
+    /// Returns the effective target CAN bus slug (`"hs-can"` when `bus` is omitted).
+    #[must_use]
+    pub fn effective_bus(&self) -> &str {
+        self.bus.as_deref().unwrap_or("hs-can")
+    }
+
+    /// Decodes a physical engineering value from a full OBD-II / UDS positive response payload.
+    ///
+    /// Returns `None` if the response prefix does not match, if there are insufficient data bytes
+    /// for `bit_offset + bit_length`, or if the resulting floating-point value is non-finite.
+    #[must_use]
+    pub fn decode_response(&self, response: &[u8]) -> Option<f64> {
+        let prefix = self.expected_response_prefix();
+        let data = response.strip_prefix(prefix.as_slice())?;
+        self.decode_data_bytes(data)
+    }
+
+    /// Decodes a physical engineering value from raw response data bytes (after the header prefix).
+    #[must_use]
+    pub fn decode_data_bytes(&self, data: &[u8]) -> Option<f64> {
+        let bit_len = usize::from(self.bit_length);
+        if bit_len == 0 || bit_len > 32 {
+            return None;
+        }
+        let start = usize::from(self.bit_offset);
+        let end = start.checked_add(bit_len)?;
+        if end > data.len().saturating_mul(8) {
+            return None;
+        }
+
+        let mut raw_bits: u64 = 0;
+        if self.little_endian {
+            // Intel LSB-first bit extraction (matches standard little-endian byte order for
+            // byte-aligned 8/16/24/32-bit signals as well as arbitrary bitfields).
+            for i in 0..bit_len {
+                let bit_idx = start + i;
+                let byte = data[bit_idx / 8];
+                let bit = u64::from((byte >> (bit_idx % 8)) & 1);
+                raw_bits |= bit << i;
+            }
+        } else {
+            for bit_idx in start..end {
+                let byte = data[bit_idx / 8];
+                let shift = 7 - (bit_idx % 8);
+                let bit = u64::from((byte >> shift) & 1);
+                raw_bits = (raw_bits << 1) | bit;
+            }
+        }
+
+        #[allow(clippy::cast_precision_loss)]
+        let scalar = if self.signed {
+            let sign_bit = 1_u64 << (bit_len - 1);
+            if (raw_bits & sign_bit) != 0 {
+                // Two's complement sign extension for widths 1..=32.
+                let mask = if bit_len == 64 {
+                    u64::MAX
+                } else {
+                    (1_u64 << bit_len) - 1
+                };
+                let neg = raw_bits | !mask;
+                #[allow(clippy::cast_possible_wrap)]
+                let signed_val = neg as i64;
+                signed_val as f64
+            } else {
+                raw_bits as f64
+            }
+        } else {
+            raw_bits as f64
+        };
+
+        let val = scalar * self.scale + self.offset;
+        val.is_finite().then_some(val)
+    }
+}
+
 /// Provenance summary attached to a locator plan when a Tier-1 Data Pack is active.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActiveDataPackSummary {
@@ -316,6 +483,9 @@ pub struct DataPack {
     /// Optional OEM scanner channel label aliases mapped onto VEDA canonical signal roles.
     #[serde(default)]
     pub pid_aliases: Vec<PidAliasPackEntry>,
+    /// Optional declarative OBD-II / UDS live signal definitions (e.g. imported from `OBDb`).
+    #[serde(default)]
+    pub signal_defs: Vec<SignalDefPackEntry>,
 }
 
 fn is_valid_slug(raw: &str) -> bool {
@@ -471,15 +641,17 @@ impl DataPack {
             && self.pinouts.is_empty()
             && self.smoke_profiles.is_empty()
             && self.pid_aliases.is_empty()
+            && self.signal_defs.is_empty()
         {
             errors.push(
-                "Data Pack must define at least one [[vehicle_specs]], [[oem_dtcs]], [[locations]], [[pinouts]], [[smoke_profiles]], or [[pid_aliases]] entry."
+                "Data Pack must define at least one [[vehicle_specs]], [[oem_dtcs]], [[locations]], [[pinouts]], [[smoke_profiles]], [[pid_aliases]], or [[signal_defs]] entry."
                     .to_owned(),
             );
         }
         self.validate_counts(&mut errors);
         self.validate_specs_and_dtcs(&mut errors);
         self.validate_locator_entries(&mut errors);
+        self.validate_signal_defs(&mut errors);
         if errors.is_empty() {
             Ok(())
         } else {
@@ -516,6 +688,11 @@ impl DataPack {
         if self.pid_aliases.len() > MAX_PACK_PID_ALIASES {
             errors.push(format!(
                 "pid_aliases exceeds maximum of {MAX_PACK_PID_ALIASES} entries."
+            ));
+        }
+        if self.signal_defs.len() > MAX_PACK_SIGNAL_DEFS {
+            errors.push(format!(
+                "signal_defs exceeds maximum of {MAX_PACK_SIGNAL_DEFS} entries."
             ));
         }
         for (idx, alias) in self.pid_aliases.iter().enumerate() {
@@ -629,6 +806,65 @@ impl DataPack {
                 errors.push(format!(
                     "smoke_profiles[{idx}].pressure_psi ({}) must be within 0.1..=25.0 psi.",
                     smoke.pressure_psi
+                ));
+            }
+        }
+    }
+
+    fn validate_signal_defs(&self, errors: &mut Vec<String>) {
+        for (idx, sig) in self.signal_defs.iter().enumerate() {
+            if sig.id.trim().is_empty() {
+                errors.push(format!("signal_defs[{idx}].id must not be empty."));
+            }
+            if sig.name.trim().is_empty() {
+                errors.push(format!("signal_defs[{idx}].name must not be empty."));
+            }
+            if sig.tx_id > MAX_CAN_ID || sig.rx_id > MAX_CAN_ID {
+                errors.push(format!(
+                    "signal_defs[{idx}] tx_id/rx_id must be valid 11-bit or 29-bit CAN IDs (<= 0x1FFF_FFFF)."
+                ));
+            }
+            if sig.service == 0 {
+                errors.push(format!("signal_defs[{idx}].service must be non-zero."));
+            }
+            if !(1..=32).contains(&sig.bit_length) {
+                errors.push(format!(
+                    "signal_defs[{idx}].bit_length ({}) must be within 1..=32.",
+                    sig.bit_length
+                ));
+            }
+            if !sig.scale.is_finite() || sig.scale == 0.0 {
+                errors.push(format!(
+                    "signal_defs[{idx}].scale ({}) must be finite and non-zero.",
+                    sig.scale
+                ));
+            }
+            if !sig.offset.is_finite() {
+                errors.push(format!(
+                    "signal_defs[{idx}].offset ({}) must be finite.",
+                    sig.offset
+                ));
+            }
+            if let (Some(min), Some(max)) = (sig.min, sig.max)
+                && (!min.is_finite() || !max.is_finite() || min > max)
+            {
+                errors.push(format!(
+                    "signal_defs[{idx}] min ({min}) and max ({max}) must be finite with min <= max."
+                ));
+            }
+            if let Some(ref bus) = sig.bus {
+                let norm = bus.trim().to_ascii_lowercase();
+                if norm != "hs-can" && norm != "ms-can" {
+                    errors.push(format!(
+                        "signal_defs[{idx}].bus '{bus}' must be 'hs-can' or 'ms-can'."
+                    ));
+                }
+            }
+            if let Some(ref domain) = sig.domain
+                && !is_valid_slug(domain)
+            {
+                errors.push(format!(
+                    "signal_defs[{idx}].domain '{domain}' must use lowercase ASCII letters, digits, hyphens, or underscores."
                 ));
             }
         }

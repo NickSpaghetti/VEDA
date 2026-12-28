@@ -772,6 +772,146 @@
         }
       ]
     },
+    "SignalDefPackEntry": {
+      "additionalProperties": false,
+      "description": "One declarative OBD-II / UDS signal definition (for example imported from `OBDb`)\nenabling live polling and bit-level physical unit decoding without custom code.",
+      "properties": {
+        "bit_length": {
+          "description": "Signal width in bits (`1..=32`).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bit_offset": {
+          "default": 0,
+          "description": "0-based big-endian bit offset into the response data bytes (after positive-response header).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bus": {
+          "default": null,
+          "description": "Optional target CAN bus slug (`\"hs-can\"` or `\"ms-can\"`) for multi-bus routing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canonical_role": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CanonicalChannel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional canonical VEDA analysis role mapped from this OEM signal."
+        },
+        "domain": {
+          "default": null,
+          "description": "Optional diagnostic domain tag (e.g. `\"misfire\"`, `\"fuel_trim\"`, `\"boost\"`, `\"cam_timing\"`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable unique signal identifier within the pack (e.g. `\"ford_boost_actual\"`).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "little_endian": {
+          "default": false,
+          "description": "Whether multi-byte / bitfield extraction uses Intel little-endian (LSB-first) order.",
+          "type": "boolean"
+        },
+        "max": {
+          "default": null,
+          "description": "Optional physical maximum clamp/metadata.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "min": {
+          "default": null,
+          "description": "Optional physical minimum clamp/metadata.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Human-readable channel display name (e.g. `\"Turbo Boost Pressure\"`).",
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "default": 0.0,
+          "description": "Additive offset applied after `scale`.",
+          "format": "double",
+          "type": "number"
+        },
+        "pid": {
+          "description": "1-byte PID (`0x00..=0xFF`) or 2-byte UDS DID (`0x0000..=0xFFFF`).",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rx_id": {
+          "description": "CAN receive arbitration ID (11-bit `0x7E8` or 29-bit extended `<= 0x1FFF_FFFF`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "scale": {
+          "default": 1.0,
+          "description": "Linear multiplier applied to the raw integer (`physical = raw * scale + offset`).",
+          "format": "double",
+          "type": "number"
+        },
+        "service": {
+          "description": "OBD-II / UDS service byte (`0x01` Mode 01, `0x22` UDS `ReadDataByIdentifier`, `0x21`, etc.).",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signed": {
+          "default": false,
+          "description": "Whether the raw extracted integer is two's-complement signed.",
+          "type": "boolean"
+        },
+        "tx_id": {
+          "description": "CAN transmit arbitration ID (11-bit `0x7E0` or 29-bit extended `<= 0x1FFF_FFFF`).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unit": {
+          "default": "",
+          "description": "Engineering unit string (e.g. `\"kPa\"`, `\"%\"`, `\"rpm\"`; empty if dimensionless).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "tx_id",
+        "rx_id",
+        "service",
+        "pid",
+        "bit_length"
+      ],
+      "type": "object"
+    },
     "SmokeProfilePackEntry": {
       "additionalProperties": false,
       "description": "One engine-specific pressurized smoke-test profile inside a Tier-1 Data Pack.",
@@ -1124,6 +1264,14 @@
       "description": "Optional vehicle-specific connector pinout tables.",
       "items": {
         "$ref": "#/$defs/PinoutPackEntry"
+      },
+      "type": "array"
+    },
+    "signal_defs": {
+      "default": [],
+      "description": "Optional declarative OBD-II / UDS live signal definitions (e.g. imported from `OBDb`).",
+      "items": {
+        "$ref": "#/$defs/SignalDefPackEntry"
       },
       "type": "array"
     },

@@ -185,6 +185,12 @@ enum Commands {
         /// Generic Mode 01 polling preset (`basic`, `fuel-trim`, `powertrain`, `full`).
         #[arg(long, default_value = "basic")]
         preset: String,
+        /// Optional Tier-1 Data Pack `.toml` file supplying additional OEM `[[signal_defs]]`.
+        #[arg(long)]
+        data_pack: Option<PathBuf>,
+        /// Optional diagnostic domain filter for `[[signal_defs]]` (e.g. `boost`, `misfire`, `fuel_trim`).
+        #[arg(long)]
+        domain: Option<String>,
         /// Target polling rate in Hz (`0.2..=20.0`).
         #[arg(long, default_value_t = 2.0)]
         hz: f64,
@@ -277,6 +283,8 @@ fn main() -> ExitCode {
             diagnoselog,
             bus,
             preset,
+            data_pack,
+            domain,
             hz,
             max_frames,
             speed,
@@ -287,6 +295,8 @@ fn main() -> ExitCode {
             diagnoselog,
             bus,
             preset,
+            data_pack,
+            domain,
             hz,
             max_frames,
             speed,

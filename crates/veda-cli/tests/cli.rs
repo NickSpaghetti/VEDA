@@ -422,3 +422,81 @@ fn cli_live_replay_records_crash_safe_csv_and_analyzes_cleanly()
     let _ = fs::remove_file(&out_csv);
     Ok(())
 }
+
+#[test]
+fn cli_plugin_import_obdb_generates_verified_data_pack() -> Result<(), Box<dyn std::error::Error>> {
+    let tmp_dir = std::env::temp_dir().join(format!("veda-obdb-test-{}", std::process::id()));
+    fs::create_dir_all(&tmp_dir)?;
+    let in_json = tmp_dir.join("default.json");
+    let out_toml = tmp_dir.join("sample-obdb.toml");
+
+    fs::write(
+        &in_json,
+        r#"{
+          "commands": [
+            {
+              "hdr": "7E0",
+              "rax": "7E8",
+              "cmd": { "22": "115E" },
+              "signals": [
+                {
+                  "id": "TURBO_BOOST_ACT",
+                  "path": "Engine",
+                  "name": "Turbo Boost Actual",
+                  "fmt": { "bix": 0, "len": 16, "mul": 0.01, "add": -100, "unit": "kpa" }
+                }
+              ]
+            },
+            {
+              "hdr": "726",
+              "bus": "ms-can",
+              "cmd": { "22": "DD01" },
+              "signals": [
+                {
+                  "id": "BCM_VOLT",
+                  "path": "Body",
+                  "name": "Battery Voltage",
+                  "fmt": { "bix": 0, "len": 8, "mul": 0.1, "unit": "volts" }
+                }
+              ]
+            }
+          ]
+        }"#,
+    )?;
+
+    let import_out = Command::new(veda_bin())
+        .args([
+            "plugin",
+            "import-obdb",
+            in_json.to_str().unwrap_or(""),
+            "--id",
+            "sample-obdb",
+            "--output",
+            out_toml.to_str().unwrap_or(""),
+        ])
+        .output()?;
+    assert!(
+        import_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&import_out.stderr)
+    );
+    let import_doc: serde_json::Value = serde_json::from_slice(&import_out.stdout)?;
+    assert_eq!(import_doc["plugin_id"], "sample-obdb");
+    assert_eq!(import_doc["signals_imported"], 2);
+    assert_eq!(import_doc["signals_skipped"], 0);
+
+    let verify_out = Command::new(veda_bin())
+        .args(["plugin", "verify", out_toml.to_str().unwrap_or("")])
+        .output()?;
+    assert!(
+        verify_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verify_out.stderr)
+    );
+    let verify_doc: serde_json::Value = serde_json::from_slice(&verify_out.stdout)?;
+    assert_eq!(verify_doc["valid"], true);
+    assert_eq!(verify_doc["signal_def_count"], 2);
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    Ok(())
+}

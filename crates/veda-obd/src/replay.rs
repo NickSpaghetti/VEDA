@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use veda_core::Session;
+use veda_core::data_pack::SignalDefPackEntry;
 
 use crate::error::ObdError;
 use crate::obd::{Mode01Pid, PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, query_mode01_pid};
@@ -238,11 +239,13 @@ impl LiveSource for ReplaySource {
 /// Maximum consecutive all-empty polling frames before [`ObdPollingSource`] fails cleanly.
 const MAX_CONSECUTIVE_EMPTY_FRAMES: usize = 5;
 
-/// Polls a generic set of Mode 01 PIDs over any [`ObdTransport`] (`KingPro`, `ELM327`, `STN`).
+/// Polls a generic set of Mode 01 PIDs and optional Data Pack [`SignalDefPackEntry`] definitions
+/// over any [`ObdTransport`] (`KingPro`, `ELM327`, `STN`).
 #[derive(Debug)]
 pub struct ObdPollingSource<T: ObdTransport> {
     transport: T,
     pids: Vec<Mode01Pid>,
+    signal_defs: Vec<SignalDefPackEntry>,
     channels: Vec<LiveChannelSpec>,
     tx_id: u32,
     rx_id: u32,
@@ -270,6 +273,7 @@ impl<T: ObdTransport> ObdPollingSource<T> {
         Self {
             transport,
             pids,
+            signal_defs: Vec::new(),
             channels,
             tx_id: PCM_PHYSICAL_TX_ID,
             rx_id: PCM_PHYSICAL_RX_ID,
@@ -279,6 +283,22 @@ impl<T: ObdTransport> ObdPollingSource<T> {
             last_frame_at: None,
             consecutive_empty_frames: 0,
         }
+    }
+
+    /// Appends declarative OEM OBD-II / UDS [`SignalDefPackEntry`] channels (for example imported
+    /// from an `OBDb` Data Pack) to be polled alongside the Mode 01 preset.
+    #[must_use]
+    pub fn with_signal_defs(mut self, signal_defs: Vec<SignalDefPackEntry>) -> Self {
+        for sig in &signal_defs {
+            if !self.channels.iter().any(|ch| ch.name == sig.name) {
+                self.channels.push(LiveChannelSpec {
+                    name: sig.name.clone(),
+                    unit: sig.unit.clone(),
+                });
+            }
+        }
+        self.signal_defs = signal_defs;
+        self
     }
 
     /// Consumes the polling source and returns the underlying transport.
@@ -324,6 +344,42 @@ impl<T: ObdTransport> LiveSource for ObdPollingSource<T> {
                 Ok(_) | Err(_) => {
                     // Non-finite value, per-PID timeout, or unsupported PID response: skip channel.
                 }
+            }
+        }
+
+        // Deduplicate identical (tx_id, rx_id, service, pid) requests within the same frame so
+        // multi-signal UDS 0x22 DIDs only incur a single CAN round-trip.
+        let mut did_cache: BTreeMap<(u32, u32, u8, u16), Option<Vec<u8>>> = BTreeMap::new();
+        for sig in &self.signal_defs {
+            let key = (sig.tx_id, sig.rx_id, sig.service, sig.pid);
+            let cached = if let Some(entry) = did_cache.get(&key) {
+                entry.as_deref()
+            } else {
+                let req = sig.build_request_payload();
+                match self
+                    .transport
+                    .request_payload(sig.tx_id, sig.rx_id, &req, self.pid_timeout)
+                {
+                    Ok(resp) => {
+                        did_cache.insert(key, Some(resp));
+                        did_cache.get(&key).and_then(Option::as_deref)
+                    }
+                    Err(
+                        err @ (ObdError::Io(_)
+                        | ObdError::Locked
+                        | ObdError::PinMuxRequired
+                        | ObdError::Nack { .. }),
+                    ) => return Err(err),
+                    Err(_) => {
+                        did_cache.insert(key, None);
+                        None
+                    }
+                }
+            };
+            if let Some(resp) = cached
+                && let Some(val) = sig.decode_response(resp)
+            {
+                values.insert(sig.name.clone(), val);
             }
         }
 
@@ -418,5 +474,80 @@ mod tests {
             assert!(first.is_some());
             assert_eq!(first.as_ref().map(|f| f.timestamp_ms), Some(0));
         }
+    }
+
+    struct CountingUdsTransport {
+        calls: usize,
+    }
+
+    impl ObdTransport for CountingUdsTransport {
+        fn request_payload(
+            &mut self,
+            tx_id: u32,
+            rx_id: u32,
+            payload: &[u8],
+            _timeout: Duration,
+        ) -> Result<Vec<u8>, ObdError> {
+            self.calls = self.calls.saturating_add(1);
+            assert_eq!(tx_id, 0x7E0);
+            assert_eq!(rx_id, 0x7E8);
+            assert_eq!(payload, &[0x22, 0x11, 0x5E]);
+            // Positive UDS response: 62 11 5E + 25000 (0x61A8) + -32 (0xFFE0)
+            Ok(vec![0x62, 0x11, 0x5E, 0x61, 0xA8, 0xFF, 0xE0])
+        }
+    }
+
+    #[test]
+    fn polling_source_deduplicates_shared_uds_did_and_decodes_both_signals() {
+        let sig_a = veda_core::data_pack::SignalDefPackEntry {
+            id: "boost".to_owned(),
+            name: "Turbo Boost".to_owned(),
+            unit: "kPa".to_owned(),
+            tx_id: 0x7E0,
+            rx_id: 0x7E8,
+            service: 0x22,
+            pid: 0x115E,
+            bit_offset: 0,
+            bit_length: 16,
+            signed: false,
+            little_endian: false,
+            scale: 0.01,
+            offset: -100.0,
+            min: None,
+            max: None,
+            bus: Some("hs-can".to_owned()),
+            domain: Some("boost".to_owned()),
+            canonical_role: None,
+        };
+        let sig_b = veda_core::data_pack::SignalDefPackEntry {
+            id: "cam_err".to_owned(),
+            name: "Cam Error".to_owned(),
+            unit: "deg".to_owned(),
+            tx_id: 0x7E0,
+            rx_id: 0x7E8,
+            service: 0x22,
+            pid: 0x115E,
+            bit_offset: 16,
+            bit_length: 16,
+            signed: true,
+            little_endian: false,
+            scale: 0.0625,
+            offset: 0.0,
+            min: None,
+            max: None,
+            bus: Some("hs-can".to_owned()),
+            domain: Some("cam_timing".to_owned()),
+            canonical_role: None,
+        };
+
+        let mut src = ObdPollingSource::new(CountingUdsTransport { calls: 0 }, Vec::new(), 20.0)
+            .with_signal_defs(vec![sig_a, sig_b]);
+        let frame = src.next_frame().ok().flatten();
+        assert!(frame.is_some());
+        if let Some(f) = frame {
+            assert!((f.values["Turbo Boost"] - 150.0).abs() < 1e-6);
+            assert!((f.values["Cam Error"] - (-2.0)).abs() < 1e-6);
+        }
+        assert_eq!(src.into_inner().calls, 1);
     }
 }
