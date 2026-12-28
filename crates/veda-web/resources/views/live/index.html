@@ -1,0 +1,385 @@
+{% extends "veda::layout" %}
+
+{% block head %}
+<link rel="stylesheet" href="/assets/uplot.min.css">
+<script src="/assets/uplot.min.js" defer></script>
+<style>
+  .live-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
+  .live-card { background: var(--surface-2, #161b22); border: 1px solid var(--border, #262c36); border-radius: 6px; padding: 14px 16px; }
+  .live-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .live-field label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted, #8b949e); }
+  .live-field input, .live-field select { background: var(--surface-1, #0d1117); color: var(--fg, #e6edf3); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 6px 8px; font-size: 13px; }
+  .live-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .live-btn { flex: 1; padding: 8px 12px; border-radius: 4px; border: 1px solid var(--border, #262c36); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .live-btn-start { background: #0ea5e9; color: #06131c; border-color: #38bdf8; }
+  .live-btn-stop { background: #dc2626; color: #fff; border-color: #ef4444; }
+  .live-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .live-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+  .live-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .live-badge-idle { background: rgba(139,148,158,0.16); color: #8b949e; }
+  .live-badge-running { background: rgba(14,165,233,0.18); color: #38bdf8; }
+  .live-kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .live-kpi { background: var(--surface-1, #0d1117); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 8px 10px; }
+  .live-kpi-name { font-size: 11px; color: var(--muted, #8b949e); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live-kpi-val { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .live-kpi-unit { font-size: 11px; font-weight: 400; color: var(--muted, #8b949e); margin-left: 3px; }
+  .live-chart-wrap { width: 100%; min-height: 300px; background: var(--surface-1, #0d1117); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 8px; }
+  .live-alert { margin-top: 10px; padding: 8px 10px; border-radius: 4px; font-size: 12px; display: none; }
+  .live-alert-err { background: rgba(220,38,38,0.15); border: 1px solid #ef4444; color: #fca5a5; }
+  .live-alert-ok { background: rgba(16,185,129,0.15); border: 1px solid #10b981; color: #6ee7b7; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section
+  id="veda-live-root"
+  data-events-url="{{ routes.events }}"
+  data-start-url="{{ routes.start }}"
+  data-stop-url="{{ routes.stop }}"
+  data-status-url="{{ routes.status }}"
+  style="max-width: 1280px; margin: 0 auto;"
+>
+  <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:14px;">
+    <div>
+      <h1 style="margin:0; font-size:20px;">Live Telemetry</h1>
+      <p style="margin:4px 0 0; font-size:13px; color:var(--muted, #8b949e);">
+        Stream live OBD-II and UDS channels over KingPro, ELM327/STN, or Replay. Recordings flush frame by frame and save directly into the Session Library on stop.
+      </p>
+    </div>
+  </div>
+
+  <div class="live-grid">
+    <div class="live-card">
+      <div class="live-field">
+        <label for="live-adapter">Adapter</label>
+        <select id="live-adapter">
+          <option value="replay">Replay existing session</option>
+          <option value="elm327">ELM327 / STN (Wi-Fi TCP, BT, Serial)</option>
+          <option value="kingpro">KingPro / EasyDiag 4 VCI</option>
+        </select>
+      </div>
+
+      <div class="live-field" id="live-replay-wrap">
+        <label for="live-replay-session">Session to replay</label>
+        <select id="live-replay-session">
+          {% for s in sessions %}
+          <option value="{{ s.public_id }}">{{ s.title }} ({{ s.frame_count }} frames)</option>
+          {% else %}
+          <option value="">No sessions uploaded yet</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="live-field" id="live-target-wrap" style="display:none;">
+        <label for="live-target">Target (MAC, host:port, or serial path)</label>
+        <input id="live-target" type="text" value="{{ saved_kingpro_bt }}" placeholder="192.168.0.10:35000 or AA:BB:CC:DD:EE:FF">
+      </div>
+
+      <div class="live-field" id="live-bus-wrap" style="display:none;">
+        <label for="live-bus">CAN bus</label>
+        <select id="live-bus">
+          <option value="hs-can">HS-CAN (500 kbps, pins 6/14)</option>
+          <option value="ms-can">MS-CAN (125 kbps, pins 3/11)</option>
+        </select>
+      </div>
+
+      <div class="live-field" id="live-preset-wrap" style="display:none;">
+        <label for="live-preset">Mode 01 preset</label>
+        <select id="live-preset">
+          <option value="basic">Basic vitals</option>
+          <option value="fuel-trim">Fuel trims</option>
+          <option value="powertrain">Powertrain</option>
+          <option value="full">Full generic Mode 01</option>
+        </select>
+      </div>
+
+      <div class="live-field" id="live-pack-wrap" style="display:none;">
+        <label for="live-pack">Optional OEM Data Pack ([[signal_defs]])</label>
+        <select id="live-pack">
+          <option value="">None (generic Mode 01 only)</option>
+          {% for p in signal_packs %}
+          <option value="{{ p.id }}">{{ p.name }} ({{ p.signal_count }} signals)</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="live-field" id="live-hz-wrap" style="display:none;">
+        <label for="live-hz">Polling rate (Hz)</label>
+        <input id="live-hz" type="number" min="0.2" max="20" step="0.5" value="2.0">
+      </div>
+
+      <div class="live-field" id="live-speed-wrap">
+        <label for="live-speed">Replay speed (1.0 = real-time, 0 = instant)</label>
+        <input id="live-speed" type="number" min="0" max="50" step="0.5" value="2.0">
+      </div>
+
+      <div class="live-actions">
+        <button id="live-btn-start" type="button" class="live-btn live-btn-start">Start Capture</button>
+        <button id="live-btn-stop" type="button" class="live-btn live-btn-stop" disabled>Stop &amp; Save</button>
+      </div>
+
+      <div id="live-error" class="live-alert live-alert-err"></div>
+      <div id="live-saved" class="live-alert live-alert-ok"></div>
+    </div>
+
+    <div class="live-card">
+      <div class="live-status-bar">
+        <span id="live-badge" class="live-badge live-badge-idle">Idle</span>
+        <span class="mono" style="font-size:12px; color:var(--muted, #8b949e);">
+          Frames recorded: <strong id="live-frames" style="color:var(--fg, #e6edf3);">0</strong>
+        </span>
+      </div>
+
+      <div id="live-kpis" class="live-kpi-grid"></div>
+      <div id="live-chart" class="live-chart-wrap">
+        <div id="live-chart-empty" style="color:var(--muted,#8b949e); font-size:13px; padding:120px 0; text-align:center;">
+          Start a capture or replay to stream live channels.
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+window.addEventListener("DOMContentLoaded", function () {
+  const MAX_POINTS = 300;
+  const COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#f472b6", "#a78bfa", "#fb7185"];
+  const rootEl = document.getElementById("veda-live-root");
+  const ROUTES = {
+    events: rootEl.dataset.eventsUrl,
+    start: rootEl.dataset.startUrl,
+    stop: rootEl.dataset.stopUrl,
+    status: rootEl.dataset.statusUrl
+  };
+
+  function getXsrfToken() {
+    const cookies = document.cookie ? document.cookie.split("; ") : [];
+    for (let i = 0; i < cookies.length; i++) {
+      const idx = cookies[i].indexOf("=");
+      if (idx > 0 && cookies[i].slice(0, idx) === "XSRF-TOKEN") {
+        return decodeURIComponent(cookies[i].slice(idx + 1));
+      }
+    }
+    return "";
+  }
+
+  const adapterSel = document.getElementById("live-adapter");
+  const replayWrap = document.getElementById("live-replay-wrap");
+  const targetWrap = document.getElementById("live-target-wrap");
+  const busWrap = document.getElementById("live-bus-wrap");
+  const presetWrap = document.getElementById("live-preset-wrap");
+  const packWrap = document.getElementById("live-pack-wrap");
+  const hzWrap = document.getElementById("live-hz-wrap");
+  const speedWrap = document.getElementById("live-speed-wrap");
+  const btnStart = document.getElementById("live-btn-start");
+  const btnStop = document.getElementById("live-btn-stop");
+  const badge = document.getElementById("live-badge");
+  const framesEl = document.getElementById("live-frames");
+  const kpisEl = document.getElementById("live-kpis");
+  const chartEl = document.getElementById("live-chart");
+  const errEl = document.getElementById("live-error");
+  const savedEl = document.getElementById("live-saved");
+
+  let channels = [];
+  let chart = null;
+  let data = [[]];
+  let kpiNodes = {};
+
+  function syncFormVisibility() {
+    const isReplay = adapterSel.value === "replay";
+    replayWrap.style.display = isReplay ? "" : "none";
+    speedWrap.style.display = isReplay ? "" : "none";
+    targetWrap.style.display = isReplay ? "none" : "";
+    busWrap.style.display = isReplay ? "none" : "";
+    presetWrap.style.display = isReplay ? "none" : "";
+    packWrap.style.display = isReplay ? "none" : "";
+    hzWrap.style.display = isReplay ? "none" : "";
+  }
+  adapterSel.addEventListener("change", syncFormVisibility);
+  syncFormVisibility();
+
+  function setRunning(running) {
+    btnStart.disabled = running;
+    btnStop.disabled = !running;
+    badge.textContent = running ? "Streaming" : "Idle";
+    badge.className = "live-badge " + (running ? "live-badge-running" : "live-badge-idle");
+  }
+
+  function showError(msg) {
+    errEl.textContent = msg;
+    errEl.style.display = msg ? "block" : "none";
+  }
+
+  function showSaved(url, count) {
+    if (!url) { savedEl.style.display = "none"; return; }
+    savedEl.innerHTML = "";
+    const text = document.createTextNode("Saved " + count + " frames. ");
+    const a = document.createElement("a");
+    a.href = url;
+    a.textContent = "Open in Session Workbench";
+    a.style.color = "#6ee7b7";
+    a.style.textDecoration = "underline";
+    savedEl.appendChild(text);
+    savedEl.appendChild(a);
+    savedEl.style.display = "block";
+  }
+
+  function resetChannels(specs) {
+    channels = specs.slice(0, 6);
+    kpisEl.innerHTML = "";
+    kpiNodes = {};
+    data = [[]];
+    for (let i = 0; i < channels.length; i++) {
+      data.push([]);
+      const card = document.createElement("div");
+      card.className = "live-kpi";
+      const nm = document.createElement("div");
+      nm.className = "live-kpi-name";
+      nm.textContent = channels[i].name;
+      const val = document.createElement("div");
+      val.className = "live-kpi-val";
+      val.style.color = COLORS[i % COLORS.length];
+      val.textContent = "--";
+      const unit = document.createElement("span");
+      unit.className = "live-kpi-unit";
+      unit.textContent = channels[i].unit || "";
+      card.appendChild(nm);
+      const row = document.createElement("div");
+      row.appendChild(val);
+      row.appendChild(unit);
+      card.appendChild(row);
+      kpisEl.appendChild(card);
+      kpiNodes[channels[i].name] = val;
+    }
+
+    if (chart) { chart.destroy(); chart = null; }
+    chartEl.innerHTML = "";
+    if (typeof uPlot !== "undefined" && channels.length > 0) {
+      const series = [{ label: "Time (s)" }];
+      for (let i = 0; i < channels.length; i++) {
+        series.push({
+          label: channels[i].name,
+          stroke: COLORS[i % COLORS.length],
+          width: 2
+        });
+      }
+      const width = Math.max(320, chartEl.clientWidth - 16);
+      chart = new uPlot({
+        width: width,
+        height: 300,
+        series: series,
+        scales: { x: { time: false } },
+        axes: [
+          { stroke: "#8b949e", grid: { stroke: "rgba(139,148,158,0.12)" } },
+          { stroke: "#8b949e", grid: { stroke: "rgba(139,148,158,0.12)" } }
+        ]
+      }, data, chartEl);
+    }
+  }
+
+  function pushFrame(ev) {
+    framesEl.textContent = String(ev.frames_written || 0);
+    const tSec = (ev.timestamp_ms || 0) / 1000.0;
+    data[0].push(tSec);
+    for (let i = 0; i < channels.length; i++) {
+      const name = channels[i].name;
+      const v = Object.prototype.hasOwnProperty.call(ev.values, name) ? ev.values[name] : null;
+      data[i + 1].push(v);
+      if (v !== null && kpiNodes[name]) {
+        kpiNodes[name].textContent = Number(v).toFixed(2);
+      }
+    }
+    if (data[0].length > MAX_POINTS) {
+      for (let s = 0; s < data.length; s++) data[s].shift();
+    }
+    if (chart) chart.setData(data);
+  }
+
+  const sse = new EventSource(ROUTES.events);
+  sse.addEventListener("channels", function (e) {
+    const payload = JSON.parse(e.data);
+    setRunning(true);
+    showError("");
+    resetChannels(payload.channels || []);
+  });
+  sse.addEventListener("frame", function (e) {
+    pushFrame(JSON.parse(e.data));
+  });
+  sse.addEventListener("stopped", function (e) {
+    const payload = JSON.parse(e.data);
+    setRunning(false);
+    framesEl.textContent = String(payload.frames_written || 0);
+    if (payload.session_url) {
+      showSaved(payload.session_url, payload.frames_written || 0);
+    } else if ((payload.frames_written || 0) > 0) {
+      fetch(ROUTES.status).then(function (r) { return r.json(); }).then(function (st) {
+        if (st.last_session_url) showSaved(st.last_session_url, st.frames_written || 0);
+      }).catch(function () {});
+    }
+  });
+  sse.addEventListener("error", function (e) {
+    if (e.data) {
+      const payload = JSON.parse(e.data);
+      showError(payload.message || "Live stream error");
+      setRunning(false);
+    }
+  });
+
+  btnStart.addEventListener("click", async function () {
+    showError("");
+    showSaved(null, 0);
+    const adapter = adapterSel.value;
+    const target = adapter === "replay"
+      ? document.getElementById("live-replay-session").value
+      : document.getElementById("live-target").value;
+    const body = {
+      adapter: adapter,
+      target: target,
+      bus: document.getElementById("live-bus").value,
+      preset: document.getElementById("live-preset").value,
+      data_pack_id: document.getElementById("live-pack").value || null,
+      hz: parseFloat(document.getElementById("live-hz").value) || 2.0,
+      speed: parseFloat(document.getElementById("live-speed").value)
+    };
+    if (Number.isNaN(body.speed)) body.speed = 1.0;
+
+    const res = await fetch(ROUTES.start, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-XSRF-TOKEN": getXsrfToken()
+      },
+      body: JSON.stringify(body)
+    });
+    const doc = await res.json().catch(function () { return {}; });
+    if (!res.ok) {
+      showError(doc.error || "Failed to start capture");
+      setRunning(false);
+      return;
+    }
+    setRunning(true);
+  });
+
+  btnStop.addEventListener("click", async function () {
+    const res = await fetch(ROUTES.stop, {
+      method: "POST",
+      headers: {
+        "X-XSRF-TOKEN": getXsrfToken()
+      }
+    });
+    const doc = await res.json().catch(function () { return {}; });
+    setRunning(false);
+    if (doc.session_url) showSaved(doc.session_url, doc.frames_written || 0);
+  });
+
+  fetch(ROUTES.status).then(function (r) { return r.json(); }).then(function (st) {
+    setRunning(Boolean(st.running));
+    framesEl.textContent = String(st.frames_written || 0);
+    if (st.running && st.channels && st.channels.length > 0) resetChannels(st.channels);
+    if (st.last_error) showError(st.last_error);
+    if (st.last_session_url) showSaved(st.last_session_url, st.frames_written || 0);
+  }).catch(function () {});
+});
+</script>
+{% endblock %}

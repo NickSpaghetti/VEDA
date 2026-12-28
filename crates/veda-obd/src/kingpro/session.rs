@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::ObdError;
 use crate::kingpro::diagnoselog::UnlockBlobs;
 use crate::kingpro::frame::{FrameDirection, KingProFrame};
+use crate::kingpro::rfcomm::open_kingpro_stream;
 use crate::transport::{ByteStream, CanBus, CanFilter, CanFrame, CanTransport};
 
 /// Known-compatible baseline firmware tuple verified against eDiag v1.4.3.
@@ -120,6 +121,28 @@ pub struct KingProSession<S: ByteStream> {
     cmd_timeout: Duration,
     unlocked: bool,
     pin_mux_ready: bool,
+}
+
+impl KingProSession<Box<dyn ByteStream + Send>> {
+    /// Connects to a `KingPro` / `EasyDiag` 4 VCI over Bluetooth RFCOMM or serial, performs
+    /// Layer 1 unlock (`21 18 02` + `21 17 00`), and opens `bus` with `filter`.
+    ///
+    /// # Errors
+    /// Returns [`ObdError`] if opening the stream, Layer 1 unlock, or CAN channel open fails.
+    pub fn connect_and_open_can(
+        target: &str,
+        blobs: &UnlockBlobs,
+        bus: CanBus,
+        filter: CanFilter,
+        connect_timeout: Duration,
+        cmd_timeout: Duration,
+    ) -> Result<Self, ObdError> {
+        let stream = open_kingpro_stream(target, connect_timeout)?;
+        let mut session = Self::new(stream).with_timeout(cmd_timeout);
+        session.unlock_layer1(blobs)?;
+        session.open_can(bus, filter)?;
+        Ok(session)
+    }
 }
 
 impl<S: ByteStream> KingProSession<S> {

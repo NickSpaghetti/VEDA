@@ -609,6 +609,34 @@ pub(crate) async fn ingest_raw_tc_session(
     Ok(Ok(created.id))
 }
 
+/// Ingests an in-memory OBD-II `.CSV` recording (such as a completed live capture)
+/// and returns its prefixed `NanoID`.
+///
+/// # Errors
+///
+/// Returns a [`laravel::Error`] if database writes or blob storage fail.
+pub(crate) async fn ingest_raw_csv_session(
+    filename: &str,
+    title: &str,
+    raw_bytes: &[u8],
+) -> laravel::Result<Result<String, String>> {
+    let clean_name = sanitize_filename(filename);
+    let session = match parse_csv(raw_bytes) {
+        Ok(s) => s,
+        Err(err) => return Ok(Err(format!("Could not parse .CSV recording: {err}"))),
+    };
+    let created = ingest_parsed_session(
+        clean_name,
+        title.to_owned(),
+        None,
+        raw_bytes,
+        SourceFormat::Csv,
+        &session,
+    )
+    .await?;
+    Ok(Ok(created.id))
+}
+
 async fn ingest_parsed_session(
     filename: String,
     title: String,

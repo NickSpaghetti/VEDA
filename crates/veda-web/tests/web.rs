@@ -1658,6 +1658,76 @@ fn build_synthetic_diagnoselog() -> String {
     )
 }
 
+#[laravel::test(app = test_app)]
+async fn live_dashboard_replay_start_status_and_stop_saves_session(
+    app: Application,
+) -> laravel::Result<()> {
+    // Upload a fixture session so /live can replay it deterministically without hardware.
+    let tc_bytes = fs::read(fixtures_dir().join("sample_lsx9.tc"))?;
+    let uploaded = app
+        .post(api_v1::SESSIONS)
+        .attach(
+            "recording",
+            Attachment::from_data(tc_bytes, "sample_lsx9.tc"),
+        )
+        .await;
+    uploaded.assert_status(201);
+    let upload_doc: serde_json::Value = serde_json::from_str(&uploaded.text())?;
+    let src_id = upload_doc["id"].as_str().unwrap_or("").to_owned();
+    assert_eq!(src_id.len(), public_id::LENGTH);
+
+    app.get(web::LIVE)
+        .await
+        .assert_ok()
+        .assert_see("Live Telemetry")
+        .assert_see("/live/events")
+        .assert_see("X-XSRF-TOKEN")
+        .assert_see("DOMContentLoaded")
+        .assert_see(&src_id);
+
+    let start_resp = app
+        .post(web::LIVE_START)
+        .json(serde_json::json!({
+            "adapter": "replay",
+            "target": src_id,
+            "speed": 0.0,
+            "max_frames": 3
+        }))
+        .await;
+    start_resp.assert_ok().assert_see("\"started\"");
+
+    // Poll GET /live/status until the instant replay worker finishes naturally (flake-free in CI).
+    let mut status_doc = serde_json::Value::Null;
+    for _ in 0..40 {
+        let status_resp = app.get(web::LIVE_STATUS).await;
+        status_resp.assert_ok();
+        status_doc = serde_json::from_str(&status_resp.text())?;
+        if status_doc["running"] == false {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert_eq!(status_doc["running"], false);
+    assert_eq!(status_doc["frames_written"], 3);
+    let saved_id = status_doc["last_session_id"].as_str().unwrap_or("");
+    assert_eq!(saved_id.len(), public_id::LENGTH);
+
+    // Calling POST /live/stop afterwards remains idempotent and returns the same saved session.
+    let stop_resp = app.post(web::LIVE_STOP).await;
+    stop_resp.assert_ok();
+    let stop_doc: serde_json::Value = serde_json::from_str(&stop_resp.text())?;
+    assert_eq!(stop_doc["status"], "stopped");
+    assert_eq!(stop_doc["frames_written"], 3);
+    assert_eq!(stop_doc["session_id"].as_str(), Some(saved_id));
+
+    app.get(web::session_url(saved_id))
+        .await
+        .assert_ok()
+        .assert_see("Live Capture (replay)");
+
+    Ok(())
+}
+
 fn extract_hidden_state(html: &str) -> String {
     let marker = "name=\"__state\" value=\"";
     let Some(start) = html.find(marker).map(|i| i + marker.len()) else {

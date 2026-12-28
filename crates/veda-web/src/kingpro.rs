@@ -29,8 +29,9 @@ use crate::secrets::encrypt_secret;
 /// Canonical plugin identifier for the Tier-2 WASM `KingPro` 5-step setup wizard.
 pub const KINGPRO_PLUGIN_ID: &str = "kingpro-setup-wizard";
 
-const SECRET_KEY_AUTH_TOKEN: &str = "auth_token_hex";
-const SECRET_KEY_SW_LOAD: &str = "sw_load_hex";
+pub(crate) const SECRET_KEY_AUTH_TOKEN: &str = "auth_token_hex";
+pub(crate) const SECRET_KEY_SW_LOAD: &str = "sw_load_hex";
+pub(crate) const CONFIG_KEY_BT_ADDRESS: &str = "bt_address";
 
 /// Maximum single line length buffered while streaming a `DiagnoseLog` upload (64 KiB).
 const MAX_LINE_BUFFER_BYTES: usize = 64 * 1024;

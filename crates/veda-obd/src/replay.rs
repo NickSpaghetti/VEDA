@@ -2,16 +2,53 @@
 //! [`ObdPollingSource`] for live [`ObdTransport`] adapters.
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use veda_core::Session;
 use veda_core::data_pack::SignalDefPackEntry;
+use veda_core::{Session, parse_csv, parse_tc};
 
 use crate::error::ObdError;
 use crate::obd::{Mode01Pid, PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, query_mode01_pid};
 use crate::transport::ObdTransport;
+
+/// Supported live capture adapter backends shared across CLI, TUI, and Web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LiveAdapterKind {
+    /// Deterministic replay of an existing `.TC`, `.CSV`, or stored session.
+    Replay,
+    /// Universal ELM327 / `STN21xx` / STN2255 adapter over TCP, Bluetooth, or serial.
+    Elm327,
+    /// Direct `KingBolen` `KingPro` / Launch `EasyDiag` 4 raw-CAN VCI adapter.
+    Kingpro,
+}
+
+impl LiveAdapterKind {
+    /// Parses a case-insensitive adapter slug (`replay`, `elm327`, `kingpro`).
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug.trim().to_ascii_lowercase().as_str() {
+            "replay" => Some(Self::Replay),
+            "elm327" => Some(Self::Elm327),
+            "kingpro" => Some(Self::Kingpro),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase slug for CLI flags, status payloads, and filenames.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Replay => "replay",
+            Self::Elm327 => "elm327",
+            Self::Kingpro => "kingpro",
+        }
+    }
+}
 
 /// Generic, vehicle-agnostic Mode 01 polling presets for `veda live`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +73,17 @@ impl LivePreset {
             "powertrain" => Some(Self::Powertrain),
             "full" => Some(Self::Full),
             _ => None,
+        }
+    }
+
+    /// Canonical lowercase slug for CLI flags and JSON APIs.
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::Basic => "basic",
+            Self::FuelTrim => "fuel-trim",
+            Self::Powertrain => "powertrain",
+            Self::Full => "full",
         }
     }
 
@@ -157,6 +205,24 @@ pub struct ReplaySource {
 }
 
 impl ReplaySource {
+    /// Loads a local `.TC` or `.CSV` recording from `path` and wraps it in a [`ReplaySource`].
+    ///
+    /// # Errors
+    /// Returns [`ObdError::Io`] if reading the file fails, or [`ObdError::Protocol`] if parsing fails.
+    pub fn from_file(path: &Path, speed_multiplier: f64) -> Result<Self, ObdError> {
+        let bytes = fs::read(path)?;
+        let is_tc = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("tc"));
+        let session = if is_tc {
+            parse_tc(&bytes).map_err(|e| ObdError::Protocol(e.to_string()))?
+        } else {
+            parse_csv(bytes.as_slice()).map_err(|e| ObdError::Protocol(e.to_string()))?
+        };
+        Ok(Self::from_session(&session, speed_multiplier))
+    }
+
     /// Creates a replay source from `session`.
     ///
     /// - `speed_multiplier = 1.0` replays at real-time intervals.

@@ -9,6 +9,7 @@
 pub mod app;
 pub mod keymap;
 pub mod launcher;
+pub mod live;
 pub mod locator;
 pub mod palette;
 pub mod render;
@@ -26,6 +27,8 @@ pub use launcher::{
     LauncherEntry, PathSuggestion, apply_bash_tab, common_prefix, expand_tilde,
     list_launcher_entries, suggest_paths,
 };
+#[doc(inline)]
+pub use live::{TuiLiveConfig, capture_source_to_session, run_tui_live_capture};
 #[doc(inline)]
 pub use locator::{
     SchematicCanvas, circuit_tab_options, component_kind_color, fault_severity_color,

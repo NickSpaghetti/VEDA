@@ -12,8 +12,8 @@ use veda_obd::kingpro::{
 };
 use veda_obd::{
     CanBus, CanFilter, CanTransport, Elm327Transport, IsoTpChannel, Obd2DtcMode, ObdTransport,
-    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, open_elm327_stream, query_obd2_dtcs,
-    query_uds_dtcs_by_status_mask, run_live_sanity_check,
+    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, query_obd2_dtcs, query_uds_dtcs_by_status_mask,
+    run_live_sanity_check,
 };
 
 use crate::live::LiveAdapter;
@@ -104,17 +104,15 @@ fn run_scan(
 
     match adapter {
         LiveAdapter::Elm327 => {
-            let stream = match open_elm327_stream(target, Duration::from_secs(5)) {
-                Ok(s) => s,
+            let mut elm = match Elm327Transport::connect_and_init(
+                target,
+                bus,
+                Duration::from_secs(5),
+                Duration::from_secs(3),
+            ) {
+                Ok(e) => e,
                 Err(err) => return emit_obd_error(&err.to_string()),
             };
-            let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
-            if let Err(err) = elm.initialize() {
-                return emit_obd_error(&err.to_string());
-            }
-            if let Err(err) = elm.switch_bus(bus) {
-                return emit_obd_error(&err.to_string());
-            }
             emit_scan_json(&mut elm, timeout)
         }
         LiveAdapter::Kingpro => {
@@ -136,17 +134,17 @@ fn run_scan(
                     Ok(ext) => ext,
                     Err(err) => return emit_obd_error(&err.to_string()),
                 };
-            let stream = match open_kingpro_stream(target, Duration::from_secs(5)) {
+            let session = match KingProSession::connect_and_open_can(
+                target,
+                &extracted.blobs,
+                bus,
+                CanFilter::obd2_responses(),
+                Duration::from_secs(5),
+                Duration::from_secs(3),
+            ) {
                 Ok(s) => s,
                 Err(err) => return emit_obd_error(&err.to_string()),
             };
-            let mut session = KingProSession::new(stream).with_timeout(Duration::from_secs(3));
-            if let Err(err) = session.unlock_layer1(&extracted.blobs) {
-                return emit_obd_error(&err.to_string());
-            }
-            if let Err(err) = session.open_can(bus, CanFilter::obd2_responses()) {
-                return emit_obd_error(&err.to_string());
-            }
             let mut isotp = IsoTpChannel::new(session);
             let code = emit_scan_json(&mut isotp, timeout);
             let mut session = isotp.into_inner();
