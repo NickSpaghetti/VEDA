@@ -5,7 +5,10 @@
 use serde::{Deserialize, Serialize};
 use veda_core::{
     BinAxis, ChannelValues, DownsampledPoint, FrameIndex, ReadingRegister, Session,
-    SessionAnalysis, TrimBin, downsample_lttb,
+    SessionAnalysis, TrimBin,
+    analysis::{ChannelSubsystem, classify_channel_subsystem},
+    downsample_lttb,
+    health::{HealthStatus, evaluate_first_look_health_with_profile},
 };
 
 /// Canonical synthetic channel ID for combined Short-Term + Long-Term Fuel Trim.
@@ -96,8 +99,29 @@ pub struct ChartLane {
     pub baseline: Option<LaneBaseline>,
     /// Optional universal normal operating range band, never set on build-dependent lanes.
     pub band: Option<LaneBand>,
+    /// Deterministic diagnostic subsystem slug (e.g. `fuel_and_air`, `boost_and_turbo`).
+    pub subsystem: String,
     /// Downsampled Y values aligned 1-to-1 with `timestamps_s`; `None` renders as an honest gap.
     pub values: Vec<Option<f64>>,
+}
+
+/// Out-of-spec finding span or DTC trigger marker for the `/live` timeline event track.
+#[derive(Debug, Clone, Serialize)]
+pub struct TimelineEvent {
+    /// `"finding"` for out-of-spec spans, `"dtc"` for trouble-code trigger markers.
+    pub kind: &'static str,
+    /// `"warn"` or `"danger"`.
+    pub severity: &'static str,
+    /// Short plain-English title or DTC code.
+    pub label: String,
+    /// Compact detail string for hover tooltip.
+    pub detail: String,
+    /// Inclusive start frame index in the full recording.
+    pub start_frame: usize,
+    /// Inclusive end frame index in the full recording.
+    pub end_frame: usize,
+    /// Matching channel IDs to highlight when jumping to this event.
+    pub channel_ids: Vec<String>,
 }
 
 /// Named driving phase rendered in the dedicated `REGIONS` marker track.
@@ -244,6 +268,10 @@ pub struct ChartSeriesPayload {
     pub induction: InductionSummary,
     /// Quick-select diagnostic channel presets matched against this session.
     pub presets: Vec<DiagnosticPreset>,
+    /// Deterministic out-of-spec finding spans and DTC trigger markers for the timeline event track.
+    pub events: Vec<TimelineEvent>,
+    /// Channel IDs flagged by deterministic health checks for Replay smart filtering.
+    pub flagged_channel_ids: Vec<String>,
 }
 
 /// Builds a downsampled viewport [`ChartSeriesPayload`] using universal reference bands.
@@ -310,6 +338,8 @@ pub fn build_chart_series_with_profile(
                 peak_gauge_kpa: None,
             },
             presets: Vec::new(),
+            events: Vec::new(),
+            flagged_channel_ids: Vec::new(),
         };
     }
 
@@ -372,6 +402,7 @@ pub fn build_chart_series_with_profile(
             .iter()
             .map(|&idx| full.get(idx).copied().flatten())
             .collect();
+        let subsystem = subsystem_slug(classify_channel_subsystem(&label)).to_owned();
         lanes.push(ChartLane {
             id: id.clone(),
             label,
@@ -381,6 +412,7 @@ pub fn build_chart_series_with_profile(
             max,
             baseline,
             band,
+            subsystem,
             values,
         });
     }
@@ -398,6 +430,8 @@ pub fn build_chart_series_with_profile(
     let regions = detect_drive_regions(session, analysis, &induction);
     let scatter = build_scatter_payload(session, &cl_flags);
     let presets = list_diagnostic_presets(session, &induction);
+    let (events, flagged_channel_ids) =
+        build_timeline_events_and_flagged(session, analysis, profile);
 
     ChartSeriesPayload {
         total_frames,
@@ -415,6 +449,8 @@ pub fn build_chart_series_with_profile(
         scatter,
         induction,
         presets,
+        events,
+        flagged_channel_ids,
     }
 }
 
@@ -1505,6 +1541,127 @@ pub fn list_diagnostic_presets(
     }
 
     presets
+}
+
+const fn subsystem_slug(subsystem: ChannelSubsystem) -> &'static str {
+    match subsystem {
+        ChannelSubsystem::BoostAndTurbo => "boost_and_turbo",
+        ChannelSubsystem::FuelAndAir => "fuel_and_air",
+        ChannelSubsystem::IgnitionAndMisfire => "ignition_and_misfire",
+        ChannelSubsystem::CoolingAndThermal => "cooling_and_thermal",
+        ChannelSubsystem::TransmissionAndDrivetrain => "transmission_and_drivetrain",
+        ChannelSubsystem::BrakesAndChassis => "brakes_and_chassis",
+        ChannelSubsystem::BodyAndElectrical => "body_and_electrical",
+        ChannelSubsystem::EvapAndEmissions => "evap_and_emissions",
+        ChannelSubsystem::General => "general",
+    }
+}
+
+fn build_timeline_events_and_flagged(
+    session: &Session,
+    analysis: &SessionAnalysis,
+    profile: Option<&veda_core::build_profile::VehicleBuildProfile>,
+) -> (Vec<TimelineEvent>, Vec<String>) {
+    let last_frame = session.frame_count().saturating_sub(1);
+    let checks = evaluate_first_look_health_with_profile(session, analysis, profile);
+    let mut events = Vec::new();
+    let mut flagged = Vec::new();
+
+    for check in checks {
+        if !matches!(check.status, HealthStatus::Watch | HealthStatus::Attention) {
+            continue;
+        }
+        let severity = if check.status == HealthStatus::Attention {
+            "danger"
+        } else {
+            "warn"
+        };
+        let start_frame = check.start_frame.unwrap_or(0).min(last_frame);
+        let end_frame = check
+            .end_frame
+            .unwrap_or(start_frame)
+            .clamp(start_frame, last_frame);
+
+        for cid in &check.jump_channel_ids {
+            if !flagged.iter().any(|existing| existing == cid) {
+                flagged.push(cid.clone());
+            }
+        }
+
+        events.push(TimelineEvent {
+            kind: "finding",
+            severity,
+            label: check.title_plain,
+            detail: check.metric_plain,
+            start_frame,
+            end_frame,
+            channel_ids: check.jump_channel_ids,
+        });
+    }
+
+    // Stamp DTC trigger markers where a DTC-count channel steps up, or at frame 0 for stored faults.
+    let fault_codes: Vec<String> = session
+        .faults()
+        .iter()
+        .map(|f| f.code().to_owned())
+        .collect();
+    let mut dtc_stamped = false;
+
+    if let Some(dtc_ch_id) = find_channel_id(
+        session,
+        &[
+            "# of dtcs stored in this ecu",
+            "dtc count",
+            "dtc_count",
+            "number of dtcs",
+            "stored dtcs",
+        ],
+    ) {
+        let series = extract_full_series(session, &dtc_ch_id);
+        let mut prev = 0.0_f64;
+        for (idx, val_opt) in series.iter().enumerate() {
+            if let Some(v) = *val_opt
+                && v.is_finite()
+            {
+                if v > prev + 0.5 {
+                    let label = if fault_codes.is_empty() {
+                        format!("DTC Count {}", v.round())
+                    } else {
+                        fault_codes.join(", ")
+                    };
+                    events.push(TimelineEvent {
+                        kind: "dtc",
+                        severity: "danger",
+                        label,
+                        detail: format!("DTC count increased to {}", v.round()),
+                        start_frame: idx,
+                        end_frame: idx,
+                        channel_ids: vec![dtc_ch_id.clone()],
+                    });
+                    if !flagged.iter().any(|existing| existing == &dtc_ch_id) {
+                        flagged.push(dtc_ch_id.clone());
+                    }
+                    dtc_stamped = true;
+                }
+                prev = v;
+            }
+        }
+    }
+
+    if !dtc_stamped && !fault_codes.is_empty() {
+        events.push(TimelineEvent {
+            kind: "dtc",
+            severity: "danger",
+            label: fault_codes.join(", "),
+            detail: "Stored trouble code in session".to_owned(),
+            start_frame: 0,
+            end_frame: 0,
+            channel_ids: Vec::new(),
+        });
+    }
+
+    events.sort_by_key(|ev| (ev.start_frame, usize::from(ev.kind == "finding")));
+    (events, flagged)
 }
 
 #[expect(
