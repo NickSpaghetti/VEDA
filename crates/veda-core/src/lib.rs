@@ -84,6 +84,7 @@ pub mod inspect;
 pub mod locator;
 pub mod lttb;
 pub mod modules;
+pub mod obdb;
 pub mod plugin;
 pub mod plugin_ui;
 pub mod report;
