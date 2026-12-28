@@ -196,6 +196,15 @@ pub mod web {
     pub const PLUGIN_PAGE_SHOW: &str = "/p/{plugin_id}/{page_slug}";
     /// Tier-2 WASM plugin full page interactive action route.
     pub const PLUGIN_PAGE_ACTION: &str = "/p/{plugin_id}/{page_slug}/action";
+    /// Host hook accepting streaming multipart `DiagnoseLog` uploads for `kingpro-setup-wizard`.
+    pub const KINGPRO_IMPORT_DIAGNOSELOG: &str = "/plugins/kingpro-setup-wizard/import-diagnoselog";
+    /// Host hook pulling the newest `DiagnoseLog` from a USB-connected Android phone via ADB.
+    pub const KINGPRO_PULL_DIAGNOSELOG_ADB: &str =
+        "/plugins/kingpro-setup-wizard/pull-diagnoselog-adb";
+    /// Host hook probing `KingPro` dongle identity (`21 03`) and firmware (`21 05`).
+    pub const KINGPRO_PROBE_FIRMWARE: &str = "/plugins/kingpro-setup-wizard/probe-firmware";
+    /// Host hook running a live vehicle sanity check over `KingPro` raw CAN.
+    pub const KINGPRO_LIVE_CHECK: &str = "/plugins/kingpro-setup-wizard/live-check";
     /// Right tool rail native DTC Lookup panel route.
     pub const TOOLS_DTC_LOOKUP: &str = "/tools/dtc-lookup";
     /// Right tool rail native unit calculators panel route.

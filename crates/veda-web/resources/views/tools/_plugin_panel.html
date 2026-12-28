@@ -1,7 +1,10 @@
+{% set is_full_page = "/p/" in action_url %}
+<div class="veda-plugin-root"{% if is_full_page %} style="max-width:720px;"{% endif %}>
 <form
+  id="veda-plugin-form"
   class="tool-pane veda-plugin-form"
   hx-post="{{ action_url }}"
-  hx-target="this"
+  hx-target="closest .veda-plugin-root"
   hx-swap="outerHTML"
 >
   {% if state_json %}
@@ -86,7 +89,50 @@
         </select>
       </div>
     {% elif block.kind == "button" %}
-      <button type="submit" name="__action_id" value="{{ block.action_id }}" class="btn" style="width:100%;">{{ block.label }}</button>
+      {% if block.action_id != "prev_step" and block.action_id != "next_step" %}
+      <button type="submit" name="__action_id" value="{{ block.action_id }}" class="btn" style="{% if is_full_page %}align-self:flex-start;{% else %}width:100%;{% endif %}">{{ block.label }}</button>
+      {% endif %}
     {% endif %}
   {% endfor %}
 </form>
+{% if "kingpro-setup-wizard" in action_url and panel.state is defined and panel.state and panel.state.step is defined and panel.state.step == 3 %}
+<div class="tool-card" style="margin-top:0.75rem;background:var(--surface-2);">
+  <div class="tool-card-title">Import DiagnoseLog</div>
+  <p class="tool-card-body">
+    Pull directly from a USB-connected Android phone (bypasses Android 11+ Scoped Storage), or upload a local <code>DiagnoseLog</code> file. VEDA streams only the opening lines and encrypts both Layer 1 frames at rest.
+  </p>
+  <div style="display:flex;gap:0.75rem;align-items:center;flex-wrap:wrap;margin-top:0.5rem;">
+    <form method="post" action="/plugins/kingpro-setup-wizard/pull-diagnoselog-adb" style="margin:0;">
+      <button type="submit" class="btn">Pull from Connected Android Phone (USB / ADB)</button>
+    </form>
+    <form
+      method="post"
+      action="/plugins/kingpro-setup-wizard/import-diagnoselog"
+      enctype="multipart/form-data"
+      style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin:0;"
+    >
+      <input type="file" name="file" required class="tool-input" style="max-width:260px;">
+      <button type="submit" class="btn btn-ghost">Upload File</button>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% set ns = namespace(prev_btn=none, next_btn=none) %}
+{% for block in panel.blocks %}
+  {% if block.kind == "button" and block.action_id == "prev_step" %}
+    {% set ns.prev_btn = block %}
+  {% elif block.kind == "button" and block.action_id == "next_step" %}
+    {% set ns.next_btn = block %}
+  {% endif %}
+{% endfor %}
+{% if ns.prev_btn or ns.next_btn %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;margin-top:0.85rem;padding-top:0.75rem;flex-wrap:wrap;">
+  {% if ns.prev_btn %}
+  <button type="submit" form="veda-plugin-form" name="__action_id" value="{{ ns.prev_btn.action_id }}" class="btn btn-ghost">{{ ns.prev_btn.label }}</button>
+  {% endif %}
+  {% if ns.next_btn %}
+  <button type="submit" form="veda-plugin-form" name="__action_id" value="{{ ns.next_btn.action_id }}" class="btn" style="margin-left:auto;">{{ ns.next_btn.label }}</button>
+  {% endif %}
+</div>
+{% endif %}
+</div>

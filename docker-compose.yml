@@ -76,6 +76,38 @@ services:
     cpus: 0.5
     command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
 
+  # Linux local hardware profile: host networking grants native AF_BLUETOOTH RFCOMM
+  # access for `bluer` and lets the container's `adb` client share the host's `:5037` ADB server.
+  veda-web-hw:
+    profiles: ["hardware"]
+    build:
+      context: .
+      target: prod
+    network_mode: host
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      APP_ENV: "local"
+      APP_HOST: "127.0.0.1"
+      APP_PORT: "8000"
+      APP_KEY: "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      DB_CONNECTION: "sqlite"
+      DATABASE_URL: "sqlite:///data/veda.sqlite"
+      VEDA_BLOB_DIR: "/data/blobs"
+      SESSION_DRIVER: "memory"
+      CACHE_STORE: "memory"
+      OTEL_SERVICE_NAME: "veda-web"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4318"
+    volumes:
+      - veda_app_data:/data
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    cpus: 0.5
+    command: ["serve", "--host", "127.0.0.1", "--port", "8000"]
+
 volumes:
   veda_open_design_data:
   veda_app_data:

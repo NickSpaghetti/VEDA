@@ -22,7 +22,9 @@
       <div class="set-row-title">Install Data Pack (.toml)</div>
       <div class="set-row-desc">Upload a declarative TOML pack for vehicle build presets or manufacturer trouble codes. Zero executable code, validated by schema and optional SHA-256 checksum.</div>
       <form method="post" action="/settings/plugins/install-pack" enctype="multipart/form-data" class="plugin-upload-form">
-        <input type="file" name="pack_file" accept=".toml,text/plain" required class="plugin-upload-input">
+        <label class="tool-label" style="margin:0;">Data Pack (.toml)
+          <input type="file" name="pack_file" accept=".toml,text/plain" required class="plugin-upload-input" style="margin-top:0.25rem;">
+        </label>
         <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" class="plugin-upload-input">
         <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;">Validate and Install</button>
       </form>
@@ -32,8 +34,12 @@
       <div class="set-row-title">Install WebAssembly Plugin (.wasm)</div>
       <div class="set-row-desc">Upload a compiled WebAssembly plugin with an embedded manifest or optional manifest file. Runs inside a fuel-capped sandbox.</div>
       <form method="post" action="/settings/plugins/install-wasm" enctype="multipart/form-data" class="plugin-upload-form">
-        <input type="file" name="wasm_file" accept=".wasm,application/wasm" required class="plugin-upload-input">
-        <input type="file" name="manifest_file" accept=".toml,text/plain" title="Optional plugin.toml manifest" class="plugin-upload-input">
+        <label class="tool-label" style="margin:0;">Plugin (.wasm)
+          <input type="file" name="wasm_file" accept=".wasm,application/wasm" required class="plugin-upload-input" style="margin-top:0.25rem;">
+        </label>
+        <label class="tool-label" style="margin:0;">Manifest (.toml, optional)
+          <input type="file" name="manifest_file" accept=".toml,text/plain" title="Optional plugin.toml manifest" class="plugin-upload-input" style="margin-top:0.25rem;">
+        </label>
         <input type="text" name="expected_sha256" maxlength="64" placeholder="Optional SHA-256 checksum" class="plugin-upload-input">
         <button type="submit" class="btn" style="padding:0.42rem 0.85rem;font-size:0.8rem;">Validate and Install</button>
       </form>

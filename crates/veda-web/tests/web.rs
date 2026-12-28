@@ -1473,3 +1473,199 @@ async fn data_pack_locator_overlay_and_provenance_badge_flow(
 
     Ok(())
 }
+
+#[allow(clippy::too_many_lines)]
+#[laravel::test(app = test_app)]
+async fn kingpro_tier2_wasm_setup_wizard_and_secret_boundary_flow(
+    app: Application,
+) -> laravel::Result<()> {
+    let wasm_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
+        .join("wasm-plugins")
+        .join("kingpro-setup-wizard")
+        .join("kingpro-setup-wizard.wasm");
+    let wasm_bytes = std::fs::read(wasm_path)?;
+    let sha = veda_core::data_pack::data_pack_sha256(&wasm_bytes);
+
+    app.post(web::SETTINGS_PLUGIN_INSTALL_WASM)
+        .attach(
+            "wasm_file",
+            Attachment::from_data(wasm_bytes, "kingpro-setup-wizard.wasm"),
+        )
+        .form([("expected_sha256", sha.as_str())])
+        .await
+        .assert_redirect();
+
+    // Step 1: Overview & firmware warning + signed state token.
+    let step1 = app.get("/p/kingpro-setup-wizard/wizard").await;
+    step1
+        .assert_ok()
+        .assert_see("Step 1 of 5: Overview")
+        .assert_see("Important Firmware Warning")
+        .assert_dont_see("Pull from Connected Android Phone");
+    let state1 = extract_hidden_state(&step1.text());
+
+    // Step 1 -> Step 2
+    let step2 = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([("__action_id", "next_step"), ("__state", state1.as_str())])
+        .await;
+    step2
+        .assert_ok()
+        .assert_see("Step 2 of 5: Capture DiagnoseLog")
+        .assert_see("veda pull --diagnoselog")
+        .assert_see("btn btn-ghost")
+        .assert_dont_see("Pull from Connected Android Phone");
+    let state2 = extract_hidden_state(&step2.text());
+
+    // Step 2 -> Step 3 (before import: upload & ADB pull card is visible ONLY on Step 3)
+    let step3_before = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([("__action_id", "next_step"), ("__state", state2.as_str())])
+        .await;
+    step3_before
+        .assert_ok()
+        .assert_see("Step 3 of 5: Import DiagnoseLog")
+        .assert_see("Unlock Blobs Not Imported Yet")
+        .assert_see("Pull from Connected Android Phone (USB / ADB)")
+        .assert_see("/plugins/kingpro-setup-wizard/pull-diagnoselog-adb");
+    let state3 = extract_hidden_state(&step3_before.text());
+
+    // Step 3 -> Step 4 (unpair phone copy)
+    let step4 = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([("__action_id", "next_step"), ("__state", state3.as_str())])
+        .await;
+    step4
+        .assert_ok()
+        .assert_see("Step 4 of 5: Unpair Phone")
+        .assert_see("Unpair From Your Phone First")
+        .assert_see("value=\"\" placeholder=\"AA:BB:CC:DD:EE:FF or /dev/rfcomm0\"");
+    let state4 = extract_hidden_state(&step4.text());
+
+    // Step 4 -> Step 5 (missing-blob error state before import)
+    let step5_missing = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([("__action_id", "next_step"), ("__state", state4.as_str())])
+        .await;
+    step5_missing
+        .assert_ok()
+        .assert_see("Step 5 of 5: Live Car Sanity Check")
+        .assert_see("Missing Unlock Blobs");
+    let state5 = extract_hidden_state(&step5_missing.text());
+
+    // Back navigation Step 5 -> Step 4
+    let back_to_4 = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([("__action_id", "prev_step"), ("__state", state5.as_str())])
+        .await;
+    back_to_4
+        .assert_ok()
+        .assert_see("Step 4 of 5: Unpair Phone");
+    let state4_back = extract_hidden_state(&back_to_4.text());
+
+    let log_text = build_synthetic_diagnoselog();
+
+    let import_resp = app
+        .post(web::KINGPRO_IMPORT_DIAGNOSELOG)
+        .header("accept", "application/json")
+        .attach(
+            "file",
+            Attachment::from_data(log_text.into_bytes(), "DiagnoseLog.txt"),
+        )
+        .await;
+    import_resp
+        .assert_ok()
+        .assert_see("\"imported\":true")
+        .assert_see("\"auth_token_bytes\":64")
+        .assert_see("\"sw_load_bytes\":48")
+        .assert_see("EOBD2V10.28");
+
+    let import_body = import_resp.text().to_ascii_lowercase();
+    assert!(
+        !import_body.contains("deadbeefcafebabe"),
+        "raw unlock blob secret must never appear in import JSON response"
+    );
+
+    // Navigate back to Step 3 and verify encrypted status metadata without leaking raw hex.
+    let step3_after = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([
+            ("__action_id", "prev_step"),
+            ("__state", state4_back.as_str()),
+        ])
+        .await;
+    step3_after
+        .assert_ok()
+        .assert_see("Unlock Blobs Stored Encrypted")
+        .assert_see("64 bytes (verified)")
+        .assert_see("48 bytes (verified)")
+        .assert_see("EOBD2V10.28");
+    let step3_html = step3_after.text().to_ascii_lowercase();
+    assert!(
+        !step3_html.contains("deadbeefcafebabe"),
+        "raw unlock blob secret must never appear in wizard HTML"
+    );
+
+    // Jump to Step 5 and verify CAN bus selector is now unlocked.
+    let step5_ready = app
+        .post("/p/kingpro-setup-wizard/wizard/action")
+        .form([
+            ("__action_id", "goto_step_5"),
+            ("__state", state4_back.as_str()),
+        ])
+        .await;
+    step5_ready
+        .assert_ok()
+        .assert_see("Run Live Car Sanity Check")
+        .assert_see("HS-CAN (500 kbps, pins 6 and 14)")
+        .assert_see("MS-CAN (125 kbps, pins 3 and 11, Ford)");
+    let step5_html = step5_ready.text().to_ascii_lowercase();
+    assert!(!step5_html.contains("deadbeefcafebabe"));
+
+    Ok(())
+}
+
+fn build_synthetic_diagnoselog() -> String {
+    let mut auth_payload = vec![
+        0x00_u8, 0x21, 0x18, 0x02, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE,
+    ];
+    auth_payload.resize(64, 0x42);
+    let mut sw_payload = vec![
+        0x01_u8, 0x21, 0x17, 0x00, 0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE,
+    ];
+    sw_payload.resize(48, 0x24);
+
+    let auth_wire = veda_obd::kingpro::KingProFrame::tx(auth_payload)
+        .encode()
+        .unwrap_or_default();
+    let sw_wire = veda_obd::kingpro::KingProFrame::tx(sw_payload)
+        .encode()
+        .unwrap_or_default();
+    let spaced = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    format!(
+        "2026-01-01 Pack=EOBD2V10.28\nTX: {}\nTX: {}\n",
+        spaced(&auth_wire),
+        spaced(&sw_wire),
+    )
+}
+
+fn extract_hidden_state(html: &str) -> String {
+    let marker = "name=\"__state\" value=\"";
+    let Some(start) = html.find(marker).map(|i| i + marker.len()) else {
+        return String::new();
+    };
+    let rest = &html[start..];
+    let Some(end) = rest.find('"') else {
+        return String::new();
+    };
+    rest[..end].replace("&quot;", "\"")
+}

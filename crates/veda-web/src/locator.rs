@@ -72,6 +72,9 @@ pub struct LocatorWorkbenchQuery {
     /// Optional Tier-1 Data Pack plugin slug override (`"none"` disables auto-match).
     #[serde(default)]
     pub pack: Option<String>,
+    /// Optional initial wizard step (`1..=5`) for multi-step plugin pages.
+    #[serde(default)]
+    pub step: Option<u64>,
 }
 
 /// Query parameters accepted by `GET /tools/engine-locator/panel`.

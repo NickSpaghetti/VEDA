@@ -13,6 +13,7 @@ pub mod charts;
 pub mod chat;
 pub mod handlers;
 pub mod inspector;
+pub mod kingpro;
 pub mod locator;
 pub mod plugins;
 pub mod profiles;
@@ -120,6 +121,16 @@ fn plugin_and_tool_routes(route: &mut Router) {
     route.post(web::PLUGIN_PANEL_ACTION, plugins::plugin_panel_action);
     route.get(web::PLUGIN_PAGE_SHOW, plugins::plugin_page_show);
     route.post(web::PLUGIN_PAGE_ACTION, plugins::plugin_page_action);
+    route.post(web::KINGPRO_IMPORT_DIAGNOSELOG, kingpro::import_diagnoselog);
+    route.post(
+        web::KINGPRO_PULL_DIAGNOSELOG_ADB,
+        kingpro::pull_diagnoselog_adb,
+    );
+    route.post(
+        web::KINGPRO_PROBE_FIRMWARE,
+        kingpro::probe_firmware_endpoint,
+    );
+    route.post(web::KINGPRO_LIVE_CHECK, kingpro::live_check_endpoint);
     route.get(web::TOOLS_DTC_LOOKUP, handlers::tools_dtc_lookup);
     route.get(web::TOOLS_CALCULATORS, handlers::tools_calculators);
     route.get(

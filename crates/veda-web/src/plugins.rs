@@ -727,11 +727,17 @@ pub async fn plugin_panel_show(
     if !loaded.manifest.ui_panels.iter().any(|p| p.id == panel_id) {
         return Ok((StatusCode::NOT_FOUND, "Panel not declared by plugin.").into_response());
     }
+    let initial_state = if plugin_id == crate::kingpro::KINGPRO_PLUGIN_ID {
+        let host_status = crate::kingpro::load_safe_host_status(None).await?;
+        crate::kingpro::attach_host_status(None, host_status)
+    } else {
+        serde_json::Value::Null
+    };
     let payload = serde_json::json!({
         "panel_id": panel_id,
         "action_id": serde_json::Value::Null,
         "values": {},
-        "state": serde_json::Value::Null,
+        "state": initial_state,
     });
     match invoke_wasm_ui_hook(&loaded, "render_panel", &payload).await {
         Ok(panel) => {
@@ -767,7 +773,13 @@ pub async fn plugin_panel_action(
     if !loaded.manifest.ui_panels.iter().any(|p| p.id == panel_id) {
         return Ok((StatusCode::NOT_FOUND, "Panel not declared by plugin.").into_response());
     }
-    let (action_id, state, values) = split_form_action(&plugin_id, &panel_id, form);
+    let (action_id, mut state, values) = split_form_action(&plugin_id, &panel_id, form);
+    if plugin_id == crate::kingpro::KINGPRO_PLUGIN_ID {
+        let host_err =
+            crate::kingpro::handle_wizard_host_action(action_id.as_deref(), &values).await;
+        let host_status = crate::kingpro::load_safe_host_status(host_err).await?;
+        state = Some(crate::kingpro::attach_host_status(state, host_status));
+    }
     let payload = serde_json::json!({
         "panel_id": panel_id,
         "action_id": action_id,
@@ -812,11 +824,20 @@ pub async fn plugin_page_show(
     if !loaded.manifest.ui_pages.iter().any(|p| p.slug == page_slug) {
         return Ok((StatusCode::NOT_FOUND, "Page not declared by plugin.").into_response());
     }
+    let initial_state = if plugin_id == crate::kingpro::KINGPRO_PLUGIN_ID {
+        let host_status = crate::kingpro::load_safe_host_status(None).await?;
+        let base = query
+            .step
+            .map(|s| serde_json::json!({ "step": s.clamp(1, 5) }));
+        crate::kingpro::attach_host_status(base, host_status)
+    } else {
+        serde_json::Value::Null
+    };
     let payload = serde_json::json!({
         "page_slug": page_slug,
         "action_id": serde_json::Value::Null,
         "values": {},
-        "state": serde_json::Value::Null,
+        "state": initial_state,
     });
     match invoke_wasm_ui_hook(&loaded, "render_page", &payload).await {
         Ok(panel) => {
@@ -828,6 +849,7 @@ pub async fn plugin_page_show(
                     panel => panel,
                     action_url => action_url,
                     state_json => state_json,
+                    plugin_id => plugin_id,
                     plugin_name => loaded.manifest.name,
                     plugin_version => loaded.manifest.version,
                     tier_label => loaded.manifest.tier.label()
@@ -855,7 +877,13 @@ pub async fn plugin_page_action(
     if !loaded.manifest.ui_pages.iter().any(|p| p.slug == page_slug) {
         return Ok((StatusCode::NOT_FOUND, "Page not declared by plugin.").into_response());
     }
-    let (action_id, state, values) = split_form_action(&plugin_id, &page_slug, form);
+    let (action_id, mut state, values) = split_form_action(&plugin_id, &page_slug, form);
+    if plugin_id == crate::kingpro::KINGPRO_PLUGIN_ID {
+        let host_err =
+            crate::kingpro::handle_wizard_host_action(action_id.as_deref(), &values).await;
+        let host_status = crate::kingpro::load_safe_host_status(host_err).await?;
+        state = Some(crate::kingpro::attach_host_status(state, host_status));
+    }
     let payload = serde_json::json!({
         "page_slug": page_slug,
         "action_id": action_id,

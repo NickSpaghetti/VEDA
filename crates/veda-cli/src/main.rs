@@ -3,6 +3,7 @@
 //! Command-line interface and MCP server entrypoint for VEDA.
 
 mod mcp;
+mod obd;
 mod plugin;
 mod pull;
 
@@ -101,6 +102,9 @@ enum Commands {
         /// Discover and report files without transferring them.
         #[arg(long)]
         dry_run: bool,
+        /// Pull plaintext eDiag `DiagnoseLog` files instead of `.TC` recordings.
+        #[arg(long)]
+        diagnoselog: bool,
     },
     /// Scrub identifying metadata in a .TC file in place or audit with --check.
     Sanitize {
@@ -158,6 +162,11 @@ enum Commands {
         #[command(subcommand)]
         action: plugin::PluginAction,
     },
+    /// Direct live OBD-II and raw-CAN VCI diagnostics (`veda-obd`).
+    Obd {
+        #[command(subcommand)]
+        action: obd::ObdAction,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -210,11 +219,13 @@ fn main() -> ExitCode {
             sanitize,
             scrub_timestamps,
             dry_run,
+            diagnoselog,
         } => run_pull(&PullOptions {
             output_dir: output,
             sanitize,
             scrub_timestamps,
             dry_run,
+            diagnoselog,
         }),
         Commands::Sanitize {
             check,
@@ -228,6 +239,7 @@ fn main() -> ExitCode {
         Commands::Mcp { transport, bind } => run_mcp(transport, &bind),
         Commands::Contracts { action } => run_contracts(action),
         Commands::Plugin { action } => plugin::run_plugin(action),
+        Commands::Obd { action } => obd::run_obd(action),
     }
 }
 

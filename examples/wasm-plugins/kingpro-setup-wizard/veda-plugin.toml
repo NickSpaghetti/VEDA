@@ -1,0 +1,53 @@
+id = "kingpro-setup-wizard"
+name = "KingPro VCI Setup Wizard"
+version = "1.0.0"
+tier = "wasm"
+targets = ["web", "tui", "cli"]
+description = "Interactive 5-step setup wizard to passively extract local Layer 1 unlock blobs from your own eDiag DiagnoseLog and verify direct raw-CAN control of KingBolen KingPro / Launch EasyDiag 4 adapters."
+
+[capabilities]
+reads_masked_vin = true
+reads_session_telemetry = false
+allowed_http_hosts = []
+max_memory_mb = 2
+
+[[config_fields]]
+key = "auth_token_hex"
+label = "Layer 1 Auth Token"
+description = "Extracted 21 18 02 auth token frame."
+kind = "secret"
+required = false
+
+[[config_fields]]
+key = "sw_load_hex"
+label = "Layer 1 Software Load"
+description = "Extracted 21 17 00 software load frame."
+kind = "secret"
+required = false
+
+[[config_fields]]
+key = "bt_address"
+label = "Bluetooth MAC or Device Path"
+description = "Adapter Bluetooth MAC on Linux or serial device path on macOS and Windows."
+kind = "string"
+required = false
+
+[[config_fields]]
+key = "can_bus"
+label = "CAN Bus Profile"
+description = "Selected vehicle CAN bus profile (hs-can or ms-can)."
+kind = "string"
+required = false
+default_value = "hs-can"
+
+[[ui_panels]]
+id = "kingpro-wizard"
+title = "KingPro Setup"
+icon = "wrench"
+scope = "global"
+subscribes_to_cursor = false
+
+[[ui_pages]]
+slug = "wizard"
+title = "KingPro VCI Setup"
+icon = "wrench"

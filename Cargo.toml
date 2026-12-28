@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/veda-plugin-sdk",
     "crates/veda-core",
+    "crates/veda-obd",
     "crates/veda-cli",
     "crates/veda-tui",
     "crates/veda-web",
@@ -18,7 +19,8 @@ repository = "https://github.com/NickSpaghetti/VEDA"
 [workspace.dependencies]
 veda-plugin-sdk = { path = "crates/veda-plugin-sdk" }
 veda-core = { path = "crates/veda-core" }
-axum = { version = "0.8", features = ["ws"] }
+veda-obd = { path = "crates/veda-obd" }
+axum = { version = "0.8", features = ["ws", "multipart"] }
 async-stream = "0.3"
 clap = { version = "4", features = ["derive"] }
 laravel-rust = { version = "0.3.0", default-features = false, features = ["minijinja", "database-sqlite", "database-postgres"] }
