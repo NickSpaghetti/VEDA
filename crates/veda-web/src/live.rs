@@ -22,13 +22,17 @@ use laravel::db::{self, FromRow, col};
 use laravel::view::{View, view};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use veda_core::data_pack::SignalDefPackEntry;
+use veda_core::data_pack::{DataPack, SignalDefPackEntry};
 use veda_core::locator::LocatorDirective;
 use veda_obd::kingpro::{KingProSession, UnlockBlobs};
 use veda_obd::{
-    CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, IsoTpChannel,
-    LiveAdapterKind, LiveChannelSpec, LivePreset, LiveSampleFrame, LiveSource, ObdPollingSource,
-    ReplaySource,
+    CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, ElmChipKind,
+    GuidedCapturePhase, IsoTpChannel, LiveAdapterKind, LiveChannelSpec, LivePreset,
+    LiveSampleFrame, LiveSource, Mode01Pid, Obd2DtcMode, ObdPollingSource, ObdTransport,
+    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, PresetRecommendation, ReplaySource, SkippedSignalNote,
+    TransportProfile, UdsDtcRecord, build_capture_plan, evaluate_guided_phase, open_elm327_stream,
+    query_obd2_dtcs, query_supported_mode01_pids, query_uds_dtcs_by_status_mask,
+    recommend_presets_for_dtcs,
 };
 
 use crate::handlers::{ingest_raw_csv_session, load_session_and_analysis};
@@ -55,6 +59,23 @@ const LOCATOR_NODE_TURBOCHARGER: &str = "turbocharger";
 /// Event origin label for live telemetry anomaly directives.
 const LOCATOR_SOURCE_LIVE: &str = "live";
 
+/// ISO 14229-1 UDS `0x19 0x02` status mask requesting only real faults (excluding `0x10`/`0x40`
+/// `testNotCompleted*` non-fault monitor-not-run records).
+const UDS_ACTIVE_FAULT_STATUS_MASK: u8 = 0x8F;
+
+/// Request body for `POST /live/scan`.
+#[derive(Debug, Deserialize)]
+pub struct LiveScanInput {
+    /// Adapter backend: `"replay"`, `"elm327"`, or `"kingpro"`.
+    pub adapter: String,
+    /// BT MAC, TCP `host:port`, serial device path, or empty for `replay`.
+    #[serde(default)]
+    pub target: String,
+    /// Target CAN bus profile: `"hs-can"` or `"ms-can"`.
+    #[serde(default = "default_bus")]
+    pub bus: String,
+}
+
 /// Request body for `POST /live/start`.
 #[derive(Debug, Deserialize)]
 pub struct LiveStartInput {
@@ -66,7 +87,8 @@ pub struct LiveStartInput {
     /// Target CAN bus profile: `"hs-can"` or `"ms-can"`.
     #[serde(default = "default_bus")]
     pub bus: String,
-    /// Generic Mode 01 preset: `"basic"`, `"fuel-trim"`, `"powertrain"`, or `"full"`.
+    /// Generic Mode 01 preset: `"baseline"`, `"fuel-trim"`, `"misfire"`, `"boost-fuel"`,
+    /// `"evap"`, `"cooling"`, `"charging"`, `"basic"`, `"powertrain"`, or `"full"`.
     #[serde(default = "default_preset")]
     pub preset: String,
     /// Optional enabled Tier-1 Data Pack slug supplying extra `[[signal_defs]]`.
@@ -84,6 +106,12 @@ pub struct LiveStartInput {
     /// Optional frame cap before auto-stopping.
     #[serde(default)]
     pub max_frames: Option<usize>,
+    /// Enable guided 5-second KOEO parity start and preset drive cues (default `true`).
+    #[serde(default = "default_guided")]
+    pub guided: bool,
+    /// Optional subset of Mode 01 PID bytes selected in the Advanced channel drawer.
+    #[serde(default)]
+    pub custom_pids: Option<Vec<u8>>,
 }
 
 fn default_bus() -> String {
@@ -91,15 +119,19 @@ fn default_bus() -> String {
 }
 
 fn default_preset() -> String {
-    LivePreset::Basic.as_slug().to_owned()
+    LivePreset::Baseline.as_slug().to_owned()
 }
 
 const fn default_hz() -> f64 {
-    2.0
+    1.5
 }
 
 const fn default_speed() -> f64 {
     1.0
+}
+
+const fn default_guided() -> bool {
+    true
 }
 
 /// Event pushed over `GET /live/events`.
@@ -113,6 +145,21 @@ pub enum LiveStreamEvent {
         /// Ordered channel metadata.
         channels: Vec<LiveChannelSpec>,
     },
+    /// Resolved capture plan (active bus, skipped unsupported PIDs, OEM notes, drive cues).
+    Plan {
+        /// Active preset slug.
+        preset: String,
+        /// Active single CAN bus slug (`hs-can` or `ms-can`).
+        active_bus: String,
+        /// Mode 01 PIDs skipped because the ECU reported them unsupported.
+        skipped_mode01_pids: Vec<String>,
+        /// OEM signals skipped due to bus or poll-rate budget limits.
+        skipped_oem_signals: Vec<SkippedSignalNote>,
+        /// Plain-English notes (fallbacks, `veda plugin import-obdb` tip).
+        notes: Vec<String>,
+        /// Preset-specific plain-English driving cues shown after the 5s KOEO window.
+        drive_cues: Vec<String>,
+    },
     /// One decoded telemetry sample frame.
     Frame {
         /// Elapsed milliseconds since capture start.
@@ -121,12 +168,14 @@ pub enum LiveStreamEvent {
         values: std::collections::BTreeMap<String, f64>,
         /// Total frames recorded so far.
         frames_written: usize,
+        /// Guided KOEO parity or drive-cue state when `guided` mode is active.
+        guided_phase: Option<GuidedCapturePhase>,
     },
     /// Capture stopped cleanly (and optionally persisted to the Session Library).
     Stopped {
         /// Total frames recorded.
         frames_written: usize,
-        /// Saved session public ID (`ses_...`), if ingested.
+        /// Saved session public ID, if ingested.
         session_id: Option<String>,
         /// Link to the saved session workbench, if ingested.
         session_url: Option<String>,
@@ -144,6 +193,7 @@ impl LiveStreamEvent {
     pub const fn event_name(&self) -> &'static str {
         match self {
             Self::Channels { .. } => "channels",
+            Self::Plan { .. } => "plan",
             Self::Frame { .. } => "frame",
             Self::Stopped { .. } => "stopped",
             Self::Error { .. } => "error",
@@ -220,6 +270,22 @@ struct SignalPackChoice {
     signal_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct PresetPidChoice {
+    byte: u8,
+    name: String,
+    unit: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct GuidedPresetChoice {
+    slug: &'static str,
+    display_name: &'static str,
+    domains: &'static [&'static str],
+    drive_cues: &'static [&'static str],
+    pids: Vec<PresetPidChoice>,
+}
+
 /// Renders the live OBD-II and UDS telemetry streaming dashboard (`GET /live`).
 ///
 /// # Errors
@@ -248,6 +314,25 @@ pub async fn live_index() -> laravel::Result<View> {
         })
         .collect();
 
+    let guided_presets: Vec<GuidedPresetChoice> = LivePreset::guided_presets()
+        .iter()
+        .map(|&p| GuidedPresetChoice {
+            slug: p.as_slug(),
+            display_name: p.display_name(),
+            domains: p.domains(),
+            drive_cues: p.drive_cues(),
+            pids: p
+                .pids()
+                .iter()
+                .map(|&pid| PresetPidChoice {
+                    byte: pid.pid_byte(),
+                    name: pid.canonical_name().to_owned(),
+                    unit: pid.unit().to_owned(),
+                })
+                .collect(),
+        })
+        .collect();
+
     let saved_bt = load_plugin_plain_config(KINGPRO_PLUGIN_ID, CONFIG_KEY_BT_ADDRESS)
         .await
         .ok()
@@ -263,6 +348,7 @@ pub async fn live_index() -> laravel::Result<View> {
             "page_title": "Live Telemetry",
             "sessions": sessions,
             "signal_packs": signal_packs,
+            "guided_presets": guided_presets,
             "saved_kingpro_bt": saved_bt,
             "status": status,
             "routes": {
@@ -270,6 +356,7 @@ pub async fn live_index() -> laravel::Result<View> {
                 "start": web::LIVE_START,
                 "stop": web::LIVE_STOP,
                 "status": web::LIVE_STATUS,
+                "scan": web::LIVE_SCAN,
             },
         }),
     ))
@@ -279,6 +366,174 @@ pub async fn live_index() -> laravel::Result<View> {
 pub async fn live_status() -> Response {
     reap_and_persist_finished_worker().await;
     Json(snapshot_status()).into_response()
+}
+
+#[derive(Debug, Serialize)]
+struct LiveScanResponse {
+    stored_dtcs: Vec<String>,
+    pending_dtcs: Vec<String>,
+    permanent_dtcs: Vec<String>,
+    uds_dtcs: Vec<UdsDtcRecord>,
+    recommended_presets: Vec<PresetRecommendation>,
+}
+
+/// Scans active, pending, permanent OBD-II and UDS `0x19` (`0x8F`) DTCs and recommends
+/// matching generic capture presets (`POST /live/scan`).
+pub async fn live_scan(Json(input): Json<LiveScanInput>) -> Response {
+    let Some(adapter) = LiveAdapterKind::from_slug(&input.adapter) else {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "adapter must be 'replay', 'elm327', or 'kingpro'",
+        );
+    };
+    let Some(bus) = CanBus::from_slug(&input.bus) else {
+        return json_error(StatusCode::BAD_REQUEST, "bus must be 'hs-can' or 'ms-can'");
+    };
+
+    if adapter == LiveAdapterKind::Replay {
+        return (
+            StatusCode::OK,
+            Json(LiveScanResponse {
+                stored_dtcs: Vec::new(),
+                pending_dtcs: Vec::new(),
+                permanent_dtcs: Vec::new(),
+                uds_dtcs: Vec::new(),
+                recommended_presets: recommend_presets_for_dtcs(&[]),
+            }),
+        )
+            .into_response();
+    }
+
+    let result = match adapter {
+        LiveAdapterKind::Elm327 => {
+            let target = input.target.trim().to_owned();
+            if target.is_empty() {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "enter an ELM327 target before scanning DTCs",
+                );
+            }
+            tokio::task::spawn_blocking(move || {
+                let mut elm = Elm327Transport::connect_and_init(
+                    &target,
+                    bus,
+                    Duration::from_secs(5),
+                    Duration::from_secs(3),
+                )
+                .map_err(|e| e.to_string())?;
+                scan_transport_dtcs(&mut elm, Duration::from_secs(2))
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("scan task failed: {e}")))
+        }
+        LiveAdapterKind::Kingpro => {
+            let target = match resolve_kingpro_target(&input.target).await {
+                Ok(t) => t,
+                Err((st, msg)) => return json_error(st, &msg),
+            };
+            let blobs = match load_kingpro_unlock_blobs().await {
+                Ok(b) => b,
+                Err(msg) => return json_error(StatusCode::BAD_REQUEST, &msg),
+            };
+            tokio::task::spawn_blocking(move || {
+                let session = KingProSession::connect_and_open_can(
+                    &target,
+                    &blobs,
+                    bus,
+                    CanFilter::obd2_responses(),
+                    Duration::from_secs(5),
+                    Duration::from_secs(3),
+                )
+                .map_err(|e| e.to_string())?;
+                let mut isotp = IsoTpChannel::new(session);
+                let res = scan_transport_dtcs(&mut isotp, Duration::from_secs(2));
+                let mut session = isotp.into_inner();
+                let _ = session.close_can();
+                res
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("scan task failed: {e}")))
+        }
+        LiveAdapterKind::Replay => unreachable!(),
+    };
+
+    match result {
+        Ok(doc) => (StatusCode::OK, Json(doc)).into_response(),
+        Err(msg) => json_error(StatusCode::BAD_GATEWAY, &msg),
+    }
+}
+
+fn scan_transport_dtcs<T: ObdTransport>(
+    transport: &mut T,
+    timeout: Duration,
+) -> Result<LiveScanResponse, String> {
+    let mut any_ok = false;
+    let mut last_err: Option<String> = None;
+
+    let mut run_mode = |mode: Obd2DtcMode| -> Vec<String> {
+        match query_obd2_dtcs(
+            transport,
+            PCM_PHYSICAL_TX_ID,
+            PCM_PHYSICAL_RX_ID,
+            mode,
+            timeout,
+        ) {
+            Ok(v) => {
+                any_ok = true;
+                v
+            }
+            Err(e) => {
+                last_err = Some(e.to_string());
+                Vec::new()
+            }
+        }
+    };
+    let stored = run_mode(Obd2DtcMode::Stored);
+    let pending = run_mode(Obd2DtcMode::Pending);
+    let permanent = run_mode(Obd2DtcMode::Permanent);
+    let uds = match query_uds_dtcs_by_status_mask(
+        transport,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        UDS_ACTIVE_FAULT_STATUS_MASK,
+        timeout,
+    ) {
+        Ok(v) => {
+            any_ok = true;
+            v
+        }
+        Err(e) => {
+            last_err = Some(e.to_string());
+            Vec::new()
+        }
+    };
+
+    if !any_ok {
+        return Err(last_err
+            .unwrap_or_else(|| "ECU did not respond to any OBD-II or UDS DTC query".to_owned()));
+    }
+
+    let mut all_codes: Vec<String> = stored
+        .iter()
+        .chain(pending.iter())
+        .chain(permanent.iter())
+        .cloned()
+        .collect();
+    for rec in &uds {
+        if rec.test_failed || rec.pending || rec.confirmed || rec.warning_indicator {
+            all_codes.push(rec.code.clone());
+        }
+    }
+    let refs: Vec<&str> = all_codes.iter().map(String::as_str).collect();
+    let recommended_presets = recommend_presets_for_dtcs(&refs);
+
+    Ok(LiveScanResponse {
+        stored_dtcs: stored,
+        pending_dtcs: pending,
+        permanent_dtcs: permanent,
+        uds_dtcs: uds,
+        recommended_presets,
+    })
 }
 
 /// Streams live telemetry frames over Server-Sent Events (`GET /live/events`).
@@ -334,10 +589,7 @@ pub async fn live_start(Json(input): Json<LiveStartInput>) -> Response {
         return json_error(StatusCode::BAD_REQUEST, "bus must be 'hs-can' or 'ms-can'");
     };
     let Some(preset) = LivePreset::from_slug(&input.preset) else {
-        return json_error(
-            StatusCode::BAD_REQUEST,
-            "preset must be 'basic', 'fuel-trim', 'powertrain', or 'full'",
-        );
+        return json_error(StatusCode::BAD_REQUEST, "unsupported preset slug");
     };
 
     // Reap and persist any already-finished worker before checking if one is still running.
@@ -352,18 +604,12 @@ pub async fn live_start(Json(input): Json<LiveStartInput>) -> Response {
         );
     }
 
-    let signal_defs = match resolve_signal_defs(
-        input.data_pack_id.as_deref(),
-        &input.bus,
-        input.domain.as_deref(),
-    )
-    .await
-    {
-        Ok(defs) => defs,
+    let data_pack = match resolve_data_pack(input.data_pack_id.as_deref()).await {
+        Ok(pack) => pack,
         Err(msg) => return json_error(StatusCode::BAD_REQUEST, &msg),
     };
 
-    match launch_live_worker(adapter, &input, bus, preset, signal_defs).await {
+    match launch_live_worker(adapter, &input, bus, preset, data_pack).await {
         Ok(worker) => {
             if let Ok(mut guard) = live_runtime().lock() {
                 guard.last_error = None;
@@ -403,12 +649,29 @@ async fn resolve_kingpro_target(input_target: &str) -> Result<String, (StatusCod
     Ok(target)
 }
 
+async fn resolve_replay_session(target: &str) -> Result<veda_core::Session, (StatusCode, String)> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "select a session to replay in target".to_owned(),
+        ));
+    }
+    let (_row, session, _analysis) = load_session_and_analysis(trimmed).await.map_err(|e| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("failed to load session '{trimmed}': {e}"),
+        )
+    })?;
+    Ok(session)
+}
+
 async fn launch_live_worker(
     adapter: LiveAdapterKind,
     input: &LiveStartInput,
     bus: CanBus,
     preset: LivePreset,
-    signal_defs: Vec<SignalDefPackEntry>,
+    data_pack: Option<DataPack>,
 ) -> Result<ActiveWorker, (StatusCode, String)> {
     let capture_seq = next_capture_seq();
     let csv_path = std::env::temp_dir().join(format!(
@@ -420,25 +683,17 @@ async fn launch_live_worker(
     let frames_written = Arc::new(AtomicUsize::new(0));
     let channels_slot = Arc::new(Mutex::new(Vec::<LiveChannelSpec>::new()));
     let error_slot = Arc::new(Mutex::new(None::<String>));
+    let guided_preset = input.guided.then_some(preset);
+    let custom_pids = input.custom_pids.clone();
+    let domain_filter = input.domain.clone();
 
     let handle = match adapter {
         LiveAdapterKind::Replay => {
-            let target = input.target.trim();
-            if target.is_empty() {
-                return Err((
-                    StatusCode::BAD_REQUEST,
-                    "select a session to replay in target".to_owned(),
-                ));
-            }
-            let (_row, session, _analysis) =
-                load_session_and_analysis(target).await.map_err(|e| {
-                    (
-                        StatusCode::NOT_FOUND,
-                        format!("failed to load session '{target}': {e}"),
-                    )
-                })?;
+            let session = resolve_replay_session(&input.target).await?;
             spawn_replay_worker(
                 session,
+                preset,
+                guided_preset,
                 input.speed,
                 input.max_frames,
                 csv_path.clone(),
@@ -461,7 +716,10 @@ async fn launch_live_worker(
                 target,
                 bus,
                 preset,
-                signal_defs,
+                guided_preset,
+                data_pack,
+                domain_filter,
+                custom_pids,
                 input.hz,
                 input.max_frames,
                 csv_path.clone(),
@@ -481,7 +739,10 @@ async fn launch_live_worker(
                 blobs,
                 bus,
                 preset,
-                signal_defs,
+                guided_preset,
+                data_pack,
+                domain_filter,
+                custom_pids,
                 input.hz,
                 input.max_frames,
                 csv_path.clone(),
@@ -672,37 +933,74 @@ fn snapshot_status() -> LiveStatusSnapshot {
     }
 }
 
-async fn resolve_signal_defs(
-    data_pack_id: Option<&str>,
-    bus: &str,
-    domain: Option<&str>,
-) -> Result<Vec<SignalDefPackEntry>, String> {
-    let Some(pack_id) = data_pack_id.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(Vec::new());
-    };
+async fn resolve_data_pack(data_pack_id: Option<&str>) -> Result<Option<DataPack>, String> {
     let packs = load_enabled_data_packs()
         .await
         .map_err(|e| format!("failed to load enabled data packs: {e}"))?;
-    let Some(pack) = packs.into_iter().find(|p| p.manifest.id == pack_id) else {
-        return Err(format!("enabled data pack '{pack_id}' was not found"));
+    let Some(pack_id) = data_pack_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        // Automatically enrich with the first enabled Data Pack that defines [[signal_defs]].
+        return Ok(packs.into_iter().find(|p| !p.signal_defs.is_empty()));
     };
-    let active_bus = bus.trim().to_ascii_lowercase();
-    let norm_domain = domain
+    if pack_id.eq_ignore_ascii_case("none") {
+        return Ok(None);
+    }
+    packs
+        .into_iter()
+        .find(|p| p.manifest.id == pack_id)
+        .map(Some)
+        .ok_or_else(|| format!("enabled data pack '{pack_id}' was not found"))
+}
+
+fn filter_mode01_by_custom(pids: Vec<Mode01Pid>, custom_pids: Option<&[u8]>) -> Vec<Mode01Pid> {
+    let Some(allowed) = custom_pids.filter(|s| !s.is_empty()) else {
+        return pids;
+    };
+    let filtered: Vec<Mode01Pid> = pids
+        .into_iter()
+        .filter(|p| allowed.contains(&p.pid_byte()))
+        .collect();
+    if filtered.is_empty() {
+        LivePreset::Baseline.pids().to_vec()
+    } else {
+        filtered
+    }
+}
+
+fn filter_oem_by_domain(
+    signals: Vec<SignalDefPackEntry>,
+    domain_filter: Option<&str>,
+) -> Vec<SignalDefPackEntry> {
+    let Some(want) = domain_filter
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase);
-    Ok(pack
-        .signal_defs
+        .map(str::to_ascii_lowercase)
+    else {
+        return signals;
+    };
+    signals
         .into_iter()
-        .filter(|sig| sig.effective_bus().eq_ignore_ascii_case(&active_bus))
         .filter(|sig| {
-            norm_domain.as_ref().is_none_or(|want| {
-                sig.domain
-                    .as_deref()
-                    .is_some_and(|have| have.eq_ignore_ascii_case(want))
-            })
+            sig.domain
+                .as_deref()
+                .is_some_and(|have| have.eq_ignore_ascii_case(&want))
         })
-        .collect())
+        .collect()
+}
+
+fn broadcast_capture_plan(plan: &veda_obd::ResolvedCapturePlan) {
+    let _ = live_hub().send(LiveStreamEvent::Plan {
+        preset: plan.preset.as_slug().to_owned(),
+        active_bus: plan.active_bus.as_slug().to_owned(),
+        skipped_mode01_pids: plan.skipped_mode01_pids.clone(),
+        skipped_oem_signals: plan.skipped_oem_signals.clone(),
+        notes: plan.notes.clone(),
+        drive_cues: plan
+            .preset
+            .drive_cues()
+            .iter()
+            .map(|&s| s.to_owned())
+            .collect(),
+    });
 }
 
 async fn load_kingpro_unlock_blobs() -> Result<UnlockBlobs, String> {
@@ -726,6 +1024,8 @@ async fn load_kingpro_unlock_blobs() -> Result<UnlockBlobs, String> {
 #[allow(clippy::too_many_arguments)]
 fn spawn_replay_worker(
     session: veda_core::Session,
+    preset: LivePreset,
+    guided_preset: Option<LivePreset>,
     speed: f64,
     max_frames: Option<usize>,
     csv_path: PathBuf,
@@ -735,10 +1035,13 @@ fn spawn_replay_worker(
     error_slot: Arc<Mutex<Option<String>>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
+        let plan = build_capture_plan(preset, TransportProfile::Replay, None, None, None);
+        broadcast_capture_plan(&plan);
         let mut source = ReplaySource::from_session(&session, speed);
         run_source_loop(
             LiveAdapterKind::Replay.as_str(),
             &mut source,
+            guided_preset,
             max_frames,
             &csv_path,
             &stop_flag,
@@ -754,7 +1057,10 @@ fn spawn_elm327_worker(
     target: String,
     bus: CanBus,
     preset: LivePreset,
-    signal_defs: Vec<SignalDefPackEntry>,
+    guided_preset: Option<LivePreset>,
+    data_pack: Option<DataPack>,
+    domain_filter: Option<String>,
+    custom_pids: Option<Vec<u8>>,
     hz: f64,
     max_frames: Option<usize>,
     csv_path: PathBuf,
@@ -764,23 +1070,53 @@ fn spawn_elm327_worker(
     error_slot: Arc<Mutex<Option<String>>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        let elm = match Elm327Transport::connect_and_init(
-            &target,
-            bus,
-            Duration::from_secs(5),
-            Duration::from_secs(3),
-        ) {
-            Ok(e) => e,
+        let stream = match open_elm327_stream(&target, Duration::from_secs(5)) {
+            Ok(s) => s,
             Err(e) => {
                 record_worker_error(&error_slot, e.to_string());
                 return;
             }
         };
-        let mut source =
-            ObdPollingSource::new(elm, preset.pids().to_vec(), hz).with_signal_defs(signal_defs);
+        let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
+        if let Err(e) = elm.initialize() {
+            record_worker_error(&error_slot, e.to_string());
+            return;
+        }
+        let profile = if elm
+            .adapter_info()
+            .is_some_and(|i| i.chip == ElmChipKind::Stn)
+        {
+            TransportProfile::StnAscii
+        } else {
+            TransportProfile::Elm327Ascii
+        };
+        let pre_plan = build_capture_plan(preset, profile, Some(bus), None, data_pack.as_ref());
+        if let Err(e) = elm.switch_bus(pre_plan.active_bus) {
+            record_worker_error(&error_slot, e.to_string());
+            return;
+        }
+        let supported = query_supported_mode01_pids(
+            &mut elm,
+            PCM_PHYSICAL_TX_ID,
+            PCM_PHYSICAL_RX_ID,
+            Duration::from_secs(2),
+        )
+        .ok();
+        let plan = build_capture_plan(
+            preset,
+            profile,
+            Some(bus),
+            supported.as_ref(),
+            data_pack.as_ref(),
+        );
+        broadcast_capture_plan(&plan);
+        let pids = filter_mode01_by_custom(plan.mode01_pids, custom_pids.as_deref());
+        let signals = filter_oem_by_domain(plan.oem_signals, domain_filter.as_deref());
+        let mut source = ObdPollingSource::new(elm, pids, hz).with_signal_defs(signals);
         run_source_loop(
             LiveAdapterKind::Elm327.as_str(),
             &mut source,
+            guided_preset,
             max_frames,
             &csv_path,
             &stop_flag,
@@ -797,7 +1133,10 @@ fn spawn_kingpro_worker(
     blobs: UnlockBlobs,
     bus: CanBus,
     preset: LivePreset,
-    signal_defs: Vec<SignalDefPackEntry>,
+    guided_preset: Option<LivePreset>,
+    data_pack: Option<DataPack>,
+    domain_filter: Option<String>,
+    custom_pids: Option<Vec<u8>>,
     hz: f64,
     max_frames: Option<usize>,
     csv_path: PathBuf,
@@ -807,11 +1146,37 @@ fn spawn_kingpro_worker(
     error_slot: Arc<Mutex<Option<String>>>,
 ) -> JoinHandle<()> {
     std::thread::spawn(move || {
-        let filter = CanFilter::for_signal_defs(&signal_defs);
+        let pre_plan = build_capture_plan(
+            preset,
+            TransportProfile::KingProRawCan,
+            Some(bus),
+            None,
+            data_pack.as_ref(),
+        );
+        let candidate_signals: Vec<SignalDefPackEntry> = data_pack
+            .as_ref()
+            .map(|pack| {
+                let domains = preset.domains();
+                let active_bus_slug = pre_plan.active_bus.as_slug();
+                let matched: Vec<_> = pack
+                    .signal_defs
+                    .iter()
+                    .filter(|sig| sig.effective_bus().eq_ignore_ascii_case(active_bus_slug))
+                    .filter(|sig| {
+                        sig.domain
+                            .as_deref()
+                            .is_some_and(|d| domains.iter().any(|w| w.eq_ignore_ascii_case(d)))
+                    })
+                    .cloned()
+                    .collect();
+                filter_oem_by_domain(matched, domain_filter.as_deref())
+            })
+            .unwrap_or_default();
+        let filter = CanFilter::for_signal_defs(&candidate_signals);
         let session = match KingProSession::connect_and_open_can(
             &target,
             &blobs,
-            bus,
+            pre_plan.active_bus,
             filter,
             Duration::from_secs(5),
             Duration::from_secs(3),
@@ -822,12 +1187,29 @@ fn spawn_kingpro_worker(
                 return;
             }
         };
-        let isotp = IsoTpChannel::new(session);
-        let mut source =
-            ObdPollingSource::new(isotp, preset.pids().to_vec(), hz).with_signal_defs(signal_defs);
+        let mut isotp = IsoTpChannel::new(session);
+        let supported = query_supported_mode01_pids(
+            &mut isotp,
+            PCM_PHYSICAL_TX_ID,
+            PCM_PHYSICAL_RX_ID,
+            Duration::from_secs(2),
+        )
+        .ok();
+        let plan = build_capture_plan(
+            preset,
+            TransportProfile::KingProRawCan,
+            Some(bus),
+            supported.as_ref(),
+            data_pack.as_ref(),
+        );
+        broadcast_capture_plan(&plan);
+        let pids = filter_mode01_by_custom(plan.mode01_pids, custom_pids.as_deref());
+        let signals = filter_oem_by_domain(plan.oem_signals, domain_filter.as_deref());
+        let mut source = ObdPollingSource::new(isotp, pids, hz).with_signal_defs(signals);
         run_source_loop(
             LiveAdapterKind::Kingpro.as_str(),
             &mut source,
+            guided_preset,
             max_frames,
             &csv_path,
             &stop_flag,
@@ -844,6 +1226,7 @@ fn spawn_kingpro_worker(
 fn run_source_loop<S: LiveSource>(
     adapter: &str,
     source: &mut S,
+    guided_preset: Option<LivePreset>,
     max_frames: Option<usize>,
     csv_path: &PathBuf,
     stop_flag: &AtomicBool,
@@ -882,10 +1265,13 @@ fn run_source_loop<S: LiveSource>(
                 let count = recorder.frames_written();
                 frames_written.store(count, Ordering::Relaxed);
                 maybe_emit_locator_anomaly(&frame, &mut last_locator_push);
+                let guided_phase =
+                    guided_preset.map(|preset| evaluate_guided_phase(preset, &frame));
                 let _ = live_hub().send(LiveStreamEvent::Frame {
                     timestamp_ms: frame.timestamp_ms,
                     values: frame.values,
                     frames_written: count,
+                    guided_phase,
                 });
             }
             Ok(None) => break,

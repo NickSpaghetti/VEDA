@@ -739,9 +739,11 @@ fn tui_live_replay_capture_opens_valid_workbench_state() -> Result<(), Box<dyn s
         target: fixture_path.display().to_string(),
         diagnoselog: None,
         bus: "hs-can".to_owned(),
-        preset: "basic".to_owned(),
-        hz: 2.0,
+        preset: "baseline".to_owned(),
+        data_pack: None,
+        hz: 1.5,
         speed: 0.0,
+        guided: true,
         max_frames: 3,
         output: None,
     };

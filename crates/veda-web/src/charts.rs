@@ -776,6 +776,14 @@ fn has_synthetic_total_trim(session: &Session) -> bool {
 
 fn resolve_lane_ids(session: &Session, requested: Option<&str>) -> Vec<String> {
     if let Some(raw) = requested {
+        if raw.trim().eq_ignore_ascii_case("all") {
+            return session
+                .channels()
+                .iter()
+                .filter(|ch| matches!(ch.values(), ChannelValues::Numeric(_)))
+                .map(|ch| ch.id().as_str().to_owned())
+                .collect();
+        }
         let sep = if raw.contains('|') { '|' } else { ',' };
         let mut chosen = Vec::new();
         for s in raw.split(sep).map(str::trim).filter(|s| !s.is_empty()) {

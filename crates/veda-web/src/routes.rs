@@ -150,6 +150,8 @@ pub mod web {
     pub const LIVE_STOP: &str = "/live/stop";
     /// Current live capture status JSON endpoint.
     pub const LIVE_STATUS: &str = "/live/status";
+    /// Run a live OBD-II and UDS DTC scan and recommend a generic capture preset.
+    pub const LIVE_SCAN: &str = "/live/scan";
     /// Server-Sent Events stream pushing live telemetry frames to uPlot.
     pub const LIVE_EVENTS: &str = "/live/events";
     /// Binary Inspector playground route.

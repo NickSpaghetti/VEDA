@@ -28,3 +28,31 @@ VEDA targets laptops, desktops, budget phones, Raspberry Pis, single-board compu
 - **Interactive CPU hotspots**: Use RustRover's built-in CPU Profiler (Linux `perf` flame graph and call tree with jump to source) or `cargo flamegraph --release`.
 - **Interactive memory and leak checks**: Use RustRover's Valgrind Memcheck integration or `dhat-rs` heap profiles.
 - **Microbenchmarks**: Use `divan` or `criterion` for hot paths (`parse_tc`, `analyze`, `validate`, `downsample_lttb`, and `export_mf4`). Add `iai-callgrind` when deterministic instruction-count tracking in CI is needed.
+
+## 4. Measured live OBD-II transport poll-rate budgets
+
+Live presets cap total channels (Mode `01` + OEM Mode `22` Data Pack enrichment) per transport so sample rates stay high instead of stalling behind slow Bluetooth or ASCII round-trips. Measure any adapter directly with:
+
+```bash
+veda obd bench-rate --adapter <kingpro|elm327|replay> --target <target> --bus hs-can --frames 5
+```
+
+### KingPro / EasyDiag 4 VCI (raw CAN over Bluetooth SPP, HS-CAN 500 kbps)
+
+Measured on live vehicle hardware (200 / 200 PIDs succeeded):
+
+| Channels | PIDs OK | Avg frame time | Frames / sec (Hz) | PIDs / sec |
+|---:|---:|---:|---:|---:|
+| 4 | 20 / 20 | 265 ms | 3.78 Hz | 15.1 PIDs/s |
+| 8 | 40 / 40 | 644 ms | 1.55 Hz | 12.4 PIDs/s |
+| 12 | 60 / 60 | 1,044 ms | 0.96 Hz | 11.5 PIDs/s |
+| 16 | 80 / 80 | 2,145 ms | 0.47 Hz | 7.5 PIDs/s |
+
+Configured budget in `veda-obd` (`TransportProfile`):
+
+| Transport profile | Max channels | Recommended Hz | MS-CAN support | Status |
+|---|---:|---:|---|---|
+| `KingProRawCan` | 10 | 1.5 Hz | Yes | Measured (HS-CAN) |
+| `Elm327Ascii` | 8 | 2.0 Hz | No (falls back to HS-CAN Mode 01) | Baseline estimate |
+| `StnAscii` | 12 | 3.0 Hz | Yes (`STP33` / `STP53`) | Baseline estimate |
+| `WicanRawCan` | 16 | 5.0 Hz | Yes | Pending live hardware run |
