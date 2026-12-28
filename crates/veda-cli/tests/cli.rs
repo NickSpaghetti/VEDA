@@ -500,3 +500,22 @@ fn cli_plugin_import_obdb_generates_verified_data_pack() -> Result<(), Box<dyn s
     let _ = fs::remove_dir_all(&tmp_dir);
     Ok(())
 }
+
+#[test]
+fn cli_obd_bench_rate_replay_measures_four_channel_tiers() -> Result<(), Box<dyn std::error::Error>>
+{
+    let out = Command::new(veda_bin())
+        .args(["obd", "bench-rate", "--adapter", "replay", "--frames", "2"])
+        .output()?;
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(doc["adapter"], "replay");
+    assert_eq!(doc["tiers"].as_array().map(Vec::len), Some(4));
+    assert_eq!(doc["tiers"][0]["channel_count"], 4);
+    assert_eq!(doc["tiers"][3]["channel_count"], 16);
+    Ok(())
+}

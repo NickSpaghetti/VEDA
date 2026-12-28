@@ -51,12 +51,24 @@ impl LiveAdapterKind {
 }
 
 /// Generic, vehicle-agnostic Mode 01 polling presets for `veda live`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LivePreset {
-    /// Core vitals: RPM, Vehicle Speed, Coolant Temp, Intake MAP, Throttle, Voltage.
+    /// Core vitals (legacy alias for `Baseline`): RPM, Speed, Coolant, MAP, Throttle, Voltage.
     Basic,
-    /// Fuel-trim diagnostics: RPM, Load, Coolant, STFT/LTFT B1/B2, MAP, IAT, MAF, Throttle, BARO.
+    /// Baseline / General Health: RPM, Load, Coolant, IAT, STFT/LTFT B1, MAP, MAF, Speed, Voltage.
+    Baseline,
+    /// Fuel Trim / Lean-Rich: STFT/LTFT B1/B2, MAP, MAF, Baro, RPM, Load, Fuel Status, EVAP Purge.
     FuelTrim,
+    /// Misfire / Rough Idle: RPM, Load, Timing Advance, STFT/LTFT B1, MAP, MAF, Coolant, Fuel Status.
+    Misfire,
+    /// Boost & Fuel Pressure: RPM, MAP, Baro, Throttle, Fuel Rail Pressure, STFT/LTFT B1, IAT, Load.
+    BoostFuel,
+    /// EVAP / Purge: EVAP Purge %, Vapor Pressure, Fuel Level, STFT/LTFT B1, Coolant, RPM.
+    Evap,
+    /// Cooling / Overheating: Coolant Temp, IAT, Ambient Temp, RPM, Load, Speed, Voltage.
+    Cooling,
+    /// Charging / Electrical: Control Module Voltage, RPM, Load, Coolant Temp.
+    Charging,
     /// Powertrain overview: RPM, Speed, Load, Coolant, MAP, IAT, Timing, Throttle, Fuel Rail, Voltage.
     Powertrain,
     /// All standard Mode 01 PIDs supported by `veda-obd`.
@@ -64,12 +76,33 @@ pub enum LivePreset {
 }
 
 impl LivePreset {
-    /// Parses a preset slug (`basic`, `fuel-trim`, `powertrain`, `full`).
+    /// Returns the 7 curated plain-English symptom/goal presets for guided live capture.
+    #[must_use]
+    pub const fn guided_presets() -> &'static [Self] {
+        &[
+            Self::Baseline,
+            Self::FuelTrim,
+            Self::Misfire,
+            Self::BoostFuel,
+            Self::Evap,
+            Self::Cooling,
+            Self::Charging,
+        ]
+    }
+
+    /// Parses a preset slug (`baseline`, `fuel-trim`, `misfire`, `boost-fuel`, `evap`, `cooling`,
+    /// `charging`, or legacy aliases `basic`, `powertrain`, `full`).
     #[must_use]
     pub fn from_slug(slug: &str) -> Option<Self> {
         match slug.trim().to_ascii_lowercase().as_str() {
             "basic" => Some(Self::Basic),
+            "baseline" | "general" | "health" => Some(Self::Baseline),
             "fuel-trim" | "fuel_trim" | "fueltrim" => Some(Self::FuelTrim),
+            "misfire" | "rough-idle" | "rough_idle" => Some(Self::Misfire),
+            "boost-fuel" | "boost_fuel" | "boost" => Some(Self::BoostFuel),
+            "evap" | "purge" => Some(Self::Evap),
+            "cooling" | "overheat" | "overheating" => Some(Self::Cooling),
+            "charging" | "electrical" | "battery" => Some(Self::Charging),
             "powertrain" => Some(Self::Powertrain),
             "full" => Some(Self::Full),
             _ => None,
@@ -81,14 +114,107 @@ impl LivePreset {
     pub const fn as_slug(self) -> &'static str {
         match self {
             Self::Basic => "basic",
+            Self::Baseline => "baseline",
             Self::FuelTrim => "fuel-trim",
+            Self::Misfire => "misfire",
+            Self::BoostFuel => "boost-fuel",
+            Self::Evap => "evap",
+            Self::Cooling => "cooling",
+            Self::Charging => "charging",
             Self::Powertrain => "powertrain",
             Self::Full => "full",
         }
     }
 
+    /// Plain-English display name shown in CLI, TUI, and Web preset pickers.
+    #[must_use]
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Basic => "Basic Vitals",
+            Self::Baseline => "Baseline / General Health",
+            Self::FuelTrim => "Fuel Trim / Lean-Rich",
+            Self::Misfire => "Misfire / Rough Idle",
+            Self::BoostFuel => "Boost & Fuel Pressure",
+            Self::Evap => "EVAP / Purge",
+            Self::Cooling => "Cooling / Overheating",
+            Self::Charging => "Charging / Electrical",
+            Self::Powertrain => "Powertrain Overview",
+            Self::Full => "Full Generic Mode 01",
+        }
+    }
+
+    /// Diagnostic domain tags used to match OEM `[[signal_defs]]` from Tier-1 Data Packs.
+    #[must_use]
+    pub const fn domains(self) -> &'static [&'static str] {
+        match self {
+            Self::Basic | Self::Baseline => &["engine", "fuel_trim"],
+            Self::FuelTrim => &["fuel_trim", "fuel", "evap"],
+            Self::Misfire => &["misfire", "cam_timing", "fuel_trim"],
+            Self::BoostFuel => &["boost", "fuel", "cam_timing"],
+            Self::Evap => &["evap", "fuel_trim"],
+            Self::Cooling => &["cooling"],
+            Self::Charging => &["battery"],
+            Self::Powertrain => &["engine", "boost", "transmission", "cam_timing"],
+            Self::Full => &[
+                "engine",
+                "fuel_trim",
+                "misfire",
+                "boost",
+                "cam_timing",
+                "fuel",
+                "evap",
+                "cooling",
+                "battery",
+                "transmission",
+            ],
+        }
+    }
+
+    /// Preset-specific plain-English driving cues displayed after the 5-second KOEO parity window.
+    #[must_use]
+    pub const fn drive_cues(self) -> &'static [&'static str] {
+        match self {
+            Self::Basic | Self::Baseline | Self::Powertrain | Self::Full => &[
+                "Start engine and hold warm idle for 20 seconds.",
+                "Drive steady light cruise (40-70 km/h) for 30 seconds.",
+                "Perform one smooth moderate acceleration pull, then coast back to idle.",
+            ],
+            Self::FuelTrim => &[
+                "Start engine and hold warm closed-loop idle for 30 seconds.",
+                "Hold steady 2,000-2,500 RPM light cruise for 30 seconds to separate vacuum leaks from fuel delivery.",
+                "Return to idle for 15 seconds to confirm trim stabilization.",
+            ],
+            Self::Misfire => &[
+                "Start engine and hold idle for 30 seconds while watching timing and trims.",
+                "Apply light load in a higher gear (1,500-2,500 RPM) where ignition misfires appear first.",
+                "Return to idle and note any rough-running window.",
+            ],
+            Self::BoostFuel => &[
+                "Confirm KOEO MAP matches Barometric Pressure within 5 kPa.",
+                "Warm up to operating temp, then perform one smooth moderate-to-brisk pull in 2nd or 3rd gear.",
+                "Lift throttle cleanly and coast down to verify decel fuel rail and bypass response.",
+            ],
+            Self::Evap => &[
+                "Hold warm idle for 30 seconds until closed-loop fuel control is active.",
+                "Drive steady light cruise for 60 seconds so the ECU commands EVAP purge open.",
+                "Watch STFT shift when commanded EVAP purge rises above 10%.",
+            ],
+            Self::Cooling => &[
+                "Hold idle while watching Coolant Temp climb steadily toward thermostat opening.",
+                "Drive steady cruise to verify airflow drops Coolant Temp cleanly.",
+                "Return to idle for 30 seconds to confirm cooling fan engagement.",
+            ],
+            Self::Charging => &[
+                "Record 5 seconds KOEO battery resting voltage.",
+                "Start engine and hold idle for 20 seconds to verify alternator charge recovery.",
+                "Turn on headlights and HVAC blower for 20 seconds to test loaded voltage stability.",
+            ],
+        }
+    }
+
     /// Returns the ordered list of generic Mode 01 PIDs for this preset.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn pids(self) -> &'static [Mode01Pid] {
         match self {
             Self::Basic => &[
@@ -99,19 +225,77 @@ impl LivePreset {
                 Mode01Pid::ThrottlePositionPct,
                 Mode01Pid::ControlModuleVoltageV,
             ],
-            Self::FuelTrim => &[
+            Self::Baseline => &[
                 Mode01Pid::EngineRpm,
                 Mode01Pid::CalculatedLoadPct,
                 Mode01Pid::CoolantTempC,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::MafGramsPerSec,
+                Mode01Pid::BarometricPressureKpa,
+                Mode01Pid::VehicleSpeedKmh,
+                Mode01Pid::ControlModuleVoltageV,
+            ],
+            Self::FuelTrim => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::FuelSystemStatus,
                 Mode01Pid::StftBank1Pct,
                 Mode01Pid::LtftBank1Pct,
                 Mode01Pid::StftBank2Pct,
                 Mode01Pid::LtftBank2Pct,
                 Mode01Pid::IntakeMapKpa,
-                Mode01Pid::IntakeAirTempC,
                 Mode01Pid::MafGramsPerSec,
-                Mode01Pid::ThrottlePositionPct,
                 Mode01Pid::BarometricPressureKpa,
+                Mode01Pid::EvapPurgePct,
+            ],
+            Self::Misfire => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::TimingAdvanceDeg,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::MafGramsPerSec,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::FuelSystemStatus,
+            ],
+            Self::BoostFuel => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::BarometricPressureKpa,
+                Mode01Pid::ThrottlePositionPct,
+                Mode01Pid::FuelRailGaugePressureKpa,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::CalculatedLoadPct,
+            ],
+            Self::Evap => &[
+                Mode01Pid::EvapPurgePct,
+                Mode01Pid::EvapVaporPressurePa,
+                Mode01Pid::FuelLevelPct,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::EngineRpm,
+            ],
+            Self::Cooling => &[
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::AmbientAirTempC,
+                Mode01Pid::EngineRpm,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::VehicleSpeedKmh,
+                Mode01Pid::ControlModuleVoltageV,
+            ],
+            Self::Charging => &[
+                Mode01Pid::ControlModuleVoltageV,
+                Mode01Pid::EngineRpm,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::CoolantTempC,
             ],
             Self::Powertrain => &[
                 Mode01Pid::EngineRpm,
@@ -130,6 +314,7 @@ impl LivePreset {
                 Mode01Pid::EngineRpm,
                 Mode01Pid::VehicleSpeedKmh,
                 Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::FuelSystemStatus,
                 Mode01Pid::CoolantTempC,
                 Mode01Pid::StftBank1Pct,
                 Mode01Pid::LtftBank1Pct,
@@ -143,6 +328,9 @@ impl LivePreset {
                 Mode01Pid::ThrottlePositionPct,
                 Mode01Pid::RunTimeSinceStartSec,
                 Mode01Pid::FuelRailGaugePressureKpa,
+                Mode01Pid::EvapPurgePct,
+                Mode01Pid::FuelLevelPct,
+                Mode01Pid::EvapVaporPressurePa,
                 Mode01Pid::BarometricPressureKpa,
                 Mode01Pid::ControlModuleVoltageV,
                 Mode01Pid::AmbientAirTempC,

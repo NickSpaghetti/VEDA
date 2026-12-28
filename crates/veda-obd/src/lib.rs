@@ -8,6 +8,7 @@
 
 pub mod elm327;
 pub mod error;
+pub mod guided;
 pub mod isotp;
 pub mod kingpro;
 pub mod obd;
@@ -19,11 +20,17 @@ pub mod uds;
 
 pub use elm327::{Elm327Transport, ElmAdapterInfo, ElmChipKind, parse_elm327_response};
 pub use error::ObdError;
+pub use guided::{
+    BENCH_CHANNEL_TIERS, GuidedCapturePhase, KOEO_DURATION_MS, KoeoParityReadout,
+    PresetRecommendation, RateBenchReport, RateBenchTier, ResolvedCapturePlan, SkippedSignalNote,
+    TransportPollBudget, TransportProfile, build_capture_plan, evaluate_guided_phase,
+    recommend_presets_for_dtcs, run_poll_rate_benchmark,
+};
 pub use isotp::IsoTpChannel;
 pub use obd::{
     LiveSanityCheckResult, Mode01Pid, OBD2_FUNCTIONAL_TX_ID, PCM_PHYSICAL_RX_ID,
-    PCM_PHYSICAL_TX_ID, RedactedVin, query_mode01_pid, query_mode02_pid, query_mode09_vin,
-    read_uds_did, run_live_sanity_check,
+    PCM_PHYSICAL_TX_ID, RedactedVin, SupportedPidSet, query_mode01_pid, query_mode02_pid,
+    query_mode09_vin, query_supported_mode01_pids, read_uds_did, run_live_sanity_check,
 };
 pub use recorder::CrashSafeCsvRecorder;
 pub use replay::{

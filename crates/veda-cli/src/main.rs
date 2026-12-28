@@ -200,6 +200,9 @@ enum Commands {
         /// Replay speed multiplier for `--adapter replay` (`1.0` real-time, `0.0` instant).
         #[arg(long, default_value_t = 1.0)]
         speed: f64,
+        /// Enable guided 5-second KOEO parity start and preset drive cues on stderr.
+        #[arg(long, default_value_t = false)]
+        guided: bool,
         /// Output CSV path for crash-safe incremental recording.
         #[arg(short, long)]
         output: PathBuf,
@@ -288,6 +291,7 @@ fn main() -> ExitCode {
             hz,
             max_frames,
             speed,
+            guided,
             output,
         } => live::run_live(&live::LiveOptions {
             adapter,
@@ -300,6 +304,7 @@ fn main() -> ExitCode {
             hz,
             max_frames,
             speed,
+            guided,
             output,
         }),
     }

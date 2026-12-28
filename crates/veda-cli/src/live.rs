@@ -7,11 +7,13 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::ValueEnum;
-use veda_core::data_pack::{SignalDefPackEntry, parse_data_pack_toml};
+use veda_core::data_pack::{DataPack, parse_data_pack_toml};
 use veda_obd::kingpro::{DEFAULT_MAX_LOG_BYTES, KingProSession, extract_unlock_blobs_from_reader};
 use veda_obd::{
-    CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, IsoTpChannel,
-    LiveAdapterKind, LivePreset, LiveSource, ObdPollingSource, ReplaySource,
+    CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, ElmChipKind,
+    GuidedCapturePhase, IsoTpChannel, LiveAdapterKind, LivePreset, LiveSource, ObdPollingSource,
+    PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, ReplaySource, TransportProfile, build_capture_plan,
+    evaluate_guided_phase, open_elm327_stream, query_supported_mode01_pids,
 };
 
 /// Adapter backend selected by `veda live --adapter`.
@@ -58,20 +60,32 @@ pub struct LiveOptions {
     pub max_frames: Option<usize>,
     /// Replay speed multiplier for `--adapter replay` (`1.0` real-time, `0.0` instant).
     pub speed: f64,
+    /// Enable guided 5-second KOEO parity start and preset drive cues on stderr.
+    pub guided: bool,
     /// Output path for the crash-safe incremental CSV recording.
     pub output: PathBuf,
+}
+
+struct LiveRunSummary {
+    frames_written: usize,
+    active_bus: String,
+    skipped_mode01_pids: Vec<String>,
+    notes: Vec<String>,
 }
 
 /// Runs `veda live` and emits a structured JSON summary to stdout on completion.
 #[must_use]
 pub fn run_live(opts: &LiveOptions) -> ExitCode {
     match execute_live(opts) {
-        Ok(frames) => {
+        Ok(summary) => {
             if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
                 "status": "ok",
                 "adapter": LiveAdapterKind::from(opts.adapter).as_str(),
+                "active_bus": summary.active_bus,
                 "output": opts.output.display().to_string(),
-                "frames_written": frames,
+                "frames_written": summary.frames_written,
+                "skipped_mode01_pids": summary.skipped_mode01_pids,
+                "notes": summary.notes,
             })) {
                 println!("{json}");
             }
@@ -91,108 +105,231 @@ pub fn run_live(opts: &LiveOptions) -> ExitCode {
     }
 }
 
-fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
+fn execute_live(opts: &LiveOptions) -> Result<LiveRunSummary, String> {
     let Some(preset) = LivePreset::from_slug(&opts.preset) else {
         return Err(
-            "unsupported --preset; expected 'basic', 'fuel-trim', 'powertrain', or 'full'"
+            "unsupported --preset; expected 'baseline', 'fuel-trim', 'misfire', 'boost-fuel', 'evap', 'cooling', 'charging', 'basic', 'powertrain', or 'full'"
                 .to_owned(),
         );
     };
     let Some(bus) = CanBus::from_slug(&opts.bus) else {
         return Err("unsupported --bus; expected 'hs-can' or 'ms-can'".to_owned());
     };
-    let bus_slug = opts.bus.trim().to_ascii_lowercase();
-    let signal_defs =
-        load_pack_signals(opts.data_pack.as_deref(), &bus_slug, opts.domain.as_deref())?;
+    let data_pack = load_data_pack(opts.data_pack.as_deref())?;
 
     match opts.adapter {
         LiveAdapter::Replay => {
             let mut source = ReplaySource::from_file(Path::new(&opts.target), opts.speed)
                 .map_err(|e| e.to_string())?;
-            record_from_source(&mut source, &opts.output, opts.max_frames)
+            let frames = record_from_source(
+                &mut source,
+                &opts.output,
+                opts.max_frames,
+                opts.guided.then_some(preset),
+            )?;
+            Ok(LiveRunSummary {
+                frames_written: frames,
+                active_bus: bus.as_slug().to_owned(),
+                skipped_mode01_pids: Vec::new(),
+                notes: Vec::new(),
+            })
         }
         LiveAdapter::Elm327 => {
-            let elm = Elm327Transport::connect_and_init(
-                &opts.target,
-                bus,
-                Duration::from_secs(5),
-                Duration::from_secs(3),
-            )
-            .map_err(|e| e.to_string())?;
-            let mut source = ObdPollingSource::new(elm, preset.pids().to_vec(), opts.hz)
-                .with_signal_defs(signal_defs);
-            record_from_source(&mut source, &opts.output, opts.max_frames)
-        }
-        LiveAdapter::Kingpro => {
-            let Some(ref log_path) = opts.diagnoselog else {
-                return Err(
-                    "--diagnoselog <path> is required when using --adapter kingpro".to_owned(),
-                );
+            // Initialize before bus switching so plain ELM327 adapters gracefully fall back
+            // from MS-CAN to HS-CAN Mode 01 via build_capture_plan instead of aborting.
+            let stream = open_elm327_stream(&opts.target, Duration::from_secs(5))
+                .map_err(|e| e.to_string())?;
+            let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
+            let _ = elm.initialize().map_err(|e| e.to_string())?;
+            let profile = if elm
+                .adapter_info()
+                .is_some_and(|i| i.chip == ElmChipKind::Stn)
+            {
+                TransportProfile::StnAscii
+            } else {
+                TransportProfile::Elm327Ascii
             };
-            let file = File::open(log_path)
-                .map_err(|e| format!("failed to open {}: {e}", log_path.display()))?;
-            let extracted =
-                extract_unlock_blobs_from_reader(BufReader::new(file), DEFAULT_MAX_LOG_BYTES)
-                    .map_err(|e| e.to_string())?;
-            let can_filter = CanFilter::for_signal_defs(&signal_defs);
-            let session = KingProSession::connect_and_open_can(
-                &opts.target,
-                &extracted.blobs,
-                bus,
-                can_filter,
-                Duration::from_secs(5),
-                Duration::from_secs(3),
+            let pre_plan = build_capture_plan(preset, profile, Some(bus), None, data_pack.as_ref());
+            elm.switch_bus(pre_plan.active_bus)
+                .map_err(|e| e.to_string())?;
+            let supported = query_supported_mode01_pids(
+                &mut elm,
+                PCM_PHYSICAL_TX_ID,
+                PCM_PHYSICAL_RX_ID,
+                Duration::from_secs(2),
             )
-            .map_err(|e| e.to_string())?;
-            let isotp = IsoTpChannel::new(session);
-            let mut source = ObdPollingSource::new(isotp, preset.pids().to_vec(), opts.hz)
-                .with_signal_defs(signal_defs);
-            let res = record_from_source(&mut source, &opts.output, opts.max_frames);
-            let mut session = source.into_inner().into_inner();
-            let _ = session.close_can();
-            res
+            .ok();
+            let plan = build_capture_plan(
+                preset,
+                profile,
+                Some(bus),
+                supported.as_ref(),
+                data_pack.as_ref(),
+            );
+            let signals = filter_by_optional_domain(plan.oem_signals, opts.domain.as_deref());
+            let mut source =
+                ObdPollingSource::new(elm, plan.mode01_pids, opts.hz).with_signal_defs(signals);
+            let frames = record_from_source(
+                &mut source,
+                &opts.output,
+                opts.max_frames,
+                opts.guided.then_some(preset),
+            )?;
+            Ok(LiveRunSummary {
+                frames_written: frames,
+                active_bus: plan.active_bus.as_slug().to_owned(),
+                skipped_mode01_pids: plan.skipped_mode01_pids,
+                notes: plan.notes,
+            })
         }
+        LiveAdapter::Kingpro => execute_kingpro_live(opts, preset, bus, data_pack.as_ref()),
     }
 }
 
-fn load_pack_signals(
-    pack_path: Option<&Path>,
-    active_bus: &str,
-    domain_filter: Option<&str>,
-) -> Result<Vec<SignalDefPackEntry>, String> {
+fn execute_kingpro_live(
+    opts: &LiveOptions,
+    preset: LivePreset,
+    bus: CanBus,
+    data_pack: Option<&DataPack>,
+) -> Result<LiveRunSummary, String> {
+    let Some(ref log_path) = opts.diagnoselog else {
+        return Err("--diagnoselog <path> is required when using --adapter kingpro".to_owned());
+    };
+    let file =
+        File::open(log_path).map_err(|e| format!("failed to open {}: {e}", log_path.display()))?;
+    let extracted = extract_unlock_blobs_from_reader(BufReader::new(file), DEFAULT_MAX_LOG_BYTES)
+        .map_err(|e| e.to_string())?;
+    let pre_plan = build_capture_plan(
+        preset,
+        TransportProfile::KingProRawCan,
+        Some(bus),
+        None,
+        data_pack,
+    );
+    // Cover all candidate domain+bus OEM signals before budget truncation so signals added after
+    // supported-PID filtering frees channel slots are never dropped by the hardware CAN filter.
+    let candidate_signals: Vec<veda_core::data_pack::SignalDefPackEntry> = data_pack
+        .map(|pack| {
+            let domains = preset.domains();
+            let active_bus_slug = pre_plan.active_bus.as_slug();
+            let matched: Vec<_> = pack
+                .signal_defs
+                .iter()
+                .filter(|sig| sig.effective_bus().eq_ignore_ascii_case(active_bus_slug))
+                .filter(|sig| {
+                    sig.domain
+                        .as_deref()
+                        .is_some_and(|d| domains.iter().any(|want| want.eq_ignore_ascii_case(d)))
+                })
+                .cloned()
+                .collect();
+            filter_by_optional_domain(matched, opts.domain.as_deref())
+        })
+        .unwrap_or_default();
+    let can_filter = CanFilter::for_signal_defs(&candidate_signals);
+    let session = KingProSession::connect_and_open_can(
+        &opts.target,
+        &extracted.blobs,
+        pre_plan.active_bus,
+        can_filter,
+        Duration::from_secs(5),
+        Duration::from_secs(3),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut isotp = IsoTpChannel::new(session);
+    let supported = query_supported_mode01_pids(
+        &mut isotp,
+        PCM_PHYSICAL_TX_ID,
+        PCM_PHYSICAL_RX_ID,
+        Duration::from_secs(2),
+    )
+    .ok();
+    let plan = build_capture_plan(
+        preset,
+        TransportProfile::KingProRawCan,
+        Some(bus),
+        supported.as_ref(),
+        data_pack,
+    );
+    let signals = filter_by_optional_domain(plan.oem_signals, opts.domain.as_deref());
+    let mut source =
+        ObdPollingSource::new(isotp, plan.mode01_pids, opts.hz).with_signal_defs(signals);
+    let res = record_from_source(
+        &mut source,
+        &opts.output,
+        opts.max_frames,
+        opts.guided.then_some(preset),
+    );
+    let mut session = source.into_inner().into_inner();
+    let _ = session.close_can();
+    Ok(LiveRunSummary {
+        frames_written: res?,
+        active_bus: plan.active_bus.as_slug().to_owned(),
+        skipped_mode01_pids: plan.skipped_mode01_pids,
+        notes: plan.notes,
+    })
+}
+
+fn load_data_pack(pack_path: Option<&Path>) -> Result<Option<DataPack>, String> {
     let Some(path) = pack_path else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     let raw = fs::read_to_string(path)
         .map_err(|e| format!("failed to read data pack {}: {e}", path.display()))?;
-    let pack = parse_data_pack_toml(&raw)?;
-    let norm_domain = domain_filter.map(|d| d.trim().to_ascii_lowercase());
-    let filtered = pack
-        .signal_defs
+    parse_data_pack_toml(&raw).map(Some)
+}
+
+fn filter_by_optional_domain(
+    signals: Vec<veda_core::data_pack::SignalDefPackEntry>,
+    domain_filter: Option<&str>,
+) -> Vec<veda_core::data_pack::SignalDefPackEntry> {
+    let Some(want) = domain_filter.map(|d| d.trim().to_ascii_lowercase()) else {
+        return signals;
+    };
+    signals
         .into_iter()
-        .filter(|sig| sig.effective_bus().eq_ignore_ascii_case(active_bus))
         .filter(|sig| {
-            norm_domain.as_ref().is_none_or(|want| {
-                sig.domain
-                    .as_deref()
-                    .is_some_and(|have| have.eq_ignore_ascii_case(want))
-            })
+            sig.domain
+                .as_deref()
+                .is_some_and(|have| have.eq_ignore_ascii_case(&want))
         })
-        .collect();
-    Ok(filtered)
+        .collect()
 }
 
 fn record_from_source<S: LiveSource>(
     source: &mut S,
     output_path: &Path,
     max_frames: Option<usize>,
+    guided_preset: Option<LivePreset>,
 ) -> Result<usize, String> {
     let mut recorder = CrashSafeCsvRecorder::create(output_path, source.channels().to_vec())
         .map_err(|e| e.to_string())?;
+    let mut last_cue_step: Option<usize> = None;
 
     while max_frames.is_none_or(|limit| recorder.frames_written() < limit) {
         match source.next_frame().map_err(|e| e.to_string())? {
-            Some(frame) => recorder.write_frame(&frame).map_err(|e| e.to_string())?,
+            Some(frame) => {
+                if let Some(preset) = guided_preset {
+                    match evaluate_guided_phase(preset, &frame) {
+                        GuidedCapturePhase::KoeoParity(r) => {
+                            eprintln!(
+                                "[KOEO {}ms left] engine_off={} map_baro_ok={:?}",
+                                r.remaining_ms, r.engine_off, r.map_baro_ok
+                            );
+                        }
+                        GuidedCapturePhase::DriveCue {
+                            step_index,
+                            total_steps,
+                            cue,
+                        } if last_cue_step != Some(step_index) => {
+                            eprintln!("[Drive {}/{}] {cue}", step_index + 1, total_steps);
+                            last_cue_step = Some(step_index);
+                        }
+                        GuidedCapturePhase::DriveCue { .. } => {}
+                    }
+                }
+                recorder.write_frame(&frame).map_err(|e| e.to_string())?;
+            }
             None => break,
         }
     }
