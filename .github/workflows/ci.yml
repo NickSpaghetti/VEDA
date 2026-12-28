@@ -124,6 +124,7 @@ jobs:
       - name: Run contracts check, Clippy (-D warnings), and workspace tests
         run: |
           docker run --rm \
+            -u "$(id -u):$(id -g)" \
             -v "$(pwd):/workspace" \
             -w /workspace \
             -e CARGO_INCREMENTAL=0 \
