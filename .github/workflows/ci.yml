@@ -117,18 +117,23 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: target
-          key: veda-target-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'mise.toml') }}
+          key: veda-target-v2-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'mise.toml') }}
           restore-keys: |
-            veda-target-${{ runner.os }}-
+            veda-target-v2-${{ runner.os }}-
 
-      - name: Verify open data contracts and OpenAPI spec
-        run: make contracts-check SKIP_BUILD=1
+      - name: Run contracts check, Clippy (-D warnings), and workspace tests
+        run: make ci-lint-test SKIP_BUILD=1
 
-      - name: Run Clippy (-D warnings)
-        run: make lint SKIP_BUILD=1
-
-      - name: Run workspace tests
-        run: make test SKIP_BUILD=1
+      - name: Prune workspace artifacts before saving cache
+        if: always()
+        run: |
+          rm -rf \
+            target/debug/incremental \
+            target/debug/veda* \
+            target/debug/deps/veda* \
+            target/debug/deps/libveda* \
+            target/debug/.fingerprint/veda-* \
+            target/debug/build/veda-*
 
   prod-and-perf:
     name: Prod Build & Perf Gate (64m RAM, 0.5 CPU)
