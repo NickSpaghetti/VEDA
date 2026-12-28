@@ -237,6 +237,10 @@ pub struct ResolvedCapturePlan {
 /// Resolves a generic [`LivePreset`] against ECU supported-PID bitmasks, transport capabilities,
 /// and an optional Tier-1 Data Pack using a single-bus-per-capture policy.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential bitmask filtering, role deduplication, budget prioritization, capability notices, and OEM enrichment"
+)]
 pub fn build_capture_plan(
     preset: LivePreset,
     transport: TransportProfile,
@@ -248,7 +252,7 @@ pub fn build_capture_plan(
     let mut notes = Vec::new();
 
     // 1. Intersect Mode 01 preset PIDs with ECU-supported bitmasks when available.
-    let (mut mode01_pids, skipped_mode01_pids) = match supported_pids {
+    let (mut mode01_pids, mut skipped_mode01_pids) = match supported_pids {
         Some(mask) => {
             let (ok, dropped) = mask.filter_pids(preset.pids());
             let dropped_names: Vec<String> = dropped
@@ -272,10 +276,30 @@ pub fn build_capture_plan(
         None => (preset.pids().to_vec(), Vec::new()),
     };
 
-    // Cap Mode 01 PIDs themselves if a preset exceeds a tight transport budget.
+    // 1b. Smart role deduplication: prefer wideband O2 (0x34 > 0x24) over narrowband (0x14),
+    // and prefer gauge FRP (0x23) over fallback rail pressure PIDs so poll slots are never wasted.
+    mode01_pids = deduplicate_sensor_roles(mode01_pids);
+
+    // 1c. Prioritize core analyzer-required PIDs before trimming to transport poll-rate budget.
+    prioritize_core_analyzer_pids(preset, &mut mode01_pids);
     if mode01_pids.len() > budget.max_channels {
-        mode01_pids.truncate(budget.max_channels);
+        let trimmed: Vec<String> = mode01_pids
+            .drain(budget.max_channels..)
+            .map(|p| p.canonical_name().to_owned())
+            .collect();
+        if !trimmed.is_empty() {
+            notes.push(format!(
+                "Trimmed {} secondary channel(s) to stay within the {}-channel poll-rate budget: {}.",
+                trimmed.len(),
+                budget.max_channels,
+                trimmed.join(", ")
+            ));
+            skipped_mode01_pids.extend(trimmed);
+        }
     }
+
+    // 1d. Upfront pre-drive capability notices if ECU/budget dropped a PID needed by an analyzer check.
+    append_capability_notices(preset, &mode01_pids, &mut notes);
 
     // 2. Resolve single active CAN bus (no mid-capture bus switching).
     let active_bus = match requested_bus {
@@ -350,6 +374,232 @@ pub fn build_capture_plan(
         oem_signals,
         skipped_oem_signals,
         notes,
+    }
+}
+
+/// Deduplicates overlapping sensor roles so poll slots are never wasted on redundant PIDs.
+///
+/// - Bank 1 Sensor 1 O2: prefers `0x34` (wideband current) > `0x24` (wideband voltage) > `0x14` (narrowband).
+/// - Bank 2 Sensor 1 O2: prefers `0x38` (wideband current) > `0x28` (wideband voltage) > `0x18` (narrowband).
+/// - Fuel Rail Pressure: prefers `0x23` (gauge FRP) > `0x59` (absolute FRP) > `0x22` (relative FRP) > `0x0A` (fuel pressure).
+fn deduplicate_sensor_roles(pids: Vec<Mode01Pid>) -> Vec<Mode01Pid> {
+    let best_b1_o2 = [
+        Mode01Pid::WidebandO2B1S1LambdaCurrent,
+        Mode01Pid::WidebandO2B1S1LambdaVoltage,
+        Mode01Pid::O2SensorB1S1VoltageV,
+    ]
+    .into_iter()
+    .find(|want| pids.contains(want));
+
+    let best_b2_o2 = [
+        Mode01Pid::WidebandO2B2S1LambdaCurrent,
+        Mode01Pid::WidebandO2B2S1LambdaVoltage,
+        Mode01Pid::O2SensorB2S1VoltageV,
+    ]
+    .into_iter()
+    .find(|want| pids.contains(want));
+
+    let best_frp = [
+        Mode01Pid::FuelRailGaugePressureKpa,
+        Mode01Pid::FuelRailAbsPressureKpa,
+        Mode01Pid::FuelRailRelPressureKpa,
+        Mode01Pid::FuelPressureKpa,
+    ]
+    .into_iter()
+    .find(|want| pids.contains(want));
+
+    pids.into_iter()
+        .filter(|&p| {
+            if matches!(
+                p,
+                Mode01Pid::WidebandO2B1S1LambdaCurrent
+                    | Mode01Pid::WidebandO2B1S1LambdaVoltage
+                    | Mode01Pid::O2SensorB1S1VoltageV
+            ) {
+                return best_b1_o2 == Some(p);
+            }
+            if matches!(
+                p,
+                Mode01Pid::WidebandO2B2S1LambdaCurrent
+                    | Mode01Pid::WidebandO2B2S1LambdaVoltage
+                    | Mode01Pid::O2SensorB2S1VoltageV
+            ) {
+                return best_b2_o2 == Some(p);
+            }
+            if matches!(
+                p,
+                Mode01Pid::FuelRailGaugePressureKpa
+                    | Mode01Pid::FuelRailAbsPressureKpa
+                    | Mode01Pid::FuelRailRelPressureKpa
+                    | Mode01Pid::FuelPressureKpa
+            ) {
+                return best_frp == Some(p);
+            }
+            true
+        })
+        .collect()
+}
+
+/// Returns `true` when `pid` is required by `veda-core::analyze_session` or
+/// `evaluate_first_look_health_with_profile` for `preset`'s diagnostic domain.
+const fn is_core_analyzer_pid(preset: LivePreset, pid: Mode01Pid) -> bool {
+    match preset {
+        LivePreset::Baseline => matches!(
+            pid,
+            Mode01Pid::EngineRpm
+                | Mode01Pid::FuelSystemStatus
+                | Mode01Pid::StftBank1Pct
+                | Mode01Pid::LtftBank1Pct
+                | Mode01Pid::IntakeMapKpa
+                | Mode01Pid::BarometricPressureKpa
+                | Mode01Pid::CoolantTempC
+                | Mode01Pid::IntakeAirTempC
+                | Mode01Pid::AmbientAirTempC
+                | Mode01Pid::ControlModuleVoltageV
+                | Mode01Pid::WidebandO2B1S1LambdaCurrent
+                | Mode01Pid::WidebandO2B1S1LambdaVoltage
+                | Mode01Pid::O2SensorB1S1VoltageV
+        ),
+        LivePreset::FuelTrim => matches!(
+            pid,
+            Mode01Pid::EngineRpm
+                | Mode01Pid::FuelSystemStatus
+                | Mode01Pid::StftBank1Pct
+                | Mode01Pid::LtftBank1Pct
+                | Mode01Pid::IntakeMapKpa
+                | Mode01Pid::BarometricPressureKpa
+                | Mode01Pid::EvapPurgePct
+                | Mode01Pid::WidebandO2B1S1LambdaCurrent
+                | Mode01Pid::WidebandO2B1S1LambdaVoltage
+                | Mode01Pid::O2SensorB1S1VoltageV
+        ),
+        LivePreset::Misfire => matches!(
+            pid,
+            Mode01Pid::EngineRpm
+                | Mode01Pid::FuelSystemStatus
+                | Mode01Pid::TimingAdvanceDeg
+                | Mode01Pid::StftBank1Pct
+                | Mode01Pid::LtftBank1Pct
+                | Mode01Pid::IntakeMapKpa
+                | Mode01Pid::CoolantTempC
+                | Mode01Pid::MonitorStatusDtcCount
+        ),
+        LivePreset::BoostFuel => matches!(
+            pid,
+            Mode01Pid::EngineRpm
+                | Mode01Pid::IntakeMapKpa
+                | Mode01Pid::BarometricPressureKpa
+                | Mode01Pid::FuelRailGaugePressureKpa
+                | Mode01Pid::FuelRailAbsPressureKpa
+                | Mode01Pid::FuelRailRelPressureKpa
+                | Mode01Pid::FuelPressureKpa
+                | Mode01Pid::WidebandO2B1S1LambdaCurrent
+                | Mode01Pid::WidebandO2B1S1LambdaVoltage
+                | Mode01Pid::O2SensorB1S1VoltageV
+                | Mode01Pid::FuelSystemStatus
+                | Mode01Pid::StftBank1Pct
+                | Mode01Pid::LtftBank1Pct
+        ),
+        LivePreset::Evap => matches!(
+            pid,
+            Mode01Pid::EngineRpm
+                | Mode01Pid::FuelSystemStatus
+                | Mode01Pid::EvapPurgePct
+                | Mode01Pid::EvapVaporPressurePa
+                | Mode01Pid::StftBank1Pct
+                | Mode01Pid::LtftBank1Pct
+                | Mode01Pid::IntakeMapKpa
+                | Mode01Pid::FuelLevelPct
+        ),
+        LivePreset::Cooling => matches!(
+            pid,
+            Mode01Pid::CoolantTempC
+                | Mode01Pid::IntakeAirTempC
+                | Mode01Pid::AmbientAirTempC
+                | Mode01Pid::EngineRpm
+                | Mode01Pid::EngineOilTempC
+                | Mode01Pid::ControlModuleVoltageV
+                | Mode01Pid::VehicleSpeedKmh
+        ),
+        LivePreset::Charging => matches!(
+            pid,
+            Mode01Pid::ControlModuleVoltageV
+                | Mode01Pid::EngineRpm
+                | Mode01Pid::CoolantTempC
+                | Mode01Pid::MonitorStatusDtcCount
+        ),
+        LivePreset::Basic | LivePreset::Powertrain | LivePreset::Full => true,
+    }
+}
+
+/// Stable-partitions core analyzer-required PIDs ahead of secondary PIDs so budget
+/// trimming never drops a required diagnostic channel before optional ones.
+fn prioritize_core_analyzer_pids(preset: LivePreset, pids: &mut Vec<Mode01Pid>) {
+    let mut core = Vec::with_capacity(pids.len());
+    let mut secondary = Vec::new();
+    for pid in pids.drain(..) {
+        if is_core_analyzer_pid(preset, pid) {
+            core.push(pid);
+        } else {
+            secondary.push(pid);
+        }
+    }
+    pids.extend(core);
+    pids.extend(secondary);
+}
+
+/// Appends upfront pre-drive capability notes when the ECU or poll budget omitted a
+/// PID that one of `veda-core`'s deterministic checks depends on.
+fn append_capability_notices(preset: LivePreset, pids: &[Mode01Pid], notes: &mut Vec<String>) {
+    let has = |p: Mode01Pid| pids.contains(&p);
+    let has_lambda = has(Mode01Pid::WidebandO2B1S1LambdaCurrent)
+        || has(Mode01Pid::WidebandO2B1S1LambdaVoltage)
+        || has(Mode01Pid::O2SensorB1S1VoltageV)
+        || has(Mode01Pid::CommandedLambda);
+    let has_frp = has(Mode01Pid::FuelRailGaugePressureKpa)
+        || has(Mode01Pid::FuelRailAbsPressureKpa)
+        || has(Mode01Pid::FuelRailRelPressureKpa)
+        || has(Mode01Pid::FuelPressureKpa);
+
+    if matches!(
+        preset,
+        LivePreset::Baseline | LivePreset::FuelTrim | LivePreset::BoostFuel
+    ) && !(has(Mode01Pid::IntakeMapKpa) && has(Mode01Pid::BarometricPressureKpa))
+    {
+        notes.push(
+            "Pre-drive notice: ECU or budget omitted MAP (0x0B) or Baro (0x33); KOEO MAP parity check will be unavailable."
+                .to_owned(),
+        );
+    }
+    if matches!(preset, LivePreset::Baseline | LivePreset::Cooling)
+        && !(has(Mode01Pid::IntakeAirTempC) && has(Mode01Pid::AmbientAirTempC))
+    {
+        notes.push(
+            "Pre-drive notice: ECU or budget omitted IAT (0x0F) or Ambient Temp (0x46); KOEO thermal parity check will be unavailable."
+                .to_owned(),
+        );
+    }
+    if matches!(
+        preset,
+        LivePreset::Baseline | LivePreset::FuelTrim | LivePreset::BoostFuel
+    ) && !has_lambda
+    {
+        notes.push(
+            "Pre-drive notice: ECU or budget omitted Bank 1 O2 / Lambda; Lambda control check will be unavailable."
+                .to_owned(),
+        );
+    }
+    if preset == LivePreset::BoostFuel && !has_frp {
+        notes.push(
+            "Pre-drive notice: ECU or budget omitted Fuel Rail Pressure; FRP load stability check will be unavailable."
+                .to_owned(),
+        );
+    }
+    if matches!(preset, LivePreset::Evap | LivePreset::FuelTrim) && !has(Mode01Pid::EvapPurgePct) {
+        notes.push(
+            "Pre-drive notice: ECU or budget omitted Commanded EVAP Purge (0x2E); EVAP trim split check will be unavailable."
+                .to_owned(),
+        );
     }
 }
 

@@ -60,12 +60,14 @@ impl fmt::Debug for RedactedVin {
     }
 }
 
-/// Supported Mode 01 diagnostic PIDs (generic SAE J1979 standard set).
+/// Supported Mode 01 diagnostic PIDs (standard SAE J1979 numeric catalog `0x00..=0x7F`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode01Pid {
     /// PID `0x00`: Supported PIDs `[01..=20]` bitmask.
     SupportedPids01To20,
-    /// PID `0x03`: Fuel system status (Bank 1 status bitmask: `2` = closed loop).
+    /// PID `0x01`: Monitor status since DTCs cleared (bits 0..6 = stored DTC count).
+    MonitorStatusDtcCount,
+    /// PID `0x03`: Fuel system status (Bank 1 status bitmask: `2` = closed loop, `4` = CL-fault).
     FuelSystemStatus,
     /// PID `0x04`: Calculated engine load (`%`).
     CalculatedLoadPct,
@@ -93,32 +95,164 @@ pub enum Mode01Pid {
     IntakeAirTempC,
     /// PID `0x10`: Mass air flow rate (`g/s`).
     MafGramsPerSec,
-    /// PID `0x11`: Relative throttle position (`%`).
+    /// PID `0x11`: Throttle position (`%`).
     ThrottlePositionPct,
+    /// PID `0x14`: Narrowband O2 Bank 1 Sensor 1 voltage (`V`).
+    O2SensorB1S1VoltageV,
+    /// PID `0x15`: Narrowband O2 Bank 1 Sensor 2 voltage (`V`).
+    O2SensorB1S2VoltageV,
+    /// PID `0x18`: Narrowband O2 Bank 2 Sensor 1 voltage (`V`).
+    O2SensorB2S1VoltageV,
+    /// PID `0x19`: Narrowband O2 Bank 2 Sensor 2 voltage (`V`).
+    O2SensorB2S2VoltageV,
     /// PID `0x1F`: Run time since engine start (`s`).
     RunTimeSinceStartSec,
+    /// PID `0x21`: Distance traveled with MIL on (`km`).
+    DistanceWithMilKm,
+    /// PID `0x22`: Fuel rail pressure relative to manifold vacuum (`kPa`).
+    FuelRailRelPressureKpa,
     /// PID `0x23`: Fuel rail gauge pressure (`kPa`).
     FuelRailGaugePressureKpa,
+    /// PID `0x24`: Wideband O2 Bank 1 Sensor 1 equivalence ratio (`lambda`, voltage type).
+    WidebandO2B1S1LambdaVoltage,
+    /// PID `0x28`: Wideband O2 Bank 2 Sensor 1 equivalence ratio (`lambda`, voltage type).
+    WidebandO2B2S1LambdaVoltage,
+    /// PID `0x2C`: Commanded EGR (`%`).
+    CommandedEgrPct,
+    /// PID `0x2D`: EGR error (`%`).
+    EgrErrorPct,
     /// PID `0x2E`: Commanded evaporative purge (`%`).
     EvapPurgePct,
     /// PID `0x2F`: Fuel tank level input (`%`).
     FuelLevelPct,
+    /// PID `0x30`: Warm-ups since DTCs cleared.
+    WarmupsSinceClearCount,
+    /// PID `0x31`: Distance traveled since DTCs cleared (`km`).
+    DistanceSinceClearKm,
     /// PID `0x32`: Evaporative system vapor pressure (`Pa`).
     EvapVaporPressurePa,
     /// PID `0x33`: Absolute barometric pressure (`kPa`).
     BarometricPressureKpa,
+    /// PID `0x34`: Wideband O2 Bank 1 Sensor 1 equivalence ratio (`lambda`, current type).
+    WidebandO2B1S1LambdaCurrent,
+    /// PID `0x38`: Wideband O2 Bank 2 Sensor 1 equivalence ratio (`lambda`, current type).
+    WidebandO2B2S1LambdaCurrent,
+    /// PID `0x3C`: Catalyst temperature Bank 1 Sensor 1 (`°C`).
+    CatalystTempB1S1C,
+    /// PID `0x3D`: Catalyst temperature Bank 2 Sensor 1 (`°C`).
+    CatalystTempB2S1C,
+    /// PID `0x3E`: Catalyst temperature Bank 1 Sensor 2 (`°C`).
+    CatalystTempB1S2C,
     /// PID `0x42`: Control module voltage (`V`).
     ControlModuleVoltageV,
+    /// PID `0x43`: Absolute load value (`%`).
+    AbsoluteLoadPct,
+    /// PID `0x44`: Commanded air-fuel equivalence ratio (`lambda`).
+    CommandedLambda,
+    /// PID `0x45`: Relative throttle position (`%`).
+    RelativeThrottlePct,
     /// PID `0x46`: Ambient air temperature (`°C`).
     AmbientAirTempC,
+    /// PID `0x47`: Absolute throttle position B (`%`).
+    AbsoluteThrottleBPct,
+    /// PID `0x49`: Accelerator pedal position D (`%`).
+    AccelPedalDPct,
+    /// PID `0x4A`: Accelerator pedal position E (`%`).
+    AccelPedalEPct,
+    /// PID `0x4C`: Commanded throttle actuator control (`%`).
+    CommandedThrottleActuatorPct,
+    /// PID `0x52`: Ethanol fuel percentage (`%`).
+    EthanolFuelPct,
+    /// PID `0x59`: Fuel rail absolute pressure (`kPa`).
+    FuelRailAbsPressureKpa,
+    /// PID `0x5A`: Relative accelerator pedal position (`%`).
+    RelativeAccelPedalPct,
+    /// PID `0x5C`: Engine oil temperature (`°C`).
+    EngineOilTempC,
+    /// PID `0x5D`: Fuel injection timing (`deg`).
+    FuelInjectionTimingDeg,
+    /// PID `0x5E`: Engine fuel rate (`L/h`).
+    EngineFuelRateLph,
+    /// PID `0x61`: Driver's demand engine percent torque (`%`).
+    DriverDemandTorquePct,
+    /// PID `0x62`: Actual engine percent torque (`%`).
+    ActualEngineTorquePct,
+    /// PID `0x63`: Engine reference torque (`Nm`).
+    EngineReferenceTorqueNm,
 }
 
 impl Mode01Pid {
+    /// Returns every non-bitmask standard SAE J1979 Mode 01 PID supported by `veda-obd`.
+    #[must_use]
+    pub const fn all_standard() -> &'static [Self] {
+        &[
+            Self::MonitorStatusDtcCount,
+            Self::FuelSystemStatus,
+            Self::CalculatedLoadPct,
+            Self::CoolantTempC,
+            Self::StftBank1Pct,
+            Self::LtftBank1Pct,
+            Self::StftBank2Pct,
+            Self::LtftBank2Pct,
+            Self::FuelPressureKpa,
+            Self::IntakeMapKpa,
+            Self::EngineRpm,
+            Self::VehicleSpeedKmh,
+            Self::TimingAdvanceDeg,
+            Self::IntakeAirTempC,
+            Self::MafGramsPerSec,
+            Self::ThrottlePositionPct,
+            Self::O2SensorB1S1VoltageV,
+            Self::O2SensorB1S2VoltageV,
+            Self::O2SensorB2S1VoltageV,
+            Self::O2SensorB2S2VoltageV,
+            Self::RunTimeSinceStartSec,
+            Self::DistanceWithMilKm,
+            Self::FuelRailRelPressureKpa,
+            Self::FuelRailGaugePressureKpa,
+            Self::WidebandO2B1S1LambdaVoltage,
+            Self::WidebandO2B2S1LambdaVoltage,
+            Self::CommandedEgrPct,
+            Self::EgrErrorPct,
+            Self::EvapPurgePct,
+            Self::FuelLevelPct,
+            Self::WarmupsSinceClearCount,
+            Self::DistanceSinceClearKm,
+            Self::EvapVaporPressurePa,
+            Self::BarometricPressureKpa,
+            Self::WidebandO2B1S1LambdaCurrent,
+            Self::WidebandO2B2S1LambdaCurrent,
+            Self::CatalystTempB1S1C,
+            Self::CatalystTempB2S1C,
+            Self::CatalystTempB1S2C,
+            Self::ControlModuleVoltageV,
+            Self::AbsoluteLoadPct,
+            Self::CommandedLambda,
+            Self::RelativeThrottlePct,
+            Self::AmbientAirTempC,
+            Self::AbsoluteThrottleBPct,
+            Self::AccelPedalDPct,
+            Self::AccelPedalEPct,
+            Self::CommandedThrottleActuatorPct,
+            Self::EthanolFuelPct,
+            Self::FuelRailAbsPressureKpa,
+            Self::RelativeAccelPedalPct,
+            Self::EngineOilTempC,
+            Self::FuelInjectionTimingDeg,
+            Self::EngineFuelRateLph,
+            Self::DriverDemandTorquePct,
+            Self::ActualEngineTorquePct,
+            Self::EngineReferenceTorqueNm,
+        ]
+    }
+
     /// Returns the SAE J1979 PID byte.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn pid_byte(self) -> u8 {
         match self {
             Self::SupportedPids01To20 => 0x00,
+            Self::MonitorStatusDtcCount => 0x01,
             Self::FuelSystemStatus => 0x03,
             Self::CalculatedLoadPct => 0x04,
             Self::CoolantTempC => 0x05,
@@ -134,22 +268,57 @@ impl Mode01Pid {
             Self::IntakeAirTempC => 0x0F,
             Self::MafGramsPerSec => 0x10,
             Self::ThrottlePositionPct => 0x11,
+            Self::O2SensorB1S1VoltageV => 0x14,
+            Self::O2SensorB1S2VoltageV => 0x15,
+            Self::O2SensorB2S1VoltageV => 0x18,
+            Self::O2SensorB2S2VoltageV => 0x19,
             Self::RunTimeSinceStartSec => 0x1F,
+            Self::DistanceWithMilKm => 0x21,
+            Self::FuelRailRelPressureKpa => 0x22,
             Self::FuelRailGaugePressureKpa => 0x23,
+            Self::WidebandO2B1S1LambdaVoltage => 0x24,
+            Self::WidebandO2B2S1LambdaVoltage => 0x28,
+            Self::CommandedEgrPct => 0x2C,
+            Self::EgrErrorPct => 0x2D,
             Self::EvapPurgePct => 0x2E,
             Self::FuelLevelPct => 0x2F,
+            Self::WarmupsSinceClearCount => 0x30,
+            Self::DistanceSinceClearKm => 0x31,
             Self::EvapVaporPressurePa => 0x32,
             Self::BarometricPressureKpa => 0x33,
+            Self::WidebandO2B1S1LambdaCurrent => 0x34,
+            Self::WidebandO2B2S1LambdaCurrent => 0x38,
+            Self::CatalystTempB1S1C => 0x3C,
+            Self::CatalystTempB2S1C => 0x3D,
+            Self::CatalystTempB1S2C => 0x3E,
             Self::ControlModuleVoltageV => 0x42,
+            Self::AbsoluteLoadPct => 0x43,
+            Self::CommandedLambda => 0x44,
+            Self::RelativeThrottlePct => 0x45,
             Self::AmbientAirTempC => 0x46,
+            Self::AbsoluteThrottleBPct => 0x47,
+            Self::AccelPedalDPct => 0x49,
+            Self::AccelPedalEPct => 0x4A,
+            Self::CommandedThrottleActuatorPct => 0x4C,
+            Self::EthanolFuelPct => 0x52,
+            Self::FuelRailAbsPressureKpa => 0x59,
+            Self::RelativeAccelPedalPct => 0x5A,
+            Self::EngineOilTempC => 0x5C,
+            Self::FuelInjectionTimingDeg => 0x5D,
+            Self::EngineFuelRateLph => 0x5E,
+            Self::DriverDemandTorquePct => 0x61,
+            Self::ActualEngineTorquePct => 0x62,
+            Self::EngineReferenceTorqueNm => 0x63,
         }
     }
 
     /// Resolves a known SAE J1979 Mode 01 PID from its byte value.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn from_byte(byte: u8) -> Option<Self> {
         match byte {
             0x00 => Some(Self::SupportedPids01To20),
+            0x01 => Some(Self::MonitorStatusDtcCount),
             0x03 => Some(Self::FuelSystemStatus),
             0x04 => Some(Self::CalculatedLoadPct),
             0x05 => Some(Self::CoolantTempC),
@@ -165,23 +334,58 @@ impl Mode01Pid {
             0x0F => Some(Self::IntakeAirTempC),
             0x10 => Some(Self::MafGramsPerSec),
             0x11 => Some(Self::ThrottlePositionPct),
+            0x14 => Some(Self::O2SensorB1S1VoltageV),
+            0x15 => Some(Self::O2SensorB1S2VoltageV),
+            0x18 => Some(Self::O2SensorB2S1VoltageV),
+            0x19 => Some(Self::O2SensorB2S2VoltageV),
             0x1F => Some(Self::RunTimeSinceStartSec),
+            0x21 => Some(Self::DistanceWithMilKm),
+            0x22 => Some(Self::FuelRailRelPressureKpa),
             0x23 => Some(Self::FuelRailGaugePressureKpa),
+            0x24 => Some(Self::WidebandO2B1S1LambdaVoltage),
+            0x28 => Some(Self::WidebandO2B2S1LambdaVoltage),
+            0x2C => Some(Self::CommandedEgrPct),
+            0x2D => Some(Self::EgrErrorPct),
             0x2E => Some(Self::EvapPurgePct),
             0x2F => Some(Self::FuelLevelPct),
+            0x30 => Some(Self::WarmupsSinceClearCount),
+            0x31 => Some(Self::DistanceSinceClearKm),
             0x32 => Some(Self::EvapVaporPressurePa),
             0x33 => Some(Self::BarometricPressureKpa),
+            0x34 => Some(Self::WidebandO2B1S1LambdaCurrent),
+            0x38 => Some(Self::WidebandO2B2S1LambdaCurrent),
+            0x3C => Some(Self::CatalystTempB1S1C),
+            0x3D => Some(Self::CatalystTempB2S1C),
+            0x3E => Some(Self::CatalystTempB1S2C),
             0x42 => Some(Self::ControlModuleVoltageV),
+            0x43 => Some(Self::AbsoluteLoadPct),
+            0x44 => Some(Self::CommandedLambda),
+            0x45 => Some(Self::RelativeThrottlePct),
             0x46 => Some(Self::AmbientAirTempC),
+            0x47 => Some(Self::AbsoluteThrottleBPct),
+            0x49 => Some(Self::AccelPedalDPct),
+            0x4A => Some(Self::AccelPedalEPct),
+            0x4C => Some(Self::CommandedThrottleActuatorPct),
+            0x52 => Some(Self::EthanolFuelPct),
+            0x59 => Some(Self::FuelRailAbsPressureKpa),
+            0x5A => Some(Self::RelativeAccelPedalPct),
+            0x5C => Some(Self::EngineOilTempC),
+            0x5D => Some(Self::FuelInjectionTimingDeg),
+            0x5E => Some(Self::EngineFuelRateLph),
+            0x61 => Some(Self::DriverDemandTorquePct),
+            0x62 => Some(Self::ActualEngineTorquePct),
+            0x63 => Some(Self::EngineReferenceTorqueNm),
             _ => None,
         }
     }
 
     /// Canonical channel name compatible with `veda-core` CSV ingestion and deterministic analysis.
     #[must_use]
+    #[allow(clippy::too_many_lines)]
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::SupportedPids01To20 => "Supported PIDs 01-20",
+            Self::MonitorStatusDtcCount => "# Of DTCs Stored In This ECU",
             Self::FuelSystemStatus => "Fuel System Status",
             Self::CalculatedLoadPct => "Calculated Load Value",
             Self::CoolantTempC => "Engine Coolant Temperature",
@@ -197,14 +401,49 @@ impl Mode01Pid {
             Self::IntakeAirTempC => "Intake Air Temperature",
             Self::MafGramsPerSec => "Mass Air Flow Rate",
             Self::ThrottlePositionPct => "Throttle Position",
+            Self::O2SensorB1S1VoltageV => "Oxygen Sensor Output Voltage B1S1",
+            Self::O2SensorB1S2VoltageV => "Oxygen Sensor Output Voltage B1S2",
+            Self::O2SensorB2S1VoltageV => "Oxygen Sensor Output Voltage B2S1",
+            Self::O2SensorB2S2VoltageV => "Oxygen Sensor Output Voltage B2S2",
             Self::RunTimeSinceStartSec => "Time Since Engine Start",
+            Self::DistanceWithMilKm => "Distance Traveled While MIL Is Activated",
+            Self::FuelRailRelPressureKpa => "Fuel Rail Relative Pressure",
             Self::FuelRailGaugePressureKpa => "Fuel Rail Pressure",
+            Self::WidebandO2B1S1LambdaVoltage | Self::WidebandO2B1S1LambdaCurrent => {
+                "Equivalence Ratio (Lambda) (B1-S1)"
+            }
+            Self::WidebandO2B2S1LambdaVoltage | Self::WidebandO2B2S1LambdaCurrent => {
+                "Equivalence Ratio (Lambda) (B2-S1)"
+            }
+            Self::CommandedEgrPct => "Commanded EGR",
+            Self::EgrErrorPct => "EGR Error",
             Self::EvapPurgePct => "Commanded Evaporative Purge",
             Self::FuelLevelPct => "Fuel Tank Level Input",
+            Self::WarmupsSinceClearCount => "Number Of Warm-Ups Since DTCs Cleared",
+            Self::DistanceSinceClearKm => "Distance Traveled Since DTCs Cleared",
             Self::EvapVaporPressurePa => "Evap System Vapor Pressure",
             Self::BarometricPressureKpa => "Barometric Pressure",
+            Self::CatalystTempB1S1C => "Catalyst Temperature Bank 1, Sensor 1",
+            Self::CatalystTempB2S1C => "Catalyst Temperature Bank 2, Sensor 1",
+            Self::CatalystTempB1S2C => "Catalyst Temperature Bank 1, Sensor 2",
             Self::ControlModuleVoltageV => "Control Module Voltage",
+            Self::AbsoluteLoadPct => "Absolute Load Value",
+            Self::CommandedLambda => "Commanded Equivalence Ratio (Lambda)",
+            Self::RelativeThrottlePct => "Relative Throttle Position",
             Self::AmbientAirTempC => "Ambient Air Temperature",
+            Self::AbsoluteThrottleBPct => "Absolute Throttle Position B",
+            Self::AccelPedalDPct => "Accelerator Pedal Position D",
+            Self::AccelPedalEPct => "Accelerator Pedal Position E",
+            Self::CommandedThrottleActuatorPct => "Commanded Throttle Actuator Control",
+            Self::EthanolFuelPct => "Ethanol Fuel Percentage",
+            Self::FuelRailAbsPressureKpa => "Fuel Rail Absolute Pressure",
+            Self::RelativeAccelPedalPct => "Relative Accelerator Pedal Position",
+            Self::EngineOilTempC => "Engine Oil Temperature",
+            Self::FuelInjectionTimingDeg => "Fuel Injection Timing",
+            Self::EngineFuelRateLph => "Engine Fuel Rate",
+            Self::DriverDemandTorquePct => "Driver Demand Engine Torque",
+            Self::ActualEngineTorquePct => "Actual Engine Torque",
+            Self::EngineReferenceTorqueNm => "Engine Reference Torque",
         }
     }
 
@@ -213,27 +452,61 @@ impl Mode01Pid {
     pub const fn unit(self) -> &'static str {
         match self {
             Self::SupportedPids01To20 => "mask",
-            Self::FuelSystemStatus => "",
+            Self::MonitorStatusDtcCount | Self::FuelSystemStatus | Self::WarmupsSinceClearCount => {
+                ""
+            }
             Self::CalculatedLoadPct
             | Self::StftBank1Pct
             | Self::LtftBank1Pct
             | Self::StftBank2Pct
             | Self::LtftBank2Pct
             | Self::ThrottlePositionPct
+            | Self::CommandedEgrPct
+            | Self::EgrErrorPct
             | Self::EvapPurgePct
-            | Self::FuelLevelPct => "%",
-            Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => "C",
+            | Self::FuelLevelPct
+            | Self::AbsoluteLoadPct
+            | Self::RelativeThrottlePct
+            | Self::AbsoluteThrottleBPct
+            | Self::AccelPedalDPct
+            | Self::AccelPedalEPct
+            | Self::CommandedThrottleActuatorPct
+            | Self::EthanolFuelPct
+            | Self::RelativeAccelPedalPct
+            | Self::DriverDemandTorquePct
+            | Self::ActualEngineTorquePct => "%",
+            Self::CoolantTempC
+            | Self::IntakeAirTempC
+            | Self::AmbientAirTempC
+            | Self::CatalystTempB1S1C
+            | Self::CatalystTempB2S1C
+            | Self::CatalystTempB1S2C
+            | Self::EngineOilTempC => "C",
             Self::FuelPressureKpa
             | Self::IntakeMapKpa
+            | Self::FuelRailRelPressureKpa
             | Self::FuelRailGaugePressureKpa
-            | Self::BarometricPressureKpa => "kPa",
+            | Self::BarometricPressureKpa
+            | Self::FuelRailAbsPressureKpa => "kPa",
             Self::EvapVaporPressurePa => "Pa",
             Self::EngineRpm => "rpm",
             Self::VehicleSpeedKmh => "km/h",
-            Self::TimingAdvanceDeg => "deg",
+            Self::DistanceWithMilKm | Self::DistanceSinceClearKm => "km",
+            Self::TimingAdvanceDeg | Self::FuelInjectionTimingDeg => "deg",
             Self::MafGramsPerSec => "g/s",
             Self::RunTimeSinceStartSec => "s",
-            Self::ControlModuleVoltageV => "V",
+            Self::ControlModuleVoltageV
+            | Self::O2SensorB1S1VoltageV
+            | Self::O2SensorB1S2VoltageV
+            | Self::O2SensorB2S1VoltageV
+            | Self::O2SensorB2S2VoltageV => "V",
+            Self::WidebandO2B1S1LambdaVoltage
+            | Self::WidebandO2B2S1LambdaVoltage
+            | Self::WidebandO2B1S1LambdaCurrent
+            | Self::WidebandO2B2S1LambdaCurrent
+            | Self::CommandedLambda => "lambda",
+            Self::EngineFuelRateLph => "L/h",
+            Self::EngineReferenceTorqueNm => "Nm",
         }
     }
 
@@ -253,10 +526,26 @@ impl Mode01Pid {
                 let mask = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
                 Ok(f64::from(mask))
             }
+            Self::MonitorStatusDtcCount => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "PID 0x01 (Monitor Status) requires at least 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a & 0x7F))
+            }
             Self::CalculatedLoadPct
             | Self::ThrottlePositionPct
+            | Self::CommandedEgrPct
             | Self::EvapPurgePct
-            | Self::FuelLevelPct => {
+            | Self::FuelLevelPct
+            | Self::RelativeThrottlePct
+            | Self::AbsoluteThrottleBPct
+            | Self::AccelPedalDPct
+            | Self::AccelPedalEPct
+            | Self::CommandedThrottleActuatorPct
+            | Self::EthanolFuelPct
+            | Self::RelativeAccelPedalPct => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
                         "percentage PID requires 1 data byte".to_owned(),
@@ -264,13 +553,64 @@ impl Mode01Pid {
                 };
                 Ok(f64::from(a) * 100.0 / 255.0)
             }
-            Self::FuelSystemStatus => {
+            Self::FuelSystemStatus | Self::WarmupsSinceClearCount => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
-                        "PID 0x03 (Fuel System Status) requires at least 1 data byte".to_owned(),
+                        "single-byte status/count PID requires 1 data byte".to_owned(),
                     ));
                 };
                 Ok(f64::from(a))
+            }
+            Self::O2SensorB1S1VoltageV
+            | Self::O2SensorB1S2VoltageV
+            | Self::O2SensorB2S1VoltageV
+            | Self::O2SensorB2S2VoltageV => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "narrowband O2 voltage PID requires at least 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) / 200.0)
+            }
+            Self::WidebandO2B1S1LambdaVoltage
+            | Self::WidebandO2B2S1LambdaVoltage
+            | Self::WidebandO2B1S1LambdaCurrent
+            | Self::WidebandO2B2S1LambdaCurrent
+            | Self::CommandedLambda => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "lambda equivalence ratio PID requires at least 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) * 2.0 / 65_536.0)
+            }
+            Self::CatalystTempB1S1C | Self::CatalystTempB2S1C | Self::CatalystTempB1S2C => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "catalyst temperature PID requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) / 10.0 - 40.0)
+            }
+            Self::AbsoluteLoadPct => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x43 (Absolute Load) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) * 100.0 / 255.0)
+            }
+            Self::FuelRailRelPressureKpa => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x22 (Fuel Rail Rel Pressure) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) * 0.079)
             }
             Self::EvapVaporPressurePa => {
                 if data.len() < 2 {
@@ -281,7 +621,10 @@ impl Mode01Pid {
                 let raw = i16::from_be_bytes([data[0], data[1]]);
                 Ok(f64::from(raw) / 4.0)
             }
-            Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => {
+            Self::CoolantTempC
+            | Self::IntakeAirTempC
+            | Self::AmbientAirTempC
+            | Self::EngineOilTempC => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
                         "temperature PID requires 1 data byte".to_owned(),
@@ -289,13 +632,63 @@ impl Mode01Pid {
                 };
                 Ok(f64::from(a) - 40.0)
             }
-            Self::StftBank1Pct | Self::LtftBank1Pct | Self::StftBank2Pct | Self::LtftBank2Pct => {
+            Self::DriverDemandTorquePct | Self::ActualEngineTorquePct => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
-                        "fuel trim PID requires 1 data byte".to_owned(),
+                        "torque percentage PID requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) - 125.0)
+            }
+            Self::StftBank1Pct
+            | Self::LtftBank1Pct
+            | Self::StftBank2Pct
+            | Self::LtftBank2Pct
+            | Self::EgrErrorPct => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "fuel trim / EGR error PID requires 1 data byte".to_owned(),
                     ));
                 };
                 Ok((f64::from(a) - 128.0) * 100.0 / 128.0)
+            }
+            Self::FuelInjectionTimingDeg => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x5D (Fuel Injection Timing) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok((f64::from(raw) - 26_880.0) / 128.0)
+            }
+            Self::EngineFuelRateLph => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x5E (Engine Fuel Rate) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) / 20.0)
+            }
+            Self::DistanceWithMilKm
+            | Self::DistanceSinceClearKm
+            | Self::EngineReferenceTorqueNm => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "16-bit unsigned PID requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw))
+            }
+            Self::FuelRailAbsPressureKpa => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x59 (Fuel Rail Abs Pressure) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = u16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) * 10.0)
             }
             Self::FuelPressureKpa => {
                 let Some(&a) = data.first() else {
