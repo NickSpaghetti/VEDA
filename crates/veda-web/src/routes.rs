@@ -24,6 +24,8 @@ pub mod views {
     pub const SESSIONS_SIDEBAR: &str = "veda::sessions._sidebar";
     /// Binary Inspector playground and session inspector page.
     pub const INSPECTOR_INDEX: &str = "veda::inspector.index";
+    /// Live OBD-II and UDS telemetry streaming dashboard page.
+    pub const LIVE_INDEX: &str = "veda::live.index";
     /// Application settings and opt-in plugins page.
     pub const SETTINGS_INDEX: &str = "veda::settings.index";
     /// Unified filterable plugins list fragment for `/settings#sec-plugins`.
@@ -140,6 +142,16 @@ pub mod web {
     pub const REPORT_DTC: &str = "/reports/{token}/dtc";
     /// Live report broadcast WebSocket route pattern.
     pub const WS_SESSION_REPORTS: &str = "/ws/sessions/{id}/reports";
+    /// Live OBD-II and UDS telemetry streaming dashboard page.
+    pub const LIVE: &str = "/live";
+    /// Start a live OBD-II, UDS, or replay capture session.
+    pub const LIVE_START: &str = "/live/start";
+    /// Stop the active live capture and save its CSV into the session library.
+    pub const LIVE_STOP: &str = "/live/stop";
+    /// Current live capture status JSON endpoint.
+    pub const LIVE_STATUS: &str = "/live/status";
+    /// Server-Sent Events stream pushing live telemetry frames to uPlot.
+    pub const LIVE_EVENTS: &str = "/live/events";
     /// Binary Inspector playground route.
     pub const INSPECTOR: &str = "/inspector";
     /// Binary Inspector preset route pattern.

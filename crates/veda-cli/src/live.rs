@@ -8,13 +8,10 @@ use std::time::Duration;
 
 use clap::ValueEnum;
 use veda_core::data_pack::{SignalDefPackEntry, parse_data_pack_toml};
-use veda_core::{parse_csv, parse_tc};
-use veda_obd::kingpro::{
-    DEFAULT_MAX_LOG_BYTES, KingProSession, extract_unlock_blobs_from_reader, open_kingpro_stream,
-};
+use veda_obd::kingpro::{DEFAULT_MAX_LOG_BYTES, KingProSession, extract_unlock_blobs_from_reader};
 use veda_obd::{
     CanBus, CanFilter, CanTransport, CrashSafeCsvRecorder, Elm327Transport, IsoTpChannel,
-    LivePreset, LiveSource, ObdPollingSource, PCM_PHYSICAL_RX_ID, ReplaySource, open_elm327_stream,
+    LiveAdapterKind, LivePreset, LiveSource, ObdPollingSource, ReplaySource,
 };
 
 /// Adapter backend selected by `veda live --adapter`.
@@ -26,6 +23,16 @@ pub enum LiveAdapter {
     Elm327,
     /// Deterministic replay of a local `.TC` or `.CSV` recording through the live pipeline.
     Replay,
+}
+
+impl From<LiveAdapter> for LiveAdapterKind {
+    fn from(value: LiveAdapter) -> Self {
+        match value {
+            LiveAdapter::Kingpro => Self::Kingpro,
+            LiveAdapter::Elm327 => Self::Elm327,
+            LiveAdapter::Replay => Self::Replay,
+        }
+    }
 }
 
 /// Configuration options for `veda live`.
@@ -62,7 +69,7 @@ pub fn run_live(opts: &LiveOptions) -> ExitCode {
         Ok(frames) => {
             if let Ok(json) = serde_json::to_string_pretty(&serde_json::json!({
                 "status": "ok",
-                "adapter": format!("{:?}", opts.adapter).to_ascii_lowercase(),
+                "adapter": LiveAdapterKind::from(opts.adapter).as_str(),
                 "output": opts.output.display().to_string(),
                 "frames_written": frames,
             })) {
@@ -100,16 +107,18 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
 
     match opts.adapter {
         LiveAdapter::Replay => {
-            let session = load_session_for_replay(Path::new(&opts.target))?;
-            let mut source = ReplaySource::from_session(&session, opts.speed);
+            let mut source = ReplaySource::from_file(Path::new(&opts.target), opts.speed)
+                .map_err(|e| e.to_string())?;
             record_from_source(&mut source, &opts.output, opts.max_frames)
         }
         LiveAdapter::Elm327 => {
-            let stream = open_elm327_stream(&opts.target, Duration::from_secs(5))
-                .map_err(|e| e.to_string())?;
-            let mut elm = Elm327Transport::new(stream).with_timeout(Duration::from_secs(3));
-            let _ = elm.initialize().map_err(|e| e.to_string())?;
-            elm.switch_bus(bus).map_err(|e| e.to_string())?;
+            let elm = Elm327Transport::connect_and_init(
+                &opts.target,
+                bus,
+                Duration::from_secs(5),
+                Duration::from_secs(3),
+            )
+            .map_err(|e| e.to_string())?;
             let mut source = ObdPollingSource::new(elm, preset.pids().to_vec(), opts.hz)
                 .with_signal_defs(signal_defs);
             record_from_source(&mut source, &opts.output, opts.max_frames)
@@ -125,16 +134,16 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
             let extracted =
                 extract_unlock_blobs_from_reader(BufReader::new(file), DEFAULT_MAX_LOG_BYTES)
                     .map_err(|e| e.to_string())?;
-            let stream = open_kingpro_stream(&opts.target, Duration::from_secs(5))
-                .map_err(|e| e.to_string())?;
-            let mut session = KingProSession::new(stream).with_timeout(Duration::from_secs(3));
-            session
-                .unlock_layer1(&extracted.blobs)
-                .map_err(|e| e.to_string())?;
-            let can_filter = can_filter_for_signals(&signal_defs);
-            session
-                .open_can(bus, can_filter)
-                .map_err(|e| e.to_string())?;
+            let can_filter = CanFilter::for_signal_defs(&signal_defs);
+            let session = KingProSession::connect_and_open_can(
+                &opts.target,
+                &extracted.blobs,
+                bus,
+                can_filter,
+                Duration::from_secs(5),
+                Duration::from_secs(3),
+            )
+            .map_err(|e| e.to_string())?;
             let isotp = IsoTpChannel::new(session);
             let mut source = ObdPollingSource::new(isotp, preset.pids().to_vec(), opts.hz)
                 .with_signal_defs(signal_defs);
@@ -143,29 +152,6 @@ fn execute_live(opts: &LiveOptions) -> Result<usize, String> {
             let _ = session.close_can();
             res
         }
-    }
-}
-
-fn can_filter_for_signals(signal_defs: &[SignalDefPackEntry]) -> CanFilter {
-    let all_standard_obd = signal_defs
-        .iter()
-        .all(|sig| (0x7E8..=0x7EF).contains(&sig.rx_id));
-    if all_standard_obd {
-        return CanFilter::obd2_responses();
-    }
-
-    // Compute the tightest bitwise covering mask across PCM 0x7E8 and all active signal rx_ids.
-    let mut diff: u32 = 0;
-    let mut max_id: u32 = PCM_PHYSICAL_RX_ID;
-    for sig in signal_defs {
-        diff |= sig.rx_id ^ PCM_PHYSICAL_RX_ID;
-        max_id = max_id.max(sig.rx_id);
-    }
-    let full_mask: u32 = if max_id <= 0x7FF { 0x7FF } else { 0x1FFF_FFFF };
-    let mask = full_mask & !diff;
-    CanFilter {
-        id: PCM_PHYSICAL_RX_ID & mask,
-        mask,
     }
 }
 
@@ -214,25 +200,10 @@ fn record_from_source<S: LiveSource>(
     recorder.finish().map_err(|e| e.to_string())
 }
 
-fn load_session_for_replay(path: &Path) -> Result<veda_core::Session, String> {
-    let bytes = fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
-    let is_tc = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("tc"));
-    if is_tc {
-        parse_tc(&bytes).map_err(|e| e.to_string())
-    } else {
-        parse_csv(bytes.as_slice()).map_err(|e| e.to_string())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use veda_core::data_pack::SignalDefPackEntry;
     use veda_obd::CanFilter;
-
-    use super::can_filter_for_signals;
 
     fn dummy_sig(rx_id: u32) -> SignalDefPackEntry {
         SignalDefPackEntry {
@@ -259,13 +230,13 @@ mod tests {
 
     #[test]
     fn can_filter_stays_tight_for_standard_obd_and_widens_for_oem_ecus() {
-        assert_eq!(can_filter_for_signals(&[]), CanFilter::obd2_responses());
+        assert_eq!(CanFilter::for_signal_defs(&[]), CanFilter::obd2_responses());
         assert_eq!(
-            can_filter_for_signals(&[dummy_sig(0x7E8), dummy_sig(0x7E9)]),
+            CanFilter::for_signal_defs(&[dummy_sig(0x7E8), dummy_sig(0x7E9)]),
             CanFilter::obd2_responses()
         );
 
-        let multi = can_filter_for_signals(&[dummy_sig(0x72E), dummy_sig(0x768)]);
+        let multi = CanFilter::for_signal_defs(&[dummy_sig(0x72E), dummy_sig(0x768)]);
         for rx_id in [0x7E8_u32, 0x72E, 0x768] {
             assert_eq!(rx_id & multi.mask, multi.id);
         }

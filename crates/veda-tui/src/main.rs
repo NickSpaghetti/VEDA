@@ -10,8 +10,8 @@ use std::process::ExitCode;
 use clap::Parser;
 use opentui::prelude::*;
 use veda_tui::{
-    TuiState, build_tui_with_palette, load_palette, load_session_in_process, load_validated_report,
-    sanitize_for_terminal,
+    TuiLiveConfig, TuiState, build_tui_with_palette, load_palette, load_session_in_process,
+    load_validated_report, run_tui_live_capture, sanitize_for_terminal,
 };
 
 #[derive(Debug, Parser)]
@@ -37,12 +37,66 @@ struct Cli {
     /// Defaults to `~/.config/veda/config.toml`.
     #[arg(long)]
     config: Option<PathBuf>,
+    /// Capture live telemetry before opening the workbench (`replay`, `elm327`, or `kingpro`).
+    #[arg(long)]
+    live: Option<String>,
+    /// Adapter target for `--live` (BT MAC, TCP `host:port`, serial path, or `.TC`/`.CSV` path).
+    #[arg(long)]
+    target: Option<String>,
+    /// Optional `DiagnoseLog` path when using `--live kingpro`.
+    #[arg(long)]
+    diagnoselog: Option<PathBuf>,
+    /// Target CAN bus profile for `--live` (`hs-can` or `ms-can`).
+    #[arg(long, default_value = "hs-can")]
+    bus: String,
+    /// Generic Mode 01 preset for `--live` (`basic`, `fuel-trim`, `powertrain`, or `full`).
+    #[arg(long, default_value = "basic")]
+    preset: String,
+    /// Target polling rate in Hz for `--live`.
+    #[arg(long, default_value_t = 2.0)]
+    hz: f64,
+    /// Replay speed multiplier for `--live replay` (`1.0` real-time, `0.0` instant).
+    #[arg(long, default_value_t = 1.0)]
+    speed: f64,
+    /// Number of frames to capture in `--live` mode before opening the interactive workbench.
+    #[arg(long, default_value_t = 60)]
+    max_frames: usize,
+    /// Optional output path to retain the crash-safe CSV recorded in `--live` mode.
+    #[arg(long)]
+    output: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
-    let initial_state = if let Some(input_path) = cli.input {
+    let initial_state = if let Some(live_adapter) = cli.live {
+        let Some(target) = cli.target else {
+            let _ = writeln!(
+                io::stderr(),
+                "veda-tui error: --target is required with --live"
+            );
+            return ExitCode::FAILURE;
+        };
+        let cfg = TuiLiveConfig {
+            adapter: live_adapter,
+            target,
+            diagnoselog: cli.diagnoselog,
+            bus: cli.bus,
+            preset: cli.preset,
+            hz: cli.hz,
+            speed: cli.speed,
+            max_frames: cli.max_frames,
+            output: cli.output,
+        };
+        match run_tui_live_capture(&cfg) {
+            Ok((name, session)) => TuiState::new(name, session),
+            Err(err) => {
+                let clean = sanitize_for_terminal(&err);
+                let _ = writeln!(io::stderr(), "veda-tui live error: {clean}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else if let Some(input_path) = cli.input {
         if input_path.is_dir() {
             TuiState::launcher(input_path)
         } else {

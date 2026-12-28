@@ -730,3 +730,29 @@ fn wiring_locator_loads_all_circuits_cycles_pins_faults_register_and_returns_on_
 
     Ok(())
 }
+
+#[test]
+fn tui_live_replay_capture_opens_valid_workbench_state() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture_path = fixture("sample_lsx9.tc");
+    let cfg = veda_tui::TuiLiveConfig {
+        adapter: "replay".to_owned(),
+        target: fixture_path.display().to_string(),
+        diagnoselog: None,
+        bus: "hs-can".to_owned(),
+        preset: "basic".to_owned(),
+        hz: 2.0,
+        speed: 0.0,
+        max_frames: 3,
+        output: None,
+    };
+    let (name, session) = veda_tui::run_tui_live_capture(&cfg).map_err(std::io::Error::other)?;
+    assert!(name.starts_with("live:replay"));
+    assert_eq!(session.frame_count(), 3);
+
+    let app = TestApp::new(110, 32);
+    let state = build_tui(&app, TuiState::new(name, session));
+    assert_eq!(state.borrow().screen, Screen::Workbench);
+    let rendered = app.render().text();
+    assert!(rendered.contains("live:replay"));
+    Ok(())
+}

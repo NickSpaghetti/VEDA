@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::ObdError;
 use crate::obd::{OBD2_FUNCTIONAL_TX_ID, PCM_PHYSICAL_TX_ID};
+use crate::tcp::open_elm327_stream;
 use crate::transport::{ByteStream, CanBus, ObdTransport};
 
 /// Detected adapter command processor family.
@@ -42,6 +43,26 @@ pub struct Elm327Transport<S: ByteStream> {
     can_bus_selected: bool,
     active_tx_id: Option<u32>,
     active_rx_id: Option<u32>,
+}
+
+impl Elm327Transport<Box<dyn ByteStream + Send>> {
+    /// Connects to an ELM327 / `STN21xx` / STN2255 adapter over TCP, Bluetooth, or serial,
+    /// runs standard AT initialization, and switches to `bus`.
+    ///
+    /// # Errors
+    /// Returns [`ObdError`] if opening the stream, AT initialization, or bus switching fails.
+    pub fn connect_and_init(
+        target: &str,
+        bus: CanBus,
+        connect_timeout: Duration,
+        cmd_timeout: Duration,
+    ) -> Result<Self, ObdError> {
+        let stream = open_elm327_stream(target, connect_timeout)?;
+        let mut elm = Self::new(stream).with_timeout(cmd_timeout);
+        let _ = elm.initialize()?;
+        elm.switch_bus(bus)?;
+        Ok(elm)
+    }
 }
 
 impl<S: ByteStream> Elm327Transport<S> {

@@ -27,7 +27,8 @@ pub use obd::{
 };
 pub use recorder::CrashSafeCsvRecorder;
 pub use replay::{
-    LiveChannelSpec, LivePreset, LiveSampleFrame, LiveSource, ObdPollingSource, ReplaySource,
+    LiveAdapterKind, LiveChannelSpec, LivePreset, LiveSampleFrame, LiveSource, ObdPollingSource,
+    ReplaySource,
 };
 pub use tcp::{TcpByteStream, looks_like_tcp_endpoint, open_elm327_stream};
 pub use transport::{

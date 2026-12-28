@@ -4,8 +4,10 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use veda_core::data_pack::SignalDefPackEntry;
 
 use crate::error::ObdError;
+use crate::obd::PCM_PHYSICAL_RX_ID;
 
 /// A single raw Controller Area Network (CAN) frame.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +86,16 @@ impl CanBus {
         }
     }
 
+    /// Canonical lowercase slug for CLI flags, TOML Data Packs, and JSON APIs.
+    #[must_use]
+    pub const fn as_slug(self) -> &'static str {
+        match self {
+            Self::HsCan500k => "hs-can",
+            Self::MsCan125k => "ms-can",
+            Self::Custom { .. } => "custom",
+        }
+    }
+
     /// Human-readable label for CLI and UI summaries.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -128,6 +140,33 @@ impl CanFilter {
     #[must_use]
     pub const fn exact(id: u32) -> Self {
         Self { id, mask: 0x07FF }
+    }
+
+    /// Computes the tightest hardware acceptance filter covering standard PCM `0x7E8` and all
+    /// `rx_id` targets in `signal_defs`.
+    ///
+    /// Keeps [`Self::obd2_responses`] (`0x7E8 / 0x7F8`) when all active signals target standard
+    /// OBD-II ECUs `0x7E8..=0x7EF`, and widens to the bitwise covering mask otherwise.
+    #[must_use]
+    pub fn for_signal_defs(signal_defs: &[SignalDefPackEntry]) -> Self {
+        let all_standard_obd = signal_defs
+            .iter()
+            .all(|sig| (0x7E8..=0x7EF).contains(&sig.rx_id));
+        if all_standard_obd {
+            return Self::obd2_responses();
+        }
+        let mut diff: u32 = 0;
+        let mut max_id: u32 = PCM_PHYSICAL_RX_ID;
+        for sig in signal_defs {
+            diff |= sig.rx_id ^ PCM_PHYSICAL_RX_ID;
+            max_id = max_id.max(sig.rx_id);
+        }
+        let full_mask: u32 = if max_id <= 0x7FF { 0x7FF } else { 0x1FFF_FFFF };
+        let mask = full_mask & !diff;
+        Self {
+            id: PCM_PHYSICAL_RX_ID & mask,
+            mask,
+        }
     }
 }
 
