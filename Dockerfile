@@ -2,11 +2,11 @@
 #
 # VEDA — single multi-stage Dockerfile (base -> dev -> build -> prod).
 #
-#   base   bare minimum shared runtime dependencies + non-root user. Never shipped directly.
-#   dev    minimal Rust dev container (extends base): mise + minimal Rust + clippy/rustfmt/cargo-audit/gitleaks.
+#   base   bare minimum shared OS + non-root user. Never shipped directly.
+#   dev    minimal Rust dev container (extends base): mise + minimal Rust + mold + clippy/rustfmt/cargo-audit/gitleaks.
 #          Source is bind-mounted at /workspace at runtime. Never shipped.
-#   build  release builder (extends dev): compiles workspace release binaries. Never shipped.
-#   prod   minimal runtime image (extends base): carries only compiled binaries + runtime libs.
+#   build  release builder (extends dev): compiles workspace release/dist binaries using BuildKit cache mounts.
+#   prod   minimal runtime image (extends base): adds runtime hardware tools (adb, bluez) + compiled binaries only.
 #
 # Build or shell into any stage via the Makefile:
 #   make build-base  / make shell-base
@@ -15,7 +15,7 @@
 #   make build       / make shell-prod
 
 # =============================================================================
-# Stage 0: base — shared runtime dependencies + non-root user
+# Stage 0: base — bare minimum shared runtime dependencies + non-root user
 # =============================================================================
 FROM debian:bookworm-slim AS base
 
@@ -27,8 +27,6 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        adb \
-        bluez \
         ca-certificates \
         curl \
         libssl3 \
@@ -42,7 +40,7 @@ WORKDIR /workspace
 USER ${USERNAME}
 
 # =============================================================================
-# Stage 1: dev — minimal Rust development toolchain (extends base, never shipped)
+# Stage 1: dev — minimal Rust development toolchain + mold linker (extends base)
 # =============================================================================
 FROM base AS dev
 
@@ -68,6 +66,7 @@ RUN apt-get update \
         git \
         gcc \
         libc6-dev \
+        mold \
         pkg-config \
         libssl-dev \
         libsqlite3-dev \
@@ -96,7 +95,9 @@ RUN curl -fsSL https://mise.run | MISE_INSTALL_PATH=/usr/local/bin/mise sh
 # Install mise.toml as global config so shims resolve from any directory.
 COPY mise.toml /opt/mise/config/config.toml
 
+# Configure mold as the Linux linker without affecting wasm32-wasip1 cross-compilation.
 RUN mkdir -p /opt/mise/config /opt/mise/cache /opt/cargo/registry /opt/cargo/git /opt/rustup \
+    && printf '[target.x86_64-unknown-linux-gnu]\nrustflags = ["-C", "link-arg=-fuse-ld=mold"]\n\n[target.aarch64-unknown-linux-gnu]\nrustflags = ["-C", "link-arg=-fuse-ld=mold"]\n' > /opt/cargo/config.toml \
     && mise trust /opt/mise/config/config.toml \
     && mise install \
     && rm -rf /opt/mise/cache/* /opt/cargo/registry/* /opt/cargo/git/* /tmp/* \
@@ -110,70 +111,43 @@ USER ${USERNAME}
 CMD ["/bin/bash"]
 
 # =============================================================================
-# Stage 2: build — release compilation stage (extends dev, never shipped)
+# Stage 2: build — release/dist compilation stage with BuildKit target cache
 # =============================================================================
 FROM dev AS build
 
 ARG APP_VERSION=dev
+ARG CARGO_PROFILE=release
 ARG USER_UID=1000
 ARG USER_GID=1000
 ENV VEDA_VERSION=${APP_VERSION}
 
 WORKDIR /src
+
 COPY --chown=${USER_UID}:${USER_GID} Cargo.toml Cargo.lock ./
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-plugin-sdk/Cargo.toml crates/veda-plugin-sdk/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-core/Cargo.toml crates/veda-core/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-obd/Cargo.toml crates/veda-obd/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-cli/Cargo.toml crates/veda-cli/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-tui/Cargo.toml crates/veda-tui/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/Cargo.toml crates/veda-web/Cargo.toml
-COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/build.rs crates/veda-web/build.rs
-
-# Pre-compile all workspace dependencies into a cacheable Docker layer so CI
-# (`cache-to: type=gha`) only recompiles the VEDA crates on source edits.
-RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
-    --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
-    mkdir -p \
-        crates/veda-plugin-sdk/src \
-        crates/veda-core/src \
-        crates/veda-obd/src \
-        crates/veda-cli/src \
-        crates/veda-tui/src \
-        crates/veda-web/src \
-        crates/veda-web/database/migrations \
-        crates/veda-web/resources/views \
-    && printf 'pub fn _stub() {}\n' > crates/veda-plugin-sdk/src/lib.rs \
-    && printf 'pub fn _stub() {}\n' > crates/veda-core/src/lib.rs \
-    && printf 'pub fn _stub() {}\n' > crates/veda-obd/src/lib.rs \
-    && printf 'fn main() {}\n' > crates/veda-cli/src/main.rs \
-    && printf 'pub fn _stub() {}\n' > crates/veda-tui/src/lib.rs \
-    && printf 'fn main() {}\n' > crates/veda-tui/src/main.rs \
-    && printf 'pub fn _stub() {}\n' > crates/veda-web/src/lib.rs \
-    && printf 'fn main() {}\n' > crates/veda-web/src/main.rs \
-    && cargo build --workspace --release \
-    && rm -rf \
-        crates/veda-plugin-sdk/src \
-        crates/veda-core/src \
-        crates/veda-obd/src \
-        crates/veda-cli/src \
-        crates/veda-tui/src \
-        crates/veda-web/src \
-        target/release/.fingerprint/veda-* \
-        target/release/deps/libveda_* \
-        target/release/deps/veda*
-
 COPY --chown=${USER_UID}:${USER_GID} crates/ ./crates/
 
 RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
     --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
-    cargo build --workspace --release \
+    --mount=type=cache,id=veda-cargo-target-${CARGO_PROFILE},target=/src/target,uid=${USER_UID},gid=${USER_GID} \
+    cargo build --workspace --profile "${CARGO_PROFILE}" \
     && mkdir -p /src/out \
-    && cp /src/target/release/veda /src/target/release/veda-tui /src/target/release/veda-web /src/out/
+    && cp "/src/target/${CARGO_PROFILE}/veda" "/src/target/${CARGO_PROFILE}/veda-tui" "/src/target/${CARGO_PROFILE}/veda-web" /src/out/
 
 # =============================================================================
 # Stage 3: prod — minimal runtime image (extends base, zero dev/SDK tools)
 # =============================================================================
 FROM base AS prod
+
+ARG USERNAME=dev
+
+# Runtime-only hardware helpers (ADB + BlueZ CLI) stay in prod so tweaking them
+# never invalidates the dev Rust toolchain layer.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        adb \
+        bluez \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* /usr/share/doc/* /usr/share/man/*
 
 WORKDIR /app
 COPY --from=build /src/out/ /app/bin/

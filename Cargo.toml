@@ -58,6 +58,14 @@ todo = "deny"
 dbg_macro = "deny"
 
 [profile.release]
+# Fast parallel release builds for local Docker development and CI perf-gate.
+codegen-units = 16
+lto = false
+strip = "symbols"
+
+[profile.dist]
+# Maximum-optimization profile used by tagged release builds (.github/workflows/release.yml).
+inherits = "release"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"

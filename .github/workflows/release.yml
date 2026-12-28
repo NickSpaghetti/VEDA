@@ -47,6 +47,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             APP_VERSION=${{ github.ref_name }}
+            CARGO_PROFILE=dist
             USER_UID=1000
             USER_GID=1000
           cache-from: type=gha
@@ -61,6 +62,7 @@ jobs:
           tags: ghcr.io/nickspaghetti/veda:release-build
           build-args: |
             APP_VERSION=${{ github.ref_name }}
+            CARGO_PROFILE=dist
             USER_UID=1000
             USER_GID=1000
           cache-from: type=gha
@@ -70,7 +72,7 @@ jobs:
           mkdir -p dist
           cid=$(docker create ghcr.io/nickspaghetti/veda:release-build)
           trap 'docker rm -f "$cid" >/dev/null' EXIT
-          docker cp "$cid:/src/target/release/veda" dist/veda
+          docker cp "$cid:/src/out/veda" dist/veda
           tar -C dist -czf "dist/veda-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" veda
           rm -f dist/veda
           (cd dist && sha256sum *.tar.gz > SHA256SUMS.txt)
