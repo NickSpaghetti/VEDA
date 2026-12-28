@@ -60,25 +60,49 @@ impl fmt::Debug for RedactedVin {
     }
 }
 
-/// Supported Mode 01 diagnostic PIDs for quick live verification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Supported Mode 01 diagnostic PIDs (generic SAE J1979 standard set).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Mode01Pid {
     /// PID `0x00`: Supported PIDs `[01..=20]` bitmask.
     SupportedPids01To20,
+    /// PID `0x04`: Calculated engine load (`%`).
+    CalculatedLoadPct,
     /// PID `0x05`: Engine coolant temperature (`°C`).
     CoolantTempC,
+    /// PID `0x06`: Short-term fuel trim Bank 1 (`%`).
+    StftBank1Pct,
+    /// PID `0x07`: Long-term fuel trim Bank 1 (`%`).
+    LtftBank1Pct,
+    /// PID `0x08`: Short-term fuel trim Bank 2 (`%`).
+    StftBank2Pct,
+    /// PID `0x09`: Long-term fuel trim Bank 2 (`%`).
+    LtftBank2Pct,
+    /// PID `0x0A`: Fuel pressure gauge (`kPa`).
+    FuelPressureKpa,
     /// PID `0x0B`: Intake manifold absolute pressure (`kPa`).
     IntakeMapKpa,
     /// PID `0x0C`: Engine speed (`RPM`).
     EngineRpm,
     /// PID `0x0D`: Vehicle speed (`km/h`).
     VehicleSpeedKmh,
+    /// PID `0x0E`: Timing advance (`deg` before TDC).
+    TimingAdvanceDeg,
     /// PID `0x0F`: Intake air temperature (`°C`).
     IntakeAirTempC,
+    /// PID `0x10`: Mass air flow rate (`g/s`).
+    MafGramsPerSec,
     /// PID `0x11`: Relative throttle position (`%`).
     ThrottlePositionPct,
+    /// PID `0x1F`: Run time since engine start (`s`).
+    RunTimeSinceStartSec,
+    /// PID `0x23`: Fuel rail gauge pressure (`kPa`).
+    FuelRailGaugePressureKpa,
+    /// PID `0x33`: Absolute barometric pressure (`kPa`).
+    BarometricPressureKpa,
     /// PID `0x42`: Control module voltage (`V`).
     ControlModuleVoltageV,
+    /// PID `0x46`: Ambient air temperature (`°C`).
+    AmbientAirTempC,
 }
 
 impl Mode01Pid {
@@ -87,20 +111,85 @@ impl Mode01Pid {
     pub const fn pid_byte(self) -> u8 {
         match self {
             Self::SupportedPids01To20 => 0x00,
+            Self::CalculatedLoadPct => 0x04,
             Self::CoolantTempC => 0x05,
+            Self::StftBank1Pct => 0x06,
+            Self::LtftBank1Pct => 0x07,
+            Self::StftBank2Pct => 0x08,
+            Self::LtftBank2Pct => 0x09,
+            Self::FuelPressureKpa => 0x0A,
             Self::IntakeMapKpa => 0x0B,
             Self::EngineRpm => 0x0C,
             Self::VehicleSpeedKmh => 0x0D,
+            Self::TimingAdvanceDeg => 0x0E,
             Self::IntakeAirTempC => 0x0F,
+            Self::MafGramsPerSec => 0x10,
             Self::ThrottlePositionPct => 0x11,
+            Self::RunTimeSinceStartSec => 0x1F,
+            Self::FuelRailGaugePressureKpa => 0x23,
+            Self::BarometricPressureKpa => 0x33,
             Self::ControlModuleVoltageV => 0x42,
+            Self::AmbientAirTempC => 0x46,
         }
     }
 
-    /// Decodes the raw data bytes following `41 <pid>` into a numeric value.
+    /// Canonical channel name compatible with `veda-core` CSV ingestion and deterministic analysis.
+    #[must_use]
+    pub const fn canonical_name(self) -> &'static str {
+        match self {
+            Self::SupportedPids01To20 => "Supported PIDs 01-20",
+            Self::CalculatedLoadPct => "Calculated Load Value",
+            Self::CoolantTempC => "Engine Coolant Temperature",
+            Self::StftBank1Pct => "Short Term Fuel Trim Bank 1",
+            Self::LtftBank1Pct => "Long Term Fuel Trim Bank 1",
+            Self::StftBank2Pct => "Short Term Fuel Trim Bank 2",
+            Self::LtftBank2Pct => "Long Term Fuel Trim Bank 2",
+            Self::FuelPressureKpa => "Fuel Pressure",
+            Self::IntakeMapKpa => "Intake Manifold Absolute Pressure",
+            Self::EngineRpm => "Engine Speed",
+            Self::VehicleSpeedKmh => "Vehicle Speed",
+            Self::TimingAdvanceDeg => "Ignition Timing Advance",
+            Self::IntakeAirTempC => "Intake Air Temperature",
+            Self::MafGramsPerSec => "Mass Air Flow Rate",
+            Self::ThrottlePositionPct => "Throttle Position",
+            Self::RunTimeSinceStartSec => "Time Since Engine Start",
+            Self::FuelRailGaugePressureKpa => "Fuel Rail Pressure",
+            Self::BarometricPressureKpa => "Barometric Pressure",
+            Self::ControlModuleVoltageV => "Control Module Voltage",
+            Self::AmbientAirTempC => "Ambient Air Temperature",
+        }
+    }
+
+    /// Canonical unit string for CSV column headers (`Name (Unit)`).
+    #[must_use]
+    pub const fn unit(self) -> &'static str {
+        match self {
+            Self::SupportedPids01To20 => "mask",
+            Self::CalculatedLoadPct
+            | Self::StftBank1Pct
+            | Self::LtftBank1Pct
+            | Self::StftBank2Pct
+            | Self::LtftBank2Pct
+            | Self::ThrottlePositionPct => "%",
+            Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => "C",
+            Self::FuelPressureKpa
+            | Self::IntakeMapKpa
+            | Self::FuelRailGaugePressureKpa
+            | Self::BarometricPressureKpa => "kPa",
+            Self::EngineRpm => "rpm",
+            Self::VehicleSpeedKmh => "km/h",
+            Self::TimingAdvanceDeg => "deg",
+            Self::MafGramsPerSec => "g/s",
+            Self::RunTimeSinceStartSec => "s",
+            Self::ControlModuleVoltageV => "V",
+        }
+    }
+
+    /// Decodes the raw data bytes following `41 <pid>` (or `42 <pid> <frame>`) into a numeric value.
     ///
     /// # Errors
     /// Returns [`ObdError::Protocol`] if the data slice is too short for the PID.
+    #[allow(clippy::too_many_lines)]
     pub fn decode(self, data: &[u8]) -> Result<f64, ObdError> {
         match self {
             Self::SupportedPids01To20 => {
@@ -112,7 +201,15 @@ impl Mode01Pid {
                 let mask = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
                 Ok(f64::from(mask))
             }
-            Self::CoolantTempC | Self::IntakeAirTempC => {
+            Self::CalculatedLoadPct | Self::ThrottlePositionPct => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "percentage PID requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) * 100.0 / 255.0)
+            }
+            Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
                         "temperature PID requires 1 data byte".to_owned(),
@@ -120,13 +217,37 @@ impl Mode01Pid {
                 };
                 Ok(f64::from(a) - 40.0)
             }
-            Self::IntakeMapKpa | Self::VehicleSpeedKmh => {
+            Self::StftBank1Pct | Self::LtftBank1Pct | Self::StftBank2Pct | Self::LtftBank2Pct => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "fuel trim PID requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok((f64::from(a) - 128.0) * 100.0 / 128.0)
+            }
+            Self::FuelPressureKpa => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "PID 0x0A requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) * 3.0)
+            }
+            Self::IntakeMapKpa | Self::VehicleSpeedKmh | Self::BarometricPressureKpa => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
                         "1-byte Mode 01 PID requires 1 data byte".to_owned(),
                     ));
                 };
                 Ok(f64::from(a))
+            }
+            Self::TimingAdvanceDeg => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "PID 0x0E requires 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a) / 2.0 - 64.0)
             }
             Self::EngineRpm => {
                 if data.len() < 2 {
@@ -137,13 +258,32 @@ impl Mode01Pid {
                 let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
                 Ok(f64::from(raw) / 4.0)
             }
-            Self::ThrottlePositionPct => {
-                let Some(&a) = data.first() else {
+            Self::MafGramsPerSec => {
+                if data.len() < 2 {
                     return Err(ObdError::Protocol(
-                        "PID 0x11 (Throttle) requires 1 data byte".to_owned(),
+                        "PID 0x10 (MAF) requires 2 data bytes".to_owned(),
                     ));
-                };
-                Ok(f64::from(a) * 100.0 / 255.0)
+                }
+                let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
+                Ok(f64::from(raw) / 100.0)
+            }
+            Self::RunTimeSinceStartSec => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x1F requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
+                Ok(f64::from(raw))
+            }
+            Self::FuelRailGaugePressureKpa => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x23 requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = (u16::from(data[0]) << 8) | u16::from(data[1]);
+                Ok(f64::from(raw) * 10.0)
             }
             Self::ControlModuleVoltageV => {
                 if data.len() < 2 {
@@ -156,6 +296,28 @@ impl Mode01Pid {
             }
         }
     }
+}
+
+/// Queries a Mode `02` freeze-frame PID (`02 <pid> <frame_number>`) over any [`ObdTransport`].
+///
+/// # Errors
+/// Returns [`ObdError`] on timeout, negative response, or malformed payload.
+pub fn query_mode02_pid<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    pid: Mode01Pid,
+    frame_number: u8,
+    timeout: Duration,
+) -> Result<f64, ObdError> {
+    let pid_byte = pid.pid_byte();
+    let resp = transport.request_payload(tx_id, rx_id, &[0x02, pid_byte, frame_number], timeout)?;
+    if resp.len() < 3 || resp[0] != 0x42 || resp[1] != pid_byte {
+        return Err(ObdError::Protocol(format!(
+            "unexpected Mode 02 PID 0x{pid_byte:02X} freeze-frame response header"
+        )));
+    }
+    pid.decode(&resp[3..])
 }
 
 /// Queries a single Mode 01 PID over any [`ObdTransport`].

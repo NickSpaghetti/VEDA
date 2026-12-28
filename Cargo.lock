@@ -4602,6 +4602,7 @@ dependencies = [
  "bluer",
  "serde",
  "tokio",
+ "veda-core",
 ]
 
 [[package]]

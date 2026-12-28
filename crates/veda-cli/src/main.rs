@@ -2,6 +2,7 @@
 
 //! Command-line interface and MCP server entrypoint for VEDA.
 
+mod live;
 mod mcp;
 mod obd;
 mod plugin;
@@ -167,6 +168,36 @@ enum Commands {
         #[command(subcommand)]
         action: obd::ObdAction,
     },
+    /// Stream and crash-safely record live OBD-II telemetry (`kingpro`, `elm327`, or `replay`).
+    Live {
+        /// Adapter backend (`kingpro`, `elm327`, or `replay`).
+        #[arg(long, value_enum, default_value_t = live::LiveAdapter::Elm327)]
+        adapter: live::LiveAdapter,
+        /// Bluetooth MAC, TCP `host:port`, serial device path, or `.TC`/`.CSV` path for `replay`.
+        #[arg(long)]
+        target: String,
+        /// Path to a local `DiagnoseLog` file (required for `--adapter kingpro`).
+        #[arg(long)]
+        diagnoselog: Option<PathBuf>,
+        /// Target CAN bus profile (`hs-can` or `ms-can`).
+        #[arg(long, default_value = "hs-can")]
+        bus: String,
+        /// Generic Mode 01 polling preset (`basic`, `fuel-trim`, `powertrain`, `full`).
+        #[arg(long, default_value = "basic")]
+        preset: String,
+        /// Target polling rate in Hz (`0.2..=20.0`).
+        #[arg(long, default_value_t = 2.0)]
+        hz: f64,
+        /// Stop automatically after writing `N` frames.
+        #[arg(long)]
+        max_frames: Option<usize>,
+        /// Replay speed multiplier for `--adapter replay` (`1.0` real-time, `0.0` instant).
+        #[arg(long, default_value_t = 1.0)]
+        speed: f64,
+        /// Output CSV path for crash-safe incremental recording.
+        #[arg(short, long)]
+        output: PathBuf,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -240,6 +271,27 @@ fn main() -> ExitCode {
         Commands::Contracts { action } => run_contracts(action),
         Commands::Plugin { action } => plugin::run_plugin(action),
         Commands::Obd { action } => obd::run_obd(action),
+        Commands::Live {
+            adapter,
+            target,
+            diagnoselog,
+            bus,
+            preset,
+            hz,
+            max_frames,
+            speed,
+            output,
+        } => live::run_live(&live::LiveOptions {
+            adapter,
+            target,
+            diagnoselog,
+            bus,
+            preset,
+            hz,
+            max_frames,
+            speed,
+            output,
+        }),
     }
 }
 

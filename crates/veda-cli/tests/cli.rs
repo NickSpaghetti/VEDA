@@ -371,3 +371,54 @@ fn cli_plugin_verify_packed_wasm_and_bench_preview() -> Result<(), Box<dyn std::
 
     Ok(())
 }
+
+#[test]
+fn cli_live_replay_records_crash_safe_csv_and_analyzes_cleanly()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("fixtures")
+        .join("sample_lsx9.tc");
+    let out_csv = std::env::temp_dir().join("veda_cli_live_replay_test.csv");
+    let _ = fs::remove_file(&out_csv);
+
+    let live = Command::new(veda_bin())
+        .args([
+            "live",
+            "--adapter",
+            "replay",
+            "--target",
+            fixture.to_str().unwrap_or(""),
+            "--speed",
+            "0",
+            "--max-frames",
+            "3",
+            "--output",
+            out_csv.to_str().unwrap_or(""),
+        ])
+        .output()?;
+    assert!(
+        live.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&live.stderr)
+    );
+    let summary: serde_json::Value = serde_json::from_slice(&live.stdout)?;
+    assert_eq!(summary["status"], "ok");
+    assert_eq!(summary["adapter"], "replay");
+    assert_eq!(summary["frames_written"], 3);
+
+    let analyze = Command::new(veda_bin())
+        .args(["analyze", out_csv.to_str().unwrap_or("")])
+        .output()?;
+    assert!(
+        analyze.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&analyze.stderr)
+    );
+    let analyzed: serde_json::Value = serde_json::from_slice(&analyze.stdout)?;
+    assert_eq!(analyzed["frame_count"], 3);
+
+    let _ = fs::remove_file(&out_csv);
+    Ok(())
+}

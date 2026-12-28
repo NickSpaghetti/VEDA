@@ -1,0 +1,422 @@
+//! Live telemetry frame abstraction, [`ReplaySource`] for `.TC`/`.CSV` sessions, and
+//! [`ObdPollingSource`] for live [`ObdTransport`] adapters.
+
+use std::collections::BTreeMap;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use veda_core::Session;
+
+use crate::error::ObdError;
+use crate::obd::{Mode01Pid, PCM_PHYSICAL_RX_ID, PCM_PHYSICAL_TX_ID, query_mode01_pid};
+use crate::transport::ObdTransport;
+
+/// Generic, vehicle-agnostic Mode 01 polling presets for `veda live`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LivePreset {
+    /// Core vitals: RPM, Vehicle Speed, Coolant Temp, Intake MAP, Throttle, Voltage.
+    Basic,
+    /// Fuel-trim diagnostics: RPM, Load, Coolant, STFT/LTFT B1/B2, MAP, IAT, MAF, Throttle, BARO.
+    FuelTrim,
+    /// Powertrain overview: RPM, Speed, Load, Coolant, MAP, IAT, Timing, Throttle, Fuel Rail, Voltage.
+    Powertrain,
+    /// All standard Mode 01 PIDs supported by `veda-obd`.
+    Full,
+}
+
+impl LivePreset {
+    /// Parses a preset slug (`basic`, `fuel-trim`, `powertrain`, `full`).
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        match slug.trim().to_ascii_lowercase().as_str() {
+            "basic" => Some(Self::Basic),
+            "fuel-trim" | "fuel_trim" | "fueltrim" => Some(Self::FuelTrim),
+            "powertrain" => Some(Self::Powertrain),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
+
+    /// Returns the ordered list of generic Mode 01 PIDs for this preset.
+    #[must_use]
+    pub const fn pids(self) -> &'static [Mode01Pid] {
+        match self {
+            Self::Basic => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::VehicleSpeedKmh,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::ThrottlePositionPct,
+                Mode01Pid::ControlModuleVoltageV,
+            ],
+            Self::FuelTrim => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::StftBank2Pct,
+                Mode01Pid::LtftBank2Pct,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::MafGramsPerSec,
+                Mode01Pid::ThrottlePositionPct,
+                Mode01Pid::BarometricPressureKpa,
+            ],
+            Self::Powertrain => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::VehicleSpeedKmh,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::TimingAdvanceDeg,
+                Mode01Pid::ThrottlePositionPct,
+                Mode01Pid::FuelRailGaugePressureKpa,
+                Mode01Pid::BarometricPressureKpa,
+                Mode01Pid::ControlModuleVoltageV,
+            ],
+            Self::Full => &[
+                Mode01Pid::EngineRpm,
+                Mode01Pid::VehicleSpeedKmh,
+                Mode01Pid::CalculatedLoadPct,
+                Mode01Pid::CoolantTempC,
+                Mode01Pid::StftBank1Pct,
+                Mode01Pid::LtftBank1Pct,
+                Mode01Pid::StftBank2Pct,
+                Mode01Pid::LtftBank2Pct,
+                Mode01Pid::FuelPressureKpa,
+                Mode01Pid::IntakeMapKpa,
+                Mode01Pid::TimingAdvanceDeg,
+                Mode01Pid::IntakeAirTempC,
+                Mode01Pid::MafGramsPerSec,
+                Mode01Pid::ThrottlePositionPct,
+                Mode01Pid::RunTimeSinceStartSec,
+                Mode01Pid::FuelRailGaugePressureKpa,
+                Mode01Pid::BarometricPressureKpa,
+                Mode01Pid::ControlModuleVoltageV,
+                Mode01Pid::AmbientAirTempC,
+            ],
+        }
+    }
+}
+
+/// Column header descriptor for a live telemetry stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveChannelSpec {
+    /// Human-readable canonical channel name.
+    pub name: String,
+    /// Unit string (empty if dimensionless).
+    pub unit: String,
+}
+
+impl LiveChannelSpec {
+    /// Formats a CSV column header (`Name (Unit)` or `Name`).
+    #[must_use]
+    pub fn csv_header(&self) -> String {
+        if self.unit.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{} ({})", self.name, self.unit)
+        }
+    }
+}
+
+/// A single timestamped live telemetry frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LiveSampleFrame {
+    /// Elapsed timestamp in milliseconds since live capture started.
+    pub timestamp_ms: u64,
+    /// Decoded numeric channel values keyed by canonical channel name.
+    pub values: BTreeMap<String, f64>,
+}
+
+/// Common pull-based interface implemented by live hardware pollers and session replay.
+pub trait LiveSource {
+    /// Ordered channel specifications emitted by this source.
+    fn channels(&self) -> &[LiveChannelSpec];
+
+    /// Produces the next [`LiveSampleFrame`], or `Ok(None)` when the source ends cleanly.
+    ///
+    /// # Errors
+    /// Returns [`ObdError`] on fatal transport failure.
+    fn next_frame(&mut self) -> Result<Option<LiveSampleFrame>, ObdError>;
+}
+
+/// Replays numeric channels from any [`veda_core::Session`] (`.TC` or `.CSV`) through the
+/// exact same [`LiveSource`] pipeline as live hardware adapters.
+#[derive(Debug)]
+pub struct ReplaySource {
+    channels: Vec<LiveChannelSpec>,
+    timestamps_ms: Vec<u64>,
+    columns: Vec<Vec<Option<f64>>>,
+    cursor: usize,
+    speed_multiplier: f64,
+}
+
+impl ReplaySource {
+    /// Creates a replay source from `session`.
+    ///
+    /// - `speed_multiplier = 1.0` replays at real-time intervals.
+    /// - `speed_multiplier = 0.0` (or `<= 0.0`) replays immediately with zero sleeps (ideal for CI).
+    #[must_use]
+    pub fn from_session(session: &Session, speed_multiplier: f64) -> Self {
+        let mut channels = Vec::new();
+        let mut columns = Vec::new();
+
+        for ch in session.channels() {
+            if let Some(vals) = ch.values().as_numeric() {
+                channels.push(LiveChannelSpec {
+                    name: ch.label().to_owned(),
+                    unit: ch.unit().as_str().to_owned(),
+                });
+                columns.push(vals.iter().map(|v| v.map(f64::from)).collect());
+            }
+        }
+
+        let timestamps_ms: Vec<u64> = session
+            .timestamps_ms()
+            .iter()
+            .copied()
+            .map(u64::from)
+            .collect();
+        Self {
+            channels,
+            timestamps_ms,
+            columns,
+            cursor: 0,
+            speed_multiplier,
+        }
+    }
+}
+
+impl LiveSource for ReplaySource {
+    fn channels(&self) -> &[LiveChannelSpec] {
+        &self.channels
+    }
+
+    fn next_frame(&mut self) -> Result<Option<LiveSampleFrame>, ObdError> {
+        if self.cursor >= self.timestamps_ms.len() {
+            return Ok(None);
+        }
+
+        if self.cursor > 0 && self.speed_multiplier > 0.0 {
+            let delta_ms =
+                self.timestamps_ms[self.cursor].saturating_sub(self.timestamps_ms[self.cursor - 1]);
+            if delta_ms > 0 {
+                #[allow(clippy::cast_precision_loss)]
+                let scaled_ms = (delta_ms as f64) / self.speed_multiplier;
+                if scaled_ms >= 1.0 {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    thread::sleep(Duration::from_millis(scaled_ms.min(5_000.0) as u64));
+                }
+            }
+        }
+
+        let idx = self.cursor;
+        self.cursor += 1;
+
+        let base_ts = self.timestamps_ms.first().copied().unwrap_or(0);
+        let timestamp_ms = self.timestamps_ms[idx].saturating_sub(base_ts);
+        let mut values = BTreeMap::new();
+        for (col_idx, spec) in self.channels.iter().enumerate() {
+            if let Some(Some(v)) = self.columns.get(col_idx).and_then(|c| c.get(idx))
+                && v.is_finite()
+            {
+                values.insert(spec.name.clone(), *v);
+            }
+        }
+
+        Ok(Some(LiveSampleFrame {
+            timestamp_ms,
+            values,
+        }))
+    }
+}
+
+/// Maximum consecutive all-empty polling frames before [`ObdPollingSource`] fails cleanly.
+const MAX_CONSECUTIVE_EMPTY_FRAMES: usize = 5;
+
+/// Polls a generic set of Mode 01 PIDs over any [`ObdTransport`] (`KingPro`, `ELM327`, `STN`).
+#[derive(Debug)]
+pub struct ObdPollingSource<T: ObdTransport> {
+    transport: T,
+    pids: Vec<Mode01Pid>,
+    channels: Vec<LiveChannelSpec>,
+    tx_id: u32,
+    rx_id: u32,
+    pid_timeout: Duration,
+    frame_interval: Duration,
+    started_at: Instant,
+    last_frame_at: Option<Instant>,
+    consecutive_empty_frames: usize,
+}
+
+impl<T: ObdTransport> ObdPollingSource<T> {
+    /// Creates a new live polling source targeting standard PCM `0x7E0 -> 0x7E8` at `target_hz`.
+    #[must_use]
+    pub fn new(transport: T, pids: Vec<Mode01Pid>, target_hz: f64) -> Self {
+        let channels = pids
+            .iter()
+            .map(|pid| LiveChannelSpec {
+                name: pid.canonical_name().to_owned(),
+                unit: pid.unit().to_owned(),
+            })
+            .collect();
+        let clamped_hz = target_hz.clamp(0.2, 20.0);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let interval_ms = (1000.0 / clamped_hz) as u64;
+        Self {
+            transport,
+            pids,
+            channels,
+            tx_id: PCM_PHYSICAL_TX_ID,
+            rx_id: PCM_PHYSICAL_RX_ID,
+            pid_timeout: Duration::from_millis(500),
+            frame_interval: Duration::from_millis(interval_ms),
+            started_at: Instant::now(),
+            last_frame_at: None,
+            consecutive_empty_frames: 0,
+        }
+    }
+
+    /// Consumes the polling source and returns the underlying transport.
+    #[must_use]
+    pub fn into_inner(self) -> T {
+        self.transport
+    }
+}
+
+impl<T: ObdTransport> LiveSource for ObdPollingSource<T> {
+    fn channels(&self) -> &[LiveChannelSpec] {
+        &self.channels
+    }
+
+    fn next_frame(&mut self) -> Result<Option<LiveSampleFrame>, ObdError> {
+        if let Some(prev) = self.last_frame_at {
+            let elapsed = prev.elapsed();
+            if elapsed < self.frame_interval {
+                thread::sleep(self.frame_interval.saturating_sub(elapsed));
+            }
+        }
+        let now = Instant::now();
+        self.last_frame_at = Some(now);
+
+        let mut values = BTreeMap::new();
+        for &pid in &self.pids {
+            match query_mode01_pid(
+                &mut self.transport,
+                self.tx_id,
+                self.rx_id,
+                pid,
+                self.pid_timeout,
+            ) {
+                Ok(val) if val.is_finite() => {
+                    values.insert(pid.canonical_name().to_owned(), val);
+                }
+                Err(
+                    err @ (ObdError::Io(_)
+                    | ObdError::Locked
+                    | ObdError::PinMuxRequired
+                    | ObdError::Nack { .. }),
+                ) => return Err(err),
+                Ok(_) | Err(_) => {
+                    // Non-finite value, per-PID timeout, or unsupported PID response: skip channel.
+                }
+            }
+        }
+
+        if values.is_empty() {
+            self.consecutive_empty_frames = self.consecutive_empty_frames.saturating_add(1);
+            if self.consecutive_empty_frames >= MAX_CONSECUTIVE_EMPTY_FRAMES {
+                return Err(ObdError::Timeout {
+                    operation: "live OBD-II polling (5 consecutive empty frames — verify adapter and ignition)",
+                });
+            }
+        } else {
+            self.consecutive_empty_frames = 0;
+        }
+
+        #[allow(clippy::cast_possible_truncation)]
+        let timestamp_ms = self.started_at.elapsed().as_millis() as u64;
+        Ok(Some(LiveSampleFrame {
+            timestamp_ms,
+            values,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{LiveSource, ObdPollingSource, ReplaySource};
+    use crate::error::ObdError;
+    use crate::obd::Mode01Pid;
+    use crate::transport::ObdTransport;
+
+    struct FailingTransport {
+        locked: bool,
+    }
+
+    impl ObdTransport for FailingTransport {
+        fn request_payload(
+            &mut self,
+            _tx_id: u32,
+            _rx_id: u32,
+            _payload: &[u8],
+            _timeout: Duration,
+        ) -> Result<Vec<u8>, ObdError> {
+            if self.locked {
+                Err(ObdError::Locked)
+            } else {
+                Err(ObdError::Timeout {
+                    operation: "mock silence",
+                })
+            }
+        }
+    }
+
+    #[test]
+    fn polling_source_propagates_fatal_errors_and_stops_after_five_empty_frames() {
+        let mut locked_src = ObdPollingSource::new(
+            FailingTransport { locked: true },
+            vec![Mode01Pid::EngineRpm],
+            20.0,
+        );
+        assert!(matches!(locked_src.next_frame(), Err(ObdError::Locked)));
+
+        let mut silent_src = ObdPollingSource::new(
+            FailingTransport { locked: false },
+            vec![Mode01Pid::EngineRpm],
+            20.0,
+        );
+        for _ in 0..4 {
+            assert!(silent_src.next_frame().is_ok());
+        }
+        assert!(matches!(
+            silent_src.next_frame(),
+            Err(ObdError::Timeout { .. })
+        ));
+    }
+
+    #[test]
+    fn replays_committed_lsx9_fixture_deterministically() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("fixtures")
+            .join("sample_lsx9.tc");
+        let bytes = std::fs::read(fixture).unwrap_or_default();
+        let session = veda_core::parse_tc(&bytes).ok();
+        assert!(session.is_some());
+        if let Some(sess) = session {
+            let mut replay = ReplaySource::from_session(&sess, 0.0);
+            assert_ne!(replay.channels(), []);
+            let first = replay.next_frame().ok().flatten();
+            assert!(first.is_some());
+            assert_eq!(first.as_ref().map(|f| f.timestamp_ms), Some(0));
+        }
+    }
+}
