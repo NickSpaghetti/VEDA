@@ -20,7 +20,9 @@ HOST_ARCH := $(shell uname -m)
 DEFAULT_PLATFORM := $(if $(filter aarch64 arm64,$(HOST_ARCH)),linux/arm64,linux/amd64)
 DOCKER_PLATFORM ?= ${DEFAULT_PLATFORM}
 SKIP_BUILD ?= 0
-DEV_DEP := $(if $(filter 1 true,$(SKIP_BUILD)),,build-dev)
+CARGO_PROFILE ?= release
+DEV_STAMP := .git/veda-dev.stamp
+DEV_DEP := $(if $(filter 1 true,$(SKIP_BUILD)),,ensure-dev)
 PROD_DEP := $(if $(filter 1 true,$(SKIP_BUILD)),,build)
 
 UID := $(shell id -u)
@@ -40,6 +42,7 @@ define build_image_by_spec
 	@DOCKER_BUILDKIT=1 docker build \
 		--platform ${DOCKER_PLATFORM} \
 		--build-arg APP_VERSION=${APP_VERSION} \
+		--build-arg CARGO_PROFILE=${CARGO_PROFILE} \
 		--build-arg USER_UID=${UID} \
 		--build-arg USER_GID=${GID} \
 		-f ${DOCKERFILE} \
@@ -56,7 +59,7 @@ DOCKER_RUN := docker run --rm $(NAME_FLAG) --user ${UID}:${GID} \
 
 .DEFAULT_GOAL := help
 .PHONY: help \
-	build build-base build-dev build-stage clean remove which-image \
+	build build-base build-dev ensure-dev build-stage clean remove which-image \
 	shell shell-base shell-dev shell-build shell-prod run \
 	compile test lint fmt fmt-check audit scan secrets-check no-regex ci \
 	contracts-generate contracts-check aspire-up aspire-down perf-gate e2e lighthouse backup-db restore-db \
@@ -79,8 +82,17 @@ build: ## Build production Docker image (`prod` stage)
 build-base: ## Build base runtime Docker image (`base` stage)
 	$(call build_image_by_spec,base,${IMAGE_FULL_NAME}:local-base)
 
-build-dev: ## Build development Docker image (`dev` stage: mise + minimal Rust)
+build-dev: ## Build development Docker image (`dev` stage: mise + minimal Rust + mold)
 	$(call build_image_by_spec,dev,${IMAGE_FULL_NAME}:local-dev)
+	@if [ -d .git ]; then touch "$(DEV_STAMP)"; fi
+
+ensure-dev:
+	@if ! docker image inspect "${IMAGE_FULL_NAME}:local-dev" >/dev/null 2>&1 \
+		|| [ ! -f "$(DEV_STAMP)" ] \
+		|| [ "${DOCKERFILE}" -nt "$(DEV_STAMP)" ] \
+		|| [ "mise.toml" -nt "$(DEV_STAMP)" ]; then \
+		$(MAKE) build-dev; \
+	fi
 
 build-stage: ## Build release compilation Docker image (`build` stage)
 	$(call build_image_by_spec,build,${IMAGE_FULL_NAME}:local-build)
@@ -166,7 +178,15 @@ contracts-generate: ${DEV_DEP} ## Generate open data contract schemas and OpenAP
 contracts-check: ${DEV_DEP} ## Fail if checked-in schemas/ contracts have drifted from Rust code
 	@$(DOCKER_RUN) mise exec -- cargo run -q -p veda-cli -- contracts check --dir schemas
 
-ci: no-regex contracts-check fmt-check lint test audit ## Run the full local CI verification suite
+ci: no-regex ${DEV_DEP} ## Run the full local CI verification suite in a single container invocation
+	@$(DOCKER_RUN) mise exec -- bash -euo pipefail -c '\
+		cargo run -q -p veda-cli -- contracts check --dir schemas && \
+		cargo fmt --all -- --check && \
+		biome format crates/veda-web/resources/assets/locator && \
+		cargo clippy --workspace --all-targets -- -D warnings && \
+		biome lint --error-on-warnings crates/veda-web/resources/assets/locator && \
+		cargo test --workspace && \
+		cargo audit --db /tmp/advisory-db'
 
 ##@ Observability & Performance Gates
 
