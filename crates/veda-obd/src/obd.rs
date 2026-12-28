@@ -65,6 +65,8 @@ impl fmt::Debug for RedactedVin {
 pub enum Mode01Pid {
     /// PID `0x00`: Supported PIDs `[01..=20]` bitmask.
     SupportedPids01To20,
+    /// PID `0x03`: Fuel system status (Bank 1 status bitmask: `2` = closed loop).
+    FuelSystemStatus,
     /// PID `0x04`: Calculated engine load (`%`).
     CalculatedLoadPct,
     /// PID `0x05`: Engine coolant temperature (`°C`).
@@ -97,6 +99,12 @@ pub enum Mode01Pid {
     RunTimeSinceStartSec,
     /// PID `0x23`: Fuel rail gauge pressure (`kPa`).
     FuelRailGaugePressureKpa,
+    /// PID `0x2E`: Commanded evaporative purge (`%`).
+    EvapPurgePct,
+    /// PID `0x2F`: Fuel tank level input (`%`).
+    FuelLevelPct,
+    /// PID `0x32`: Evaporative system vapor pressure (`Pa`).
+    EvapVaporPressurePa,
     /// PID `0x33`: Absolute barometric pressure (`kPa`).
     BarometricPressureKpa,
     /// PID `0x42`: Control module voltage (`V`).
@@ -111,6 +119,7 @@ impl Mode01Pid {
     pub const fn pid_byte(self) -> u8 {
         match self {
             Self::SupportedPids01To20 => 0x00,
+            Self::FuelSystemStatus => 0x03,
             Self::CalculatedLoadPct => 0x04,
             Self::CoolantTempC => 0x05,
             Self::StftBank1Pct => 0x06,
@@ -127,6 +136,9 @@ impl Mode01Pid {
             Self::ThrottlePositionPct => 0x11,
             Self::RunTimeSinceStartSec => 0x1F,
             Self::FuelRailGaugePressureKpa => 0x23,
+            Self::EvapPurgePct => 0x2E,
+            Self::FuelLevelPct => 0x2F,
+            Self::EvapVaporPressurePa => 0x32,
             Self::BarometricPressureKpa => 0x33,
             Self::ControlModuleVoltageV => 0x42,
             Self::AmbientAirTempC => 0x46,
@@ -138,6 +150,7 @@ impl Mode01Pid {
     pub const fn canonical_name(self) -> &'static str {
         match self {
             Self::SupportedPids01To20 => "Supported PIDs 01-20",
+            Self::FuelSystemStatus => "Fuel System Status",
             Self::CalculatedLoadPct => "Calculated Load Value",
             Self::CoolantTempC => "Engine Coolant Temperature",
             Self::StftBank1Pct => "Short Term Fuel Trim Bank 1",
@@ -154,6 +167,9 @@ impl Mode01Pid {
             Self::ThrottlePositionPct => "Throttle Position",
             Self::RunTimeSinceStartSec => "Time Since Engine Start",
             Self::FuelRailGaugePressureKpa => "Fuel Rail Pressure",
+            Self::EvapPurgePct => "Commanded Evaporative Purge",
+            Self::FuelLevelPct => "Fuel Tank Level Input",
+            Self::EvapVaporPressurePa => "Evap System Vapor Pressure",
             Self::BarometricPressureKpa => "Barometric Pressure",
             Self::ControlModuleVoltageV => "Control Module Voltage",
             Self::AmbientAirTempC => "Ambient Air Temperature",
@@ -165,17 +181,21 @@ impl Mode01Pid {
     pub const fn unit(self) -> &'static str {
         match self {
             Self::SupportedPids01To20 => "mask",
+            Self::FuelSystemStatus => "",
             Self::CalculatedLoadPct
             | Self::StftBank1Pct
             | Self::LtftBank1Pct
             | Self::StftBank2Pct
             | Self::LtftBank2Pct
-            | Self::ThrottlePositionPct => "%",
+            | Self::ThrottlePositionPct
+            | Self::EvapPurgePct
+            | Self::FuelLevelPct => "%",
             Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => "C",
             Self::FuelPressureKpa
             | Self::IntakeMapKpa
             | Self::FuelRailGaugePressureKpa
             | Self::BarometricPressureKpa => "kPa",
+            Self::EvapVaporPressurePa => "Pa",
             Self::EngineRpm => "rpm",
             Self::VehicleSpeedKmh => "km/h",
             Self::TimingAdvanceDeg => "deg",
@@ -201,13 +221,33 @@ impl Mode01Pid {
                 let mask = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
                 Ok(f64::from(mask))
             }
-            Self::CalculatedLoadPct | Self::ThrottlePositionPct => {
+            Self::CalculatedLoadPct
+            | Self::ThrottlePositionPct
+            | Self::EvapPurgePct
+            | Self::FuelLevelPct => {
                 let Some(&a) = data.first() else {
                     return Err(ObdError::Protocol(
                         "percentage PID requires 1 data byte".to_owned(),
                     ));
                 };
                 Ok(f64::from(a) * 100.0 / 255.0)
+            }
+            Self::FuelSystemStatus => {
+                let Some(&a) = data.first() else {
+                    return Err(ObdError::Protocol(
+                        "PID 0x03 (Fuel System Status) requires at least 1 data byte".to_owned(),
+                    ));
+                };
+                Ok(f64::from(a))
+            }
+            Self::EvapVaporPressurePa => {
+                if data.len() < 2 {
+                    return Err(ObdError::Protocol(
+                        "PID 0x32 (EVAP Vapor Pressure) requires 2 data bytes".to_owned(),
+                    ));
+                }
+                let raw = i16::from_be_bytes([data[0], data[1]]);
+                Ok(f64::from(raw) / 4.0)
             }
             Self::CoolantTempC | Self::IntakeAirTempC | Self::AmbientAirTempC => {
                 let Some(&a) = data.first() else {
@@ -296,6 +336,90 @@ impl Mode01Pid {
             }
         }
     }
+}
+
+/// ECU-reported Mode `01` supported PID bitmask covering PIDs `0x01..=0x80`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SupportedPidSet {
+    /// Four 32-bit SAE J1979 bitmasks (`[0x00, 0x20, 0x40, 0x60]`).
+    pub banks: [u32; 4],
+}
+
+impl SupportedPidSet {
+    /// Builds a [`SupportedPidSet`] from raw `[0x00, 0x20, 0x40, 0x60]` bitmasks.
+    #[must_use]
+    pub const fn from_banks(banks: [u32; 4]) -> Self {
+        Self { banks }
+    }
+
+    /// Returns `true` if the ECU advertised support for `pid_byte` (`0x01..=0x80`).
+    #[must_use]
+    pub const fn supports_byte(&self, pid_byte: u8) -> bool {
+        if pid_byte == 0 || pid_byte > 0x80 {
+            return false;
+        }
+        let bank_idx = ((pid_byte - 1) / 32) as usize;
+        let bit_pos = 31 - ((pid_byte - 1) % 32);
+        (self.banks[bank_idx] & (1_u32 << bit_pos)) != 0
+    }
+
+    /// Returns `true` if the ECU advertised support for `pid`.
+    #[must_use]
+    pub const fn supports(&self, pid: Mode01Pid) -> bool {
+        self.supports_byte(pid.pid_byte())
+    }
+
+    /// Splits `requested` into `(supported, skipped)` preserving original order.
+    #[must_use]
+    pub fn filter_pids(&self, requested: &[Mode01Pid]) -> (Vec<Mode01Pid>, Vec<Mode01Pid>) {
+        let mut supported = Vec::with_capacity(requested.len());
+        let mut skipped = Vec::new();
+        for &pid in requested {
+            if self.supports(pid) {
+                supported.push(pid);
+            } else {
+                skipped.push(pid);
+            }
+        }
+        (supported, skipped)
+    }
+}
+
+/// Queries Mode `01` supported-PID bitmasks (`0x00`, `0x20`, `0x40`, `0x60`) over `transport`.
+///
+/// Stops querying higher banks automatically when bit 0 of the previous bank is `0`.
+///
+/// # Errors
+/// Returns [`ObdError`] if the initial `01 00` probe fails.
+pub fn query_supported_mode01_pids<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    timeout: Duration,
+) -> Result<SupportedPidSet, ObdError> {
+    let mut banks = [0_u32; 4];
+    for (idx, bank_pid) in [0x00_u8, 0x20, 0x40, 0x60].into_iter().enumerate() {
+        let resp = match transport.request_payload(tx_id, rx_id, &[0x01, bank_pid], timeout) {
+            Ok(r) => r,
+            Err(err) if idx == 0 => return Err(err),
+            Err(_) => break,
+        };
+        if resp.len() < 6 || resp[0] != 0x41 || resp[1] != bank_pid {
+            if idx == 0 {
+                return Err(ObdError::Protocol(format!(
+                    "unexpected Mode 01 supported-PID response for 0x{bank_pid:02X}: {resp:02X?}"
+                )));
+            }
+            break;
+        }
+        let mask = u32::from_be_bytes([resp[2], resp[3], resp[4], resp[5]]);
+        banks[idx] = mask;
+        // Bit 0 indicates whether the next 32-PID bank is supported.
+        if (mask & 1) == 0 {
+            break;
+        }
+    }
+    Ok(SupportedPidSet::from_banks(banks))
 }
 
 /// Queries a Mode `02` freeze-frame PID (`02 <pid> <frame_number>`) over any [`ObdTransport`].
