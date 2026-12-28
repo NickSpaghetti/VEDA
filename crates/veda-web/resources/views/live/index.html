@@ -1,157 +1,556 @@
 {% extends "veda::layout" %}
 
-{% block head %}
+{% block title %}Live Telemetry{% endblock %}
+
+{% block main_class %}is-workbench{% endblock %}
+
+{% block head_extra %}
 <link rel="stylesheet" href="/assets/uplot.min.css">
 <script src="/assets/uplot.min.js" defer></script>
 <style>
-  .live-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 16px; align-items: start; }
-  @media (max-width: 900px) { .live-grid { grid-template-columns: 1fr; } }
-  .live-card { background: var(--surface-2, #161b22); border: 1px solid var(--border, #262c36); border-radius: 6px; padding: 14px 16px; }
-  .live-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-  .live-field label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted, #8b949e); }
-  .live-field input, .live-field select { background: var(--surface-1, #0d1117); color: var(--fg, #e6edf3); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 6px 8px; font-size: 13px; }
-  .live-actions { display: flex; gap: 8px; margin-top: 12px; }
-  .live-btn { flex: 1; padding: 8px 12px; border-radius: 4px; border: 1px solid var(--border, #262c36); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .live-btn-start { background: #0ea5e9; color: #06131c; border-color: #38bdf8; }
-  .live-btn-stop { background: #dc2626; color: #fff; border-color: #ef4444; }
-  .live-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .live-status-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 13px; }
-  .live-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
-  .live-badge-idle { background: rgba(139,148,158,0.16); color: #8b949e; }
-  .live-badge-running { background: rgba(14,165,233,0.18); color: #38bdf8; }
-  .live-kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .live-kpi { background: var(--surface-1, #0d1117); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 8px 10px; }
-  .live-kpi-name { font-size: 11px; color: var(--muted, #8b949e); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live-kpi-val { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
-  .live-kpi-unit { font-size: 11px; font-weight: 400; color: var(--muted, #8b949e); margin-left: 3px; }
-  .live-chart-wrap { width: 100%; min-height: 300px; background: var(--surface-1, #0d1117); border: 1px solid var(--border, #262c36); border-radius: 4px; padding: 8px; }
-  .live-alert { margin-top: 10px; padding: 8px 10px; border-radius: 4px; font-size: 12px; display: none; }
-  .live-alert-err { background: rgba(220,38,38,0.15); border: 1px solid #ef4444; color: #fca5a5; }
-  .live-alert-ok { background: rgba(16,185,129,0.15); border: 1px solid #10b981; color: #6ee7b7; }
+  .live-page {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* Transparent single-row instrument toolbar over recessed canvas */
+  .live-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: transparent;
+    padding: 2px 0;
+  }
+  .live-toolbar-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .live-control {
+    width: auto;
+    margin-bottom: 0;
+    background: var(--island);
+    color: var(--text);
+    border: none;
+    border-radius: 8px;
+    padding: 0 11px;
+    height: 36px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  .live-control-target { width: 220px; }
+
+  .live-btn {
+    height: 36px;
+    padding: 0 13px;
+    border-radius: 8px;
+    border: none;
+    font-size: 13px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    background: var(--island);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .live-btn:hover:not(:disabled) { background: var(--surface-2); }
+  .live-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .live-btn-primary {
+    background: var(--accent);
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .live-btn-primary:hover:not(:disabled) { opacity: 0.9; background: var(--accent); }
+  .live-btn-stop {
+    background: var(--surface-2);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .live-btn-stop:not(:disabled) {
+    background: var(--surface-active);
+    color: var(--text);
+  }
+
+  .live-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 11px;
+    border-radius: 8px;
+    background: var(--island-muted);
+    color: var(--text-2);
+    font-size: 12.5px;
+  }
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-3);
+    flex-shrink: 0;
+  }
+  .live-dot-running { background: var(--accent); }
+  .live-dot-ok { background: var(--c-lam); }
+  .live-dot-warn { background: var(--c-trim); }
+
+  /* Collapsible Advanced disclosure */
+  .live-adv {
+    background: var(--island-muted);
+    border-radius: 10px;
+    padding: 8px 12px;
+    border: none;
+  }
+  .live-adv summary {
+    font-size: 12.5px;
+    color: var(--text-2);
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .live-adv summary::-webkit-details-marker { display: none; }
+  .live-adv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+  }
+  .live-adv-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .live-adv-field label {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-3);
+  }
+  .live-adv-field input,
+  .live-adv-field select {
+    width: 100%;
+    margin-bottom: 0;
+    background: var(--surface-inset);
+    color: var(--text);
+    border: none;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 12.5px;
+    font-family: inherit;
+  }
+  .live-pid-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .live-pid-checks label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-bottom: 0;
+    cursor: pointer;
+  }
+  .live-pid-checks input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  /* Primary full-width matte instrument island */
+  .live-island {
+    background: var(--island);
+    border-radius: 12px;
+    padding: 14px;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .live-strip-info {
+    background: var(--surface-inset);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 12.5px;
+    color: var(--text-2);
+    display: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .live-check-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .live-check-warn { color: var(--c-trim); font-weight: 500; }
+  .live-dtc-code {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--c-trim);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  /* Full-width 1-column heart-rate-monitor channel strips */
+  .live-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .live-row {
+    display: grid;
+    grid-template-columns: 290px minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+    background: var(--surface-inset);
+    border-radius: 10px;
+    padding: 10px 14px;
+    cursor: pointer;
+    border: none;
+    width: 100%;
+    text-align: left;
+    color: var(--text);
+    font-family: inherit;
+    transition: background 120ms ease;
+    contain: layout style paint;
+  }
+  .live-row:hover { background: var(--surface-2); }
+  .live-row[aria-expanded="true"] { background: var(--surface-active); }
+  @media (max-width: 720px) {
+    .live-row { grid-template-columns: 1fr; gap: 8px; }
+    .live-btn, .live-control { min-height: 44px; }
+  }
+
+  .live-row-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .live-row-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .live-row-swatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+  .live-row-name {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .live-row-reading {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .live-row-val {
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.15;
+  }
+  .live-row-val.is-anomaly { color: var(--c-trim); }
+  .live-row-unit {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .live-row-trend {
+    font-size: 13px;
+    color: var(--text-2);
+    font-weight: 600;
+  }
+  .live-row-range {
+    font-size: 11px;
+    color: var(--text-3);
+  }
+
+  .live-spark-wrap {
+    width: 100%;
+    height: 48px;
+    border-radius: 6px;
+    background: var(--island-muted);
+    overflow: hidden;
+    position: relative;
+    contain: strict;
+  }
+  .live-spark-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* On-demand focused uPlot detail lane (collapsed by default) */
+  .live-detail-wrap {
+    background: var(--surface-inset);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .live-detail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .live-detail-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .live-detail-chart {
+    width: 100%;
+    min-height: 220px;
+  }
+
+  .live-empty {
+    color: var(--text-3);
+    font-size: 13px;
+    padding: 96px 16px;
+    text-align: center;
+  }
+
+  .live-alert {
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    display: none;
+    background: var(--surface-inset);
+  }
+  .live-alert-err { color: #e5534b; }
+  .live-alert-ok { color: var(--c-lam); }
+  .live-alert-ok a { color: var(--accent); text-decoration: underline; margin-left: 6px; }
+
+  /* Matte bottom timeline transport bar (Replay + stopped Live captures) */
+  .live-transport {
+    background: var(--island);
+    border-radius: 12px;
+    padding: 10px 14px;
+    display: none;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .live-speed-group {
+    display: inline-flex;
+    gap: 3px;
+    background: var(--surface-inset);
+    padding: 3px;
+    border-radius: 8px;
+  }
+  .live-speed-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .live-speed-btn[aria-pressed="true"] {
+    background: var(--surface-active);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .live-scrubber {
+    flex: 1;
+    width: auto;
+    min-width: 180px;
+    margin-bottom: 0;
+    padding: 0;
+    background: transparent;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 6px;
+  }
+  .live-time-readout {
+    font-size: 12px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
 </style>
 {% endblock %}
 
-{% block content %}
+{% block main_content %}
 <section
   id="veda-live-root"
+  class="live-page"
   data-events-url="{{ routes.events }}"
   data-start-url="{{ routes.start }}"
   data-stop-url="{{ routes.stop }}"
   data-status-url="{{ routes.status }}"
-  style="max-width: 1280px; margin: 0 auto;"
+  data-scan-url="{{ routes.scan }}"
 >
-  <div style="display:flex; align-items:baseline; justify-content:space-between; gap:12px; margin-bottom:14px;">
-    <div>
-      <h1 style="margin:0; font-size:20px;">Live Telemetry</h1>
-      <p style="margin:4px 0 0; font-size:13px; color:var(--muted, #8b949e);">
-        Stream live OBD-II and UDS channels over KingPro, ELM327/STN, or Replay. Recordings flush frame by frame and save directly into the Session Library on stop.
-      </p>
+  <header class="live-toolbar" aria-label="Live Telemetry controls">
+    <div class="live-toolbar-group">
+      <select id="live-adapter" class="live-control" aria-label="Adapter">
+        <option value="replay">Replay</option>
+        <option value="elm327">ELM327 / STN</option>
+        <option value="kingpro">KingPro VCI</option>
+      </select>
+
+      <select id="live-replay-session" class="live-control" aria-label="Recording to replay">
+        <option value="">Select a recording...</option>
+        {% for s in sessions %}
+        <option value="{{ s.public_id }}">{{ s.title }} ({{ s.frame_count }} frames)</option>
+        {% endfor %}
+      </select>
+
+      <input
+        id="live-target"
+        class="live-control live-control-target mono"
+        type="text"
+        value="{{ saved_kingpro_bt }}"
+        placeholder="MAC, host:port, or /dev/rfcomm0"
+        aria-label="Adapter target"
+        style="display:none;"
+      >
+
+      <select id="live-preset" class="live-control" aria-label="Capture preset" style="display:none;">
+        {% for p in guided_presets %}
+        <option value="{{ p.slug }}">{{ p.display_name }}</option>
+        {% endfor %}
+      </select>
+
+      <button id="live-btn-scan" type="button" class="live-btn" style="display:none;">
+        Scan DTCs
+      </button>
     </div>
-  </div>
 
-  <div class="live-grid">
-    <div class="live-card">
-      <div class="live-field">
-        <label for="live-adapter">Adapter</label>
-        <select id="live-adapter">
-          <option value="replay">Replay existing session</option>
-          <option value="elm327">ELM327 / STN (Wi-Fi TCP, BT, Serial)</option>
-          <option value="kingpro">KingPro / EasyDiag 4 VCI</option>
-        </select>
-      </div>
+    <div class="live-toolbar-group">
+      <span class="live-status-pill" aria-live="polite">
+        <span id="live-dot" class="live-dot"></span>
+        <span id="live-badge">Idle</span>
+        <span class="mono" style="margin-left:6px; color:var(--text);" id="live-frames">0</span>
+      </span>
+      <button id="live-btn-start" type="button" class="live-btn live-btn-primary" style="display:none;">Start</button>
+      <button id="live-btn-stop" type="button" class="live-btn live-btn-stop" style="display:none;" disabled>Stop &amp; Save</button>
+    </div>
+  </header>
 
-      <div class="live-field" id="live-replay-wrap">
-        <label for="live-replay-session">Session to replay</label>
-        <select id="live-replay-session">
-          {% for s in sessions %}
-          <option value="{{ s.public_id }}">{{ s.title }} ({{ s.frame_count }} frames)</option>
-          {% else %}
-          <option value="">No sessions uploaded yet</option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <div class="live-field" id="live-target-wrap" style="display:none;">
-        <label for="live-target">Target (MAC, host:port, or serial path)</label>
-        <input id="live-target" type="text" value="{{ saved_kingpro_bt }}" placeholder="192.168.0.10:35000 or AA:BB:CC:DD:EE:FF">
-      </div>
-
-      <div class="live-field" id="live-bus-wrap" style="display:none;">
+  <details class="live-adv" id="live-advanced">
+    <summary>Advanced: customize channels</summary>
+    <div id="live-adv-hw-grid" class="live-adv-grid">
+      <div class="live-adv-field">
         <label for="live-bus">CAN bus</label>
         <select id="live-bus">
-          <option value="hs-can">HS-CAN (500 kbps, pins 6/14)</option>
-          <option value="ms-can">MS-CAN (125 kbps, pins 3/11)</option>
+          <option value="hs-can">HS-CAN (500 kbps, pins 6 and 14)</option>
+          <option value="ms-can">MS-CAN (125 kbps, pins 3 and 11)</option>
         </select>
       </div>
-
-      <div class="live-field" id="live-preset-wrap" style="display:none;">
-        <label for="live-preset">Mode 01 preset</label>
-        <select id="live-preset">
-          <option value="basic">Basic vitals</option>
-          <option value="fuel-trim">Fuel trims</option>
-          <option value="powertrain">Powertrain</option>
-          <option value="full">Full generic Mode 01</option>
-        </select>
-      </div>
-
-      <div class="live-field" id="live-pack-wrap" style="display:none;">
-        <label for="live-pack">Optional OEM Data Pack ([[signal_defs]])</label>
+      <div class="live-adv-field">
+        <label for="live-pack">OEM Data Pack</label>
         <select id="live-pack">
-          <option value="">None (generic Mode 01 only)</option>
+          <option value="">Auto (enabled pack)</option>
+          <option value="none">None (Mode 01 only)</option>
           {% for p in signal_packs %}
           <option value="{{ p.id }}">{{ p.name }} ({{ p.signal_count }} signals)</option>
           {% endfor %}
         </select>
       </div>
-
-      <div class="live-field" id="live-hz-wrap" style="display:none;">
+      <div class="live-adv-field">
         <label for="live-hz">Polling rate (Hz)</label>
-        <input id="live-hz" type="number" min="0.2" max="20" step="0.5" value="2.0">
+        <input id="live-hz" class="mono" type="number" min="0.2" max="20" step="0.5" value="1.5">
       </div>
+    </div>
+    <div id="live-pid-checks" class="live-pid-checks"></div>
+  </details>
 
-      <div class="live-field" id="live-speed-wrap">
-        <label for="live-speed">Replay speed (1.0 = real-time, 0 = instant)</label>
-        <input id="live-speed" type="number" min="0" max="50" step="0.5" value="2.0">
-      </div>
+  <div class="live-island" aria-label="Live telemetry channels">
+    <div id="live-scan-box" class="live-strip-info" aria-live="polite"></div>
+    <div id="live-koeo-banner" class="live-strip-info" aria-live="polite"></div>
+    <div id="live-plan-banner" class="live-strip-info" aria-live="polite"></div>
+    <div id="live-error" class="live-alert live-alert-err" role="alert"></div>
+    <div id="live-saved" class="live-alert live-alert-ok" aria-live="polite"></div>
 
-      <div class="live-actions">
-        <button id="live-btn-start" type="button" class="live-btn live-btn-start">Start Capture</button>
-        <button id="live-btn-stop" type="button" class="live-btn live-btn-stop" disabled>Stop &amp; Save</button>
-      </div>
-
-      <div id="live-error" class="live-alert live-alert-err"></div>
-      <div id="live-saved" class="live-alert live-alert-ok"></div>
+    <div id="live-empty" class="live-empty">
+      Select a recording to replay with a scrubbable timeline, or choose KingPro / ELM327 and click Start.
     </div>
 
-    <div class="live-card">
-      <div class="live-status-bar">
-        <span id="live-badge" class="live-badge live-badge-idle">Idle</span>
-        <span class="mono" style="font-size:12px; color:var(--muted, #8b949e);">
-          Frames recorded: <strong id="live-frames" style="color:var(--fg, #e6edf3);">0</strong>
-        </span>
-      </div>
+    <div id="live-rows" class="live-rows"></div>
 
-      <div id="live-kpis" class="live-kpi-grid"></div>
-      <div id="live-chart" class="live-chart-wrap">
-        <div id="live-chart-empty" style="color:var(--muted,#8b949e); font-size:13px; padding:120px 0; text-align:center;">
-          Start a capture or replay to stream live channels.
-        </div>
+    <div id="live-detail-wrap" class="live-detail-wrap">
+      <div class="live-detail-head">
+        <span id="live-detail-title" class="live-detail-title">Channel Detail</span>
+        <button id="live-detail-close" type="button" class="live-btn" style="height:28px; padding:0 10px; font-size:12px;">Close</button>
       </div>
+      <div id="live-detail-chart" class="live-detail-chart"></div>
     </div>
   </div>
+
+  <footer id="live-transport" class="live-transport" aria-label="Timeline playback">
+    <button id="live-btn-play" type="button" class="live-btn live-btn-primary" style="min-width:78px; justify-content:center;">Pause</button>
+    <div class="live-speed-group" role="group" aria-label="Playback speed">
+      <button type="button" class="live-speed-btn mono" data-speed="0.5" aria-pressed="false">0.5x</button>
+      <button type="button" class="live-speed-btn mono" data-speed="1" aria-pressed="true">1x</button>
+      <button type="button" class="live-speed-btn mono" data-speed="2" aria-pressed="false">2x</button>
+      <button type="button" class="live-speed-btn mono" data-speed="5" aria-pressed="false">5x</button>
+    </div>
+    <input id="live-scrubber" class="live-scrubber" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline position">
+    <span id="live-time-readout" class="live-time-readout mono">Frame 0 / 0  00:00.0 / 00:00.0</span>
+  </footer>
 </section>
+
+<script id="veda-guided-presets-json" type="application/json">{{ guided_presets | tojson }}</script>
 
 <script>
 window.addEventListener("DOMContentLoaded", function () {
-  const MAX_POINTS = 300;
-  const COLORS = ["#38bdf8", "#f59e0b", "#34d399", "#f472b6", "#a78bfa", "#fb7185"];
+  const SPARK_WINDOW = 50;
   const rootEl = document.getElementById("veda-live-root");
   const ROUTES = {
     events: rootEl.dataset.eventsUrl,
     start: rootEl.dataset.startUrl,
     stop: rootEl.dataset.stopUrl,
-    status: rootEl.dataset.statusUrl
+    status: rootEl.dataset.statusUrl,
+    scan: rootEl.dataset.scanUrl
   };
+  const PRESETS = JSON.parse(document.getElementById("veda-guided-presets-json").textContent || "[]");
+
+  function resolveCssVar(name, fallback) {
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return v || fallback;
+  }
+
+  function themeTracePalette() {
+    return [
+      resolveCssVar("--c-map", "#479ec2"),
+      resolveCssVar("--c-trim", "#cdac08"),
+      resolveCssVar("--c-lam", "#26a439"),
+      resolveCssVar("--c-frp", "#9647bf"),
+      resolveCssVar("--accent", "#0a84ff"),
+      resolveCssVar("--text-2", "#a4a8b3")
+    ];
+  }
 
   function getXsrfToken() {
     const cookies = document.cookie ? document.cookie.split("; ") : [];
@@ -164,46 +563,155 @@ window.addEventListener("DOMContentLoaded", function () {
     return "";
   }
 
+  function formatSec(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const mins = Math.floor(s / 60);
+    const rem = s - mins * 60;
+    return String(mins).padStart(2, "0") + ":" + rem.toFixed(1).padStart(4, "0");
+  }
+
+  function isReadingAnomaly(name, val) {
+    if (val === null || val === undefined || Number.isNaN(val)) return false;
+    const lower = String(name || "").toLowerCase();
+    if ((lower.includes("fuel trim") || lower.includes("stft") || lower.includes("ltft")) && Math.abs(val) > 15.0) return true;
+    if (lower.includes("coolant") && val > 105.0) return true;
+    if (lower.includes("voltage") && val > 0 && val < 11.8) return true;
+    return false;
+  }
+
   const adapterSel = document.getElementById("live-adapter");
-  const replayWrap = document.getElementById("live-replay-wrap");
-  const targetWrap = document.getElementById("live-target-wrap");
-  const busWrap = document.getElementById("live-bus-wrap");
-  const presetWrap = document.getElementById("live-preset-wrap");
-  const packWrap = document.getElementById("live-pack-wrap");
-  const hzWrap = document.getElementById("live-hz-wrap");
-  const speedWrap = document.getElementById("live-speed-wrap");
+  const replaySel = document.getElementById("live-replay-session");
+  const targetInput = document.getElementById("live-target");
+  const presetSel = document.getElementById("live-preset");
+  const btnScan = document.getElementById("live-btn-scan");
+  const scanBox = document.getElementById("live-scan-box");
+  const hzInput = document.getElementById("live-hz");
+  const advHwGrid = document.getElementById("live-adv-hw-grid");
+  const pidChecksEl = document.getElementById("live-pid-checks");
   const btnStart = document.getElementById("live-btn-start");
   const btnStop = document.getElementById("live-btn-stop");
   const badge = document.getElementById("live-badge");
+  const statusDot = document.getElementById("live-dot");
   const framesEl = document.getElementById("live-frames");
-  const kpisEl = document.getElementById("live-kpis");
-  const chartEl = document.getElementById("live-chart");
+  const planBanner = document.getElementById("live-plan-banner");
+  const koeoBanner = document.getElementById("live-koeo-banner");
+  const emptyEl = document.getElementById("live-empty");
+  const rowsEl = document.getElementById("live-rows");
+  const detailWrap = document.getElementById("live-detail-wrap");
+  const detailTitle = document.getElementById("live-detail-title");
+  const detailClose = document.getElementById("live-detail-close");
+  const detailChartEl = document.getElementById("live-detail-chart");
   const errEl = document.getElementById("live-error");
   const savedEl = document.getElementById("live-saved");
+  const transportBar = document.getElementById("live-transport");
+  const btnPlay = document.getElementById("live-btn-play");
+  const scrubber = document.getElementById("live-scrubber");
+  const timeReadout = document.getElementById("live-time-readout");
 
-  let channels = [];
-  let chart = null;
-  let data = [[]];
-  let kpiNodes = {};
+  // Unified buffer shared by both Replay (/sessions/{id}/series) and Live SSE captures
+  let channels = [];     // [{ name, unit, color }]
+  let timestampsS = [];  // [0.0, 0.5, ...]
+  let seriesData = [];   // seriesData[chIdx] = [val | null, ...]
+  let rowWidgets = [];   // [{ btn, valEl, trendEl, rangeEl, canvas, ctx, w, h, sMin, sMax, visible, lastIdx, isAnomaly }]
+  let rowObserver = null;
+  let cursorIdx = 0;
+  let playPos = 0.0;     // continuous fractional index for native refresh rate (up to 240Hz+)
+  let focusedIdx = -1;
+  let detailChart = null;
+  let liveStreaming = false;
+  let playing = false;
+  let playSpeed = 1.0;
+  let rafId = null;
+  let lastRafMs = 0;
+  let lastTimeText = "";
+  let cachedMaxPos = -1;
+  let lastScrubberPos = -1;
+  let sparkBgColor = resolveCssVar("--island-muted", "#181a1f");
+  const islandEl = document.querySelector(".live-island");
 
-  function syncFormVisibility() {
-    const isReplay = adapterSel.value === "replay";
-    replayWrap.style.display = isReplay ? "" : "none";
-    speedWrap.style.display = isReplay ? "" : "none";
-    targetWrap.style.display = isReplay ? "none" : "";
-    busWrap.style.display = isReplay ? "none" : "";
-    presetWrap.style.display = isReplay ? "none" : "";
-    packWrap.style.display = isReplay ? "none" : "";
-    hzWrap.style.display = isReplay ? "none" : "";
+  if (typeof MutationObserver !== "undefined") {
+    new MutationObserver(function () {
+      sparkBgColor = resolveCssVar("--island-muted", "#181a1f");
+      if (timestampsS.length > 0) renderAtPosition(playPos, true);
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   }
-  adapterSel.addEventListener("change", syncFormVisibility);
-  syncFormVisibility();
 
-  function setRunning(running) {
-    btnStart.disabled = running;
-    btnStop.disabled = !running;
-    badge.textContent = running ? "Streaming" : "Idle";
-    badge.className = "live-badge " + (running ? "live-badge-running" : "live-badge-idle");
+  function findPreset(slug) {
+    return PRESETS.find(function (p) { return p.slug === slug; }) || PRESETS[0] || null;
+  }
+
+  function renderPidCheckboxes(slug) {
+    const p = findPreset(slug);
+    pidChecksEl.innerHTML = "";
+    if (!p || !p.pids) return;
+    p.pids.forEach(function (pid) {
+      const lbl = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      cb.value = String(pid.byte);
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(pid.name));
+      pidChecksEl.appendChild(lbl);
+    });
+  }
+  presetSel.addEventListener("change", function () { renderPidCheckboxes(presetSel.value); });
+  renderPidCheckboxes(presetSel.value);
+
+  function renderReplayChannelCheckboxes() {
+    pidChecksEl.innerHTML = "";
+    if (!channels.length) {
+      const note = document.createElement("span");
+      note.style.color = "var(--text-3)";
+      note.textContent = "Select a recording to choose which channels are visible.";
+      pidChecksEl.appendChild(note);
+      return;
+    }
+    channels.forEach(function (ch, idx) {
+      const lbl = document.createElement("label");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = true;
+      cb.addEventListener("change", function () {
+        if (rowWidgets[idx]) {
+          rowWidgets[idx].btn.style.display = cb.checked ? "" : "none";
+          if (!cb.checked && focusedIdx === idx) closeDetailChart();
+          if (cb.checked) {
+            measureCanvases();
+            renderAtPosition(playPos, true);
+          }
+        }
+      });
+      lbl.appendChild(cb);
+      lbl.appendChild(document.createTextNode(ch.name));
+      pidChecksEl.appendChild(lbl);
+    });
+  }
+
+  function syncToolbar() {
+    const isReplay = adapterSel.value === "replay";
+    if (!isReplay && playing) setPlaying(false);
+    replaySel.style.display = isReplay ? "" : "none";
+    targetInput.style.display = isReplay ? "none" : "";
+    presetSel.style.display = isReplay ? "none" : "";
+    btnScan.style.display = isReplay ? "none" : "";
+    btnStart.style.display = isReplay ? "none" : "";
+    btnStop.style.display = isReplay ? "none" : "";
+    advHwGrid.style.display = isReplay ? "none" : "";
+    if (isReplay) {
+      renderReplayChannelCheckboxes();
+    } else {
+      renderPidCheckboxes(presetSel.value);
+    }
+    if (adapterSel.value === "kingpro") hzInput.value = "1.5";
+    else if (adapterSel.value === "elm327") hzInput.value = "2.0";
+  }
+  adapterSel.addEventListener("change", syncToolbar);
+  syncToolbar();
+
+  function setStatus(label, active) {
+    badge.textContent = label;
+    statusDot.className = "live-dot" + (active ? " live-dot-running" : "");
   }
 
   function showError(msg) {
@@ -214,107 +722,634 @@ window.addEventListener("DOMContentLoaded", function () {
   function showSaved(url, count) {
     if (!url) { savedEl.style.display = "none"; return; }
     savedEl.innerHTML = "";
-    const text = document.createTextNode("Saved " + count + " frames. ");
+    savedEl.appendChild(document.createTextNode("Saved " + count + " frames."));
     const a = document.createElement("a");
     a.href = url;
     a.textContent = "Open in Session Workbench";
-    a.style.color = "#6ee7b7";
-    a.style.textDecoration = "underline";
-    savedEl.appendChild(text);
     savedEl.appendChild(a);
     savedEl.style.display = "block";
   }
 
-  function resetChannels(specs) {
-    channels = specs.slice(0, 6);
-    kpisEl.innerHTML = "";
-    kpiNodes = {};
-    data = [[]];
-    for (let i = 0; i < channels.length; i++) {
-      data.push([]);
-      const card = document.createElement("div");
-      card.className = "live-kpi";
-      const nm = document.createElement("div");
-      nm.className = "live-kpi-name";
-      nm.textContent = channels[i].name;
-      const val = document.createElement("div");
-      val.className = "live-kpi-val";
-      val.style.color = COLORS[i % COLORS.length];
-      val.textContent = "--";
-      const unit = document.createElement("span");
-      unit.className = "live-kpi-unit";
-      unit.textContent = channels[i].unit || "";
-      card.appendChild(nm);
-      const row = document.createElement("div");
-      row.appendChild(val);
-      row.appendChild(unit);
-      card.appendChild(row);
-      kpisEl.appendChild(card);
-      kpiNodes[channels[i].name] = val;
+  function buildChannelRows(specs) {
+    const palette = themeTracePalette();
+    channels = specs.map(function (s, idx) {
+      const col = s.colorVar ? resolveCssVar(s.colorVar, palette[idx % palette.length]) : palette[idx % palette.length];
+      return { name: s.name, unit: s.unit || "", color: col };
+    });
+    if (rowObserver) { rowObserver.disconnect(); rowObserver = null; }
+    rowsEl.innerHTML = "";
+    rowWidgets = [];
+    focusedIdx = -1;
+    cachedMaxPos = -1;
+    lastScrubberPos = -1;
+    lastTimeText = "";
+    sparkBgColor = resolveCssVar("--island-muted", "#181a1f");
+    closeDetailChart();
+    emptyEl.style.display = channels.length > 0 ? "none" : "block";
+
+    if (typeof IntersectionObserver !== "undefined") {
+      rowObserver = new IntersectionObserver(function (entries) {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const idx = parseInt(entry.target.dataset.chIdx || "-1", 10);
+          if (idx >= 0 && rowWidgets[idx]) {
+            const wasVisible = rowWidgets[idx].visible;
+            rowWidgets[idx].visible = entry.isIntersecting;
+            if (entry.isIntersecting && !wasVisible && timestampsS.length > 0) {
+              updateSingleRow(idx, playPos, true, 0.016);
+            }
+          }
+        }
+      }, { root: islandEl || null, rootMargin: "120px 0px" });
     }
 
-    if (chart) { chart.destroy(); chart = null; }
-    chartEl.innerHTML = "";
-    if (typeof uPlot !== "undefined" && channels.length > 0) {
-      const series = [{ label: "Time (s)" }];
-      for (let i = 0; i < channels.length; i++) {
-        series.push({
-          label: channels[i].name,
-          stroke: COLORS[i % COLORS.length],
-          width: 2
-        });
+    channels.forEach(function (ch, idx) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "live-row";
+      btn.dataset.chIdx = String(idx);
+      btn.setAttribute("aria-expanded", "false");
+
+      const meta = document.createElement("div");
+      meta.className = "live-row-meta";
+
+      const head = document.createElement("div");
+      head.className = "live-row-head";
+      const sw = document.createElement("span");
+      sw.className = "live-row-swatch";
+      sw.style.background = ch.color;
+      const nm = document.createElement("span");
+      nm.className = "live-row-name";
+      nm.textContent = ch.name;
+      head.appendChild(sw);
+      head.appendChild(nm);
+
+      const reading = document.createElement("div");
+      reading.className = "live-row-reading mono";
+      const valEl = document.createElement("span");
+      valEl.className = "live-row-val";
+      valEl.textContent = "--";
+      const unitEl = document.createElement("span");
+      unitEl.className = "live-row-unit";
+      unitEl.textContent = ch.unit;
+      const trendEl = document.createElement("span");
+      trendEl.className = "live-row-trend";
+      trendEl.textContent = "";
+      reading.appendChild(valEl);
+      reading.appendChild(unitEl);
+      reading.appendChild(trendEl);
+
+      const rangeEl = document.createElement("div");
+      rangeEl.className = "live-row-range mono";
+      rangeEl.textContent = "50-frame window --";
+
+      meta.appendChild(head);
+      meta.appendChild(reading);
+      meta.appendChild(rangeEl);
+
+      const sparkWrap = document.createElement("div");
+      sparkWrap.className = "live-spark-wrap";
+      const canvas = document.createElement("canvas");
+      canvas.className = "live-spark-canvas";
+      sparkWrap.appendChild(canvas);
+
+      btn.appendChild(meta);
+      btn.appendChild(sparkWrap);
+      btn.addEventListener("click", function () { toggleDetailChart(idx); });
+
+      rowsEl.appendChild(btn);
+      const rw = {
+        btn: btn,
+        valEl: valEl,
+        trendEl: trendEl,
+        rangeEl: rangeEl,
+        canvas: canvas,
+        ctx: canvas.getContext("2d", { alpha: false, desynchronized: true }),
+        w: 0,
+        h: 0,
+        sMin: null,
+        sMax: null,
+        visible: typeof IntersectionObserver === "undefined",
+        lastIdx: -1,
+        isAnomaly: false
+      };
+      rowWidgets.push(rw);
+      if (rowObserver) rowObserver.observe(btn);
+    });
+    measureCanvases();
+  }
+
+  function measureCanvases() {
+    const dpr = window.devicePixelRatio || 1;
+    let sharedW = 0;
+    let sharedH = 0;
+    for (let i = 0; i < rowWidgets.length; i++) {
+      const rw = rowWidgets[i];
+      if (rw.btn.style.display !== "none" && rw.canvas.clientWidth > 0) {
+        sharedW = rw.canvas.clientWidth;
+        sharedH = rw.canvas.clientHeight || 48;
+        break;
       }
-      const width = Math.max(320, chartEl.clientWidth - 16);
-      chart = new uPlot({
-        width: width,
-        height: 300,
-        series: series,
-        scales: { x: { time: false } },
-        axes: [
-          { stroke: "#8b949e", grid: { stroke: "rgba(139,148,158,0.12)" } },
-          { stroke: "#8b949e", grid: { stroke: "rgba(139,148,158,0.12)" } }
-        ]
-      }, data, chartEl);
+    }
+    if (!sharedW) return;
+
+    const pw = Math.round(sharedW * dpr);
+    const ph = Math.round(sharedH * dpr);
+    for (let i = 0; i < rowWidgets.length; i++) {
+      const rw = rowWidgets[i];
+      rw.w = sharedW;
+      rw.h = sharedH;
+      if (rw.canvas.width !== pw || rw.canvas.height !== ph) {
+        rw.canvas.width = pw;
+        rw.canvas.height = ph;
+        if (rw.ctx) rw.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
     }
   }
 
-  function pushFrame(ev) {
-    framesEl.textContent = String(ev.frames_written || 0);
-    const tSec = (ev.timestamp_ms || 0) / 1000.0;
-    data[0].push(tSec);
-    for (let i = 0; i < channels.length; i++) {
-      const name = channels[i].name;
-      const v = Object.prototype.hasOwnProperty.call(ev.values, name) ? ev.values[name] : null;
-      data[i + 1].push(v);
-      if (v !== null && kpiNodes[name]) {
-        kpiNodes[name].textContent = Number(v).toFixed(2);
+  function drawSparkline(rw, col, pos, color, snapScale, dtS) {
+    if (!rw.w || !rw.h) measureCanvases();
+    const w = rw.w || 320;
+    const h = rw.h || 48;
+    const ctx = rw.ctx;
+    if (!ctx) return;
+    ctx.fillStyle = sparkBgColor;
+    ctx.fillRect(0, 0, w, h);
+
+    const floorIdx = Math.floor(pos);
+    const frac = pos - floorIdx;
+    const startIdx = Math.max(0, floorIdx - SPARK_WINDOW);
+
+    let minV = Infinity;
+    let maxV = -Infinity;
+    const endCheck = Math.min(col.length - 1, floorIdx + 1);
+    for (let k = startIdx; k <= endCheck; k++) {
+      const v = col[k];
+      if (v !== null && v !== undefined && Number.isFinite(v)) {
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
       }
     }
-    if (data[0].length > MAX_POINTS) {
-      for (let s = 0; s < data.length; s++) data[s].shift();
+    if (!Number.isFinite(minV)) return;
+
+    // Frame-rate-independent Y-axis smoothing (identical at 60Hz, 144Hz, 240Hz+)
+    if (snapScale || rw.sMin === null || rw.sMax === null) {
+      rw.sMin = minV;
+      rw.sMax = maxV;
+    } else {
+      const alpha = 1 - Math.exp(-8 * Math.max(0.001, dtS || 0.016));
+      rw.sMin += (minV - rw.sMin) * alpha;
+      rw.sMax += (maxV - rw.sMax) * alpha;
     }
-    if (chart) chart.setData(data);
+    const lo = Math.min(rw.sMin, minV);
+    const hi = Math.max(rw.sMax, maxV);
+    const span = hi - lo;
+    const padY = 6;
+    const usableH = Math.max(1, h - padY * 2);
+    const headX = w - 6;
+    const stepX = headX / (SPARK_WINDOW - 1);
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.75;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.beginPath();
+
+    let penDown = false;
+    let lastX = headX;
+    let lastY = h / 2;
+
+    for (let k = startIdx; k <= floorIdx; k++) {
+      const v = col[k];
+      if (v === null || v === undefined || !Number.isFinite(v)) {
+        penDown = false;
+        continue;
+      }
+      const x = headX - (pos - k) * stepX;
+      const norm = span > 1e-9 ? (v - lo) / span : 0.5;
+      const y = h - padY - norm * usableH;
+      if (!penDown) {
+        ctx.moveTo(x, y);
+        penDown = true;
+      } else {
+        ctx.lineTo(x, y);
+      }
+      lastX = x;
+      lastY = y;
+    }
+
+    // Smoothly interpolate the leading edge to headX when both adjacent samples are finite
+    if (frac > 1e-4 && floorIdx + 1 < col.length) {
+      const v0 = col[floorIdx];
+      const v1 = col[floorIdx + 1];
+      if (v0 !== null && v0 !== undefined && Number.isFinite(v0) &&
+          v1 !== null && v1 !== undefined && Number.isFinite(v1)) {
+        const vInterp = v0 + (v1 - v0) * frac;
+        const norm = span > 1e-9 ? (vInterp - lo) / span : 0.5;
+        const y = h - padY - norm * usableH;
+        if (!penDown) {
+          ctx.moveTo(headX, y);
+          penDown = true;
+        } else {
+          ctx.lineTo(headX, y);
+        }
+        lastX = headX;
+        lastY = y;
+      }
+    }
+
+    ctx.stroke();
+
+    if (penDown) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(lastX, lastY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function updateSingleRow(c, pos, snapScale, dtS) {
+    const rw = rowWidgets[c];
+    if (!rw || !rw.visible || rw.btn.style.display === "none") return;
+    const col = seriesData[c] || [];
+    const idx = Math.floor(pos);
+
+    if (snapScale || rw.lastIdx !== idx) {
+      rw.lastIdx = idx;
+      const cur = col[idx];
+      if (cur !== null && cur !== undefined && Number.isFinite(cur)) {
+        rw.valEl.textContent = Number(cur).toFixed(2);
+        const anom = isReadingAnomaly(channels[c].name, cur);
+        if (anom !== rw.isAnomaly) {
+          rw.isAnomaly = anom;
+          rw.valEl.className = anom ? "live-row-val is-anomaly" : "live-row-val";
+        }
+      } else {
+        rw.valEl.textContent = "--";
+        if (rw.isAnomaly) {
+          rw.isAnomaly = false;
+          rw.valEl.className = "live-row-val";
+        }
+      }
+
+      const startIdx = Math.max(0, idx - SPARK_WINDOW + 1);
+      let firstVal = null;
+      let lastVal = null;
+      let minV = Infinity;
+      let maxV = -Infinity;
+      for (let i = startIdx; i <= idx; i++) {
+        const v = col[i];
+        if (v !== null && v !== undefined && Number.isFinite(v)) {
+          if (firstVal === null) firstVal = v;
+          lastVal = v;
+          if (v < minV) minV = v;
+          if (v > maxV) maxV = v;
+        }
+      }
+      if (firstVal !== null && lastVal !== null) {
+        const delta = lastVal - firstVal;
+        const eps = Math.max(0.05, (maxV - minV) * 0.05);
+        rw.trendEl.textContent = delta > eps ? "↑" : (delta < -eps ? "↓" : "→");
+        rw.rangeEl.textContent = "min " + minV.toFixed(1) + "  max " + maxV.toFixed(1);
+      } else {
+        rw.trendEl.textContent = "";
+        rw.rangeEl.textContent = "50-frame window --";
+      }
+    }
+
+    drawSparkline(rw, col, pos, channels[c].color, snapScale, dtS);
+  }
+
+  function renderAtPosition(pos, snapScale, dtS) {
+    if (!timestampsS.length) return;
+    const maxPos = Math.max(0, timestampsS.length - 1);
+    playPos = Math.max(0, Math.min(pos, maxPos));
+    const idx = Math.floor(playPos);
+    const frac = playPos - idx;
+    cursorIdx = idx;
+
+    // Only set scrubber.max / step / frame count when buffer length changes (never every rAF)
+    if (cachedMaxPos !== maxPos) {
+      cachedMaxPos = maxPos;
+      scrubber.max = String(maxPos);
+      scrubber.step = "any";
+      framesEl.textContent = String(timestampsS.length);
+    }
+
+    for (let c = 0; c < channels.length; c++) {
+      updateSingleRow(c, playPos, snapScale, dtS);
+    }
+
+    const scrubStep = Math.max(0.01, maxPos * 0.001);
+    if (snapScale || lastScrubberPos < 0 || Math.abs(playPos - lastScrubberPos) >= scrubStep) {
+      lastScrubberPos = playPos;
+      scrubber.value = String(playPos);
+    }
+
+    const totalS = timestampsS[timestampsS.length - 1] || 0;
+    const t0 = timestampsS[idx] || 0;
+    const t1 = idx + 1 < timestampsS.length ? timestampsS[idx + 1] : t0;
+    const curS = t0 + (t1 - t0) * frac;
+    const nextTimeText =
+      "Frame " + (idx + 1) + " / " + timestampsS.length + "   " +
+      formatSec(curS) + " / " + formatSec(totalS);
+    if (nextTimeText !== lastTimeText) {
+      lastTimeText = nextTimeText;
+      timeReadout.textContent = nextTimeText;
+    }
+  }
+
+  function renderFrameAt(idx) {
+    renderAtPosition(idx, true);
+    if (liveStreaming && focusedIdx >= 0) updateDetailChart();
+  }
+
+  function closeDetailChart() {
+    if (detailChart) { detailChart.destroy(); detailChart = null; }
+    detailWrap.style.display = "none";
+    rowWidgets.forEach(function (w) { w.btn.setAttribute("aria-expanded", "false"); });
+    focusedIdx = -1;
+  }
+
+  function toggleDetailChart(idx) {
+    if (focusedIdx === idx) {
+      closeDetailChart();
+      return;
+    }
+    focusedIdx = idx;
+    rowWidgets.forEach(function (w, i) {
+      w.btn.setAttribute("aria-expanded", i === idx ? "true" : "false");
+    });
+    const ch = channels[idx];
+    detailTitle.textContent = ch.name + (ch.unit ? " (" + ch.unit + ")" : "");
+    detailWrap.style.display = "flex";
+    if (detailChart) { detailChart.destroy(); detailChart = null; }
+    detailChartEl.innerHTML = "";
+    if (typeof uPlot !== "undefined") {
+      const axisStroke = resolveCssVar("--text-3", "#8b909d");
+      const axisGrid = resolveCssVar("--c-band-edge", "rgba(255,255,255,0.08)");
+      const width = Math.max(300, detailChartEl.clientWidth - 4);
+      detailChart = new uPlot({
+        width: width,
+        height: 220,
+        series: [
+          { label: "Time (s)" },
+          { label: ch.name, stroke: ch.color, width: 2 }
+        ],
+        scales: { x: { time: false } },
+        axes: [
+          { stroke: axisStroke, grid: { stroke: axisGrid } },
+          { stroke: axisStroke, grid: { stroke: axisGrid } }
+        ]
+      }, [timestampsS, seriesData[idx] || []], detailChartEl);
+    }
+  }
+
+  function updateDetailChart() {
+    if (detailChart && focusedIdx >= 0 && seriesData[focusedIdx]) {
+      detailChart.setData([timestampsS, seriesData[focusedIdx]]);
+    }
+  }
+  detailClose.addEventListener("click", closeDetailChart);
+
+  /* ---- Unified 60fps Timeline Playback (Replay + Stopped Live Captures) ---- */
+  function stopPlaybackTimer() {
+    if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+
+  function playbackLoop(nowMs) {
+    if (!playing || !timestampsS.length) { rafId = null; return; }
+    const realDtS = Math.min(0.1, Math.max(0, (nowMs - lastRafMs) / 1000.0));
+    lastRafMs = nowMs;
+
+    const maxPos = timestampsS.length - 1;
+    if (playPos >= maxPos) {
+      renderAtPosition(maxPos, false);
+      setPlaying(false);
+      return;
+    }
+
+    const i = Math.floor(playPos);
+    const rawDt = (timestampsS[i + 1] || 0) - (timestampsS[i] || 0);
+    // Cap long parked gaps (>2s) so the ECG monitor glides smoothly without stalling
+    const sampleDtS = rawDt > 0.02 ? Math.min(2.0, rawDt) : 0.25;
+    playPos = Math.min(maxPos, playPos + (realDtS * playSpeed) / sampleDtS);
+    renderAtPosition(playPos, false, realDtS);
+
+    if (playPos >= maxPos) {
+      setPlaying(false);
+      return;
+    }
+    rafId = requestAnimationFrame(playbackLoop);
+  }
+
+  function setPlaying(next) {
+    playing = next;
+    btnPlay.textContent = playing ? "Pause" : "Play";
+    setStatus(playing ? "Playing" : "Paused", playing);
+    stopPlaybackTimer();
+    if (playing) {
+      lastRafMs = performance.now();
+      rafId = requestAnimationFrame(playbackLoop);
+    }
+  }
+
+  function showTimelineBar(autoPlay) {
+    if (timestampsS.length === 0) {
+      transportBar.style.display = "none";
+      return;
+    }
+    transportBar.style.display = "flex";
+    if (autoPlay) {
+      if (playPos >= timestampsS.length - 1) playPos = 0;
+      setPlaying(true);
+    } else {
+      playing = false;
+      btnPlay.textContent = "Play";
+      stopPlaybackTimer();
+    }
+  }
+
+  btnPlay.addEventListener("click", function () {
+    if (!timestampsS.length) return;
+    if (!playing && playPos >= timestampsS.length - 1) playPos = 0;
+    setPlaying(!playing);
+  });
+
+  scrubber.addEventListener("input", function () {
+    setPlaying(false);
+    renderAtPosition(parseFloat(scrubber.value) || 0, true);
+  });
+
+  document.querySelectorAll(".live-speed-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      playSpeed = parseFloat(btn.dataset.speed) || 1.0;
+      document.querySelectorAll(".live-speed-btn").forEach(function (b) {
+        b.setAttribute("aria-pressed", b === btn ? "true" : "false");
+      });
+    });
+  });
+
+  window.addEventListener("resize", function () {
+    measureCanvases();
+    if (timestampsS.length > 0) renderAtPosition(playPos, true);
+  });
+
+  window.addEventListener("keydown", function (e) {
+    if (e.code !== "Space" || transportBar.style.display === "none") return;
+    const tag = (e.target && e.target.tagName) || "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+    e.preventDefault();
+    btnPlay.click();
+  });
+
+  /* ---- Client-side Replay via GET /sessions/{id}/series ---- */
+  replaySel.addEventListener("change", async function () {
+    const id = replaySel.value;
+    if (adapterSel.value !== "replay" || !id) return;
+    showError("");
+    showSaved(null, 0);
+    planBanner.style.display = "none";
+    koeoBanner.style.display = "none";
+    stopPlaybackTimer();
+    setStatus("Loading...", true);
+
+    try {
+      const res = await fetch("/sessions/" + encodeURIComponent(id) + "/series?channels=all&max_points=2000");
+      if (!res.ok) throw new Error("Failed to load session series");
+      const doc = await res.json();
+      const rawLanes = (doc.lanes || []).filter(function (l) {
+        return l.values && l.values.some(function (v) { return v !== null && v !== undefined && Number.isFinite(v); });
+      });
+      const specs = rawLanes.map(function (l) {
+        return { name: l.label, unit: l.unit, colorVar: l.color_var };
+      });
+      const cols = rawLanes.map(function (l) { return l.values; });
+      if (!specs.length || !(doc.timestamps_s || []).length) {
+        showError("This recording has no numeric telemetry channels.");
+        setStatus("Idle", false);
+        return;
+      }
+      timestampsS = doc.timestamps_s;
+      seriesData = cols;
+      buildChannelRows(specs);
+      renderReplayChannelCheckboxes();
+
+      // Start at the first frame that has at least one non-null reading so readouts aren't "--"
+      let firstValid = 0;
+      for (let i = 0; i < timestampsS.length; i++) {
+        if (seriesData.some(function (col) { return col[i] !== null && col[i] !== undefined && Number.isFinite(col[i]); })) {
+          firstValid = i;
+          break;
+        }
+      }
+      cursorIdx = firstValid;
+      renderFrameAt(firstValid);
+      showTimelineBar(true);
+    } catch (err) {
+      showError(err.message || "Failed to load recording");
+      setStatus("Idle", false);
+    }
+  });
+
+  /* ---- Live Hardware Capture via SSE (/live/start, /live/events, /live/stop) ---- */
+  function setLiveStreaming(running) {
+    liveStreaming = running;
+    btnStart.disabled = running;
+    btnStop.disabled = !running;
+    if (running) {
+      stopPlaybackTimer();
+      playing = false;
+      transportBar.style.display = "none";
+      setStatus("Streaming", true);
+    } else {
+      koeoBanner.style.display = "none";
+      setStatus("Idle", false);
+      if (timestampsS.length > 0) showTimelineBar(false);
+    }
+  }
+
+  function renderPlan(plan) {
+    if (adapterSel.value === "replay") return;
+    const parts = ["Bus " + (plan.active_bus || "hs-can").toUpperCase()];
+    if (plan.skipped_mode01_pids && plan.skipped_mode01_pids.length > 0) {
+      parts.push("Auto-skipped " + plan.skipped_mode01_pids.length + " unsupported PID(s): " + plan.skipped_mode01_pids.join(", "));
+    }
+    if (plan.notes && plan.notes.length > 0) parts.push(plan.notes.join(" "));
+    planBanner.textContent = parts.join("  |  ");
+    planBanner.style.display = "flex";
+  }
+
+  function renderGuidedPhase(phase) {
+    if (!phase || adapterSel.value === "replay") { koeoBanner.style.display = "none"; return; }
+    koeoBanner.innerHTML = "";
+    if (phase.phase === "koeo_parity") {
+      const secs = (Math.max(0, phase.remaining_ms || 0) / 1000).toFixed(1);
+      const title = document.createElement("span");
+      title.className = "live-check-item";
+      title.style.color = "var(--text)";
+      title.style.fontWeight = "600";
+      title.textContent = "KOEO Parity (" + secs + "s)";
+      koeoBanner.appendChild(title);
+
+      function addCheck(text, ok) {
+        const item = document.createElement("span");
+        item.className = "live-check-item mono" + (ok ? "" : " live-check-warn");
+        const dot = document.createElement("span");
+        dot.className = "live-dot " + (ok ? "live-dot-ok" : "live-dot-warn");
+        item.appendChild(dot);
+        item.appendChild(document.createTextNode(text));
+        koeoBanner.appendChild(item);
+      }
+      addCheck(phase.engine_off ? "Engine Off" : "Engine Running", Boolean(phase.engine_off));
+      if (phase.map_baro_delta_kpa !== null && phase.map_baro_delta_kpa !== undefined) {
+        addCheck("MAP vs Baro " + Number(phase.map_baro_delta_kpa).toFixed(1) + " kPa", Boolean(phase.map_baro_ok));
+      }
+      if (phase.iat_ambient_delta_c !== null && phase.iat_ambient_delta_c !== undefined) {
+        addCheck("IAT vs Ambient " + Number(phase.iat_ambient_delta_c).toFixed(1) + " C", Boolean(phase.iat_ambient_ok));
+      }
+      koeoBanner.style.display = "flex";
+    } else if (phase.phase === "drive_cue" && phase.cue) {
+      const item = document.createElement("span");
+      item.className = "live-check-item";
+      const dot = document.createElement("span");
+      dot.className = "live-dot live-dot-ok";
+      item.appendChild(dot);
+      item.appendChild(document.createTextNode(phase.cue));
+      koeoBanner.appendChild(item);
+      koeoBanner.style.display = "flex";
+    }
   }
 
   const sse = new EventSource(ROUTES.events);
+  sse.addEventListener("plan", function (e) { renderPlan(JSON.parse(e.data)); });
   sse.addEventListener("channels", function (e) {
     const payload = JSON.parse(e.data);
-    setRunning(true);
+    timestampsS = [];
+    seriesData = (payload.channels || []).map(function () { return []; });
+    buildChannelRows(payload.channels || []);
+    setLiveStreaming(true);
     showError("");
-    resetChannels(payload.channels || []);
   });
   sse.addEventListener("frame", function (e) {
-    pushFrame(JSON.parse(e.data));
+    const ev = JSON.parse(e.data);
+    if (ev.guided_phase) renderGuidedPhase(ev.guided_phase);
+    timestampsS.push((ev.timestamp_ms || 0) / 1000.0);
+    for (let i = 0; i < channels.length; i++) {
+      const name = channels[i].name;
+      const v = Object.prototype.hasOwnProperty.call(ev.values, name) ? ev.values[name] : null;
+      seriesData[i].push(v);
+    }
+    renderFrameAt(timestampsS.length - 1);
   });
   sse.addEventListener("stopped", function (e) {
     const payload = JSON.parse(e.data);
-    setRunning(false);
-    framesEl.textContent = String(payload.frames_written || 0);
+    setLiveStreaming(false);
     if (payload.session_url) {
-      showSaved(payload.session_url, payload.frames_written || 0);
+      showSaved(payload.session_url, payload.frames_written || timestampsS.length);
     } else if ((payload.frames_written || 0) > 0) {
       fetch(ROUTES.status).then(function (r) { return r.json(); }).then(function (st) {
-        if (st.last_session_url) showSaved(st.last_session_url, st.frames_written || 0);
+        if (st.last_session_url) showSaved(st.last_session_url, st.frames_written || timestampsS.length);
       }).catch(function () {});
     }
   });
@@ -322,27 +1357,77 @@ window.addEventListener("DOMContentLoaded", function () {
     if (e.data) {
       const payload = JSON.parse(e.data);
       showError(payload.message || "Live stream error");
-      setRunning(false);
+      setLiveStreaming(false);
+    }
+  });
+
+  btnScan.addEventListener("click", async function () {
+    showError("");
+    btnScan.disabled = true;
+    btnScan.textContent = "Scanning...";
+    try {
+      const res = await fetch(ROUTES.scan, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-XSRF-TOKEN": getXsrfToken()
+        },
+        body: JSON.stringify({
+          adapter: adapterSel.value,
+          target: targetInput.value,
+          bus: document.getElementById("live-bus").value
+        })
+      });
+      const doc = await res.json().catch(function () { return {}; });
+      if (!res.ok) { showError(doc.error || "DTC scan failed"); return; }
+      const uniqueCodes = Array.from(new Set(
+        [].concat(doc.stored_dtcs || []).concat(doc.pending_dtcs || []).concat(doc.permanent_dtcs || [])
+      ));
+      scanBox.innerHTML = "";
+      if (uniqueCodes.length > 0) {
+        uniqueCodes.forEach(function (c) {
+          const chip = document.createElement("span");
+          chip.className = "live-dtc-code mono";
+          chip.textContent = c;
+          scanBox.appendChild(chip);
+        });
+      } else {
+        scanBox.appendChild(document.createTextNode("No active or permanent DTCs found."));
+      }
+      const recs = doc.recommended_presets || [];
+      if (recs.length > 0) {
+        const top = recs[0];
+        const slug = String(top.preset || "").toLowerCase().replace("fueltrim", "fuel-trim").replace("boostfuel", "boost-fuel");
+        if (Array.from(presetSel.options).some(function (o) { return o.value === slug; })) {
+          presetSel.value = slug;
+          renderPidCheckboxes(slug);
+        }
+        if (top.reason) {
+          const why = document.createElement("span");
+          why.textContent = top.reason;
+          scanBox.appendChild(why);
+        }
+      }
+      scanBox.style.display = "flex";
+    } finally {
+      btnScan.disabled = false;
+      btnScan.textContent = "Scan DTCs";
     }
   });
 
   btnStart.addEventListener("click", async function () {
     showError("");
     showSaved(null, 0);
-    const adapter = adapterSel.value;
-    const target = adapter === "replay"
-      ? document.getElementById("live-replay-session").value
-      : document.getElementById("live-target").value;
-    const body = {
-      adapter: adapter,
-      target: target,
-      bus: document.getElementById("live-bus").value,
-      preset: document.getElementById("live-preset").value,
-      data_pack_id: document.getElementById("live-pack").value || null,
-      hz: parseFloat(document.getElementById("live-hz").value) || 2.0,
-      speed: parseFloat(document.getElementById("live-speed").value)
-    };
-    if (Number.isNaN(body.speed)) body.speed = 1.0;
+    planBanner.style.display = "none";
+    koeoBanner.style.display = "none";
+    const target = targetInput.value.trim();
+    if (!target) { showError("Enter an adapter target."); return; }
+
+    const checkedPids = Array.from(pidChecksEl.querySelectorAll("input[type=checkbox]:checked"))
+      .map(function (cb) { return parseInt(cb.value, 10); })
+      .filter(function (n) { return !Number.isNaN(n); });
+    const presetObj = findPreset(presetSel.value);
+    const customPids = presetObj && checkedPids.length < presetObj.pids.length ? checkedPids : null;
 
     const res = await fetch(ROUTES.start, {
       method: "POST",
@@ -350,33 +1435,39 @@ window.addEventListener("DOMContentLoaded", function () {
         "Content-Type": "application/json",
         "X-XSRF-TOKEN": getXsrfToken()
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify({
+        adapter: adapterSel.value,
+        target: target,
+        bus: document.getElementById("live-bus").value,
+        preset: presetSel.value,
+        data_pack_id: document.getElementById("live-pack").value || null,
+        hz: parseFloat(hzInput.value) || 1.5,
+        guided: true,
+        custom_pids: customPids
+      })
     });
     const doc = await res.json().catch(function () { return {}; });
-    if (!res.ok) {
-      showError(doc.error || "Failed to start capture");
-      setRunning(false);
-      return;
-    }
-    setRunning(true);
+    if (!res.ok) { showError(doc.error || "Failed to start capture"); setLiveStreaming(false); return; }
+    setLiveStreaming(true);
   });
 
   btnStop.addEventListener("click", async function () {
     const res = await fetch(ROUTES.stop, {
       method: "POST",
-      headers: {
-        "X-XSRF-TOKEN": getXsrfToken()
-      }
+      headers: { "X-XSRF-TOKEN": getXsrfToken() }
     });
     const doc = await res.json().catch(function () { return {}; });
-    setRunning(false);
-    if (doc.session_url) showSaved(doc.session_url, doc.frames_written || 0);
+    setLiveStreaming(false);
+    if (doc.session_url) showSaved(doc.session_url, doc.frames_written || timestampsS.length);
   });
 
   fetch(ROUTES.status).then(function (r) { return r.json(); }).then(function (st) {
-    setRunning(Boolean(st.running));
-    framesEl.textContent = String(st.frames_written || 0);
-    if (st.running && st.channels && st.channels.length > 0) resetChannels(st.channels);
+    if (st.running && st.channels && st.channels.length > 0) {
+      timestampsS = [];
+      seriesData = st.channels.map(function () { return []; });
+      buildChannelRows(st.channels);
+      setLiveStreaming(true);
+    }
     if (st.last_error) showError(st.last_error);
     if (st.last_session_url) showSaved(st.last_session_url, st.frames_written || 0);
   }).catch(function () {});

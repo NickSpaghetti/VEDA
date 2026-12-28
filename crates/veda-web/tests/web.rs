@@ -1681,9 +1681,23 @@ async fn live_dashboard_replay_start_status_and_stop_saves_session(
         .assert_ok()
         .assert_see("Live Telemetry")
         .assert_see("/live/events")
+        .assert_see("/live/scan")
+        .assert_see("Scan DTCs")
+        .assert_see("Fuel Trim / Lean-Rich")
+        .assert_see("Advanced: customize channels")
         .assert_see("X-XSRF-TOKEN")
         .assert_see("DOMContentLoaded")
         .assert_see(&src_id);
+
+    let scan_resp = app
+        .post(web::LIVE_SCAN)
+        .json(serde_json::json!({
+            "adapter": "replay",
+            "target": "",
+            "bus": "hs-can"
+        }))
+        .await;
+    scan_resp.assert_ok().assert_see("recommended_presets");
 
     let start_resp = app
         .post(web::LIVE_START)

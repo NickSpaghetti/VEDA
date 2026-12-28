@@ -49,15 +49,22 @@ struct Cli {
     /// Target CAN bus profile for `--live` (`hs-can` or `ms-can`).
     #[arg(long, default_value = "hs-can")]
     bus: String,
-    /// Generic Mode 01 preset for `--live` (`basic`, `fuel-trim`, `powertrain`, or `full`).
-    #[arg(long, default_value = "basic")]
+    /// Generic Mode 01 preset for `--live` (`baseline`, `fuel-trim`, `misfire`, `boost-fuel`,
+    /// `evap`, `cooling`, `charging`, `basic`, `powertrain`, or `full`).
+    #[arg(long, default_value = "baseline")]
     preset: String,
+    /// Optional Tier-1 Data Pack `.toml` supplying additional OEM `[[signal_defs]]`.
+    #[arg(long)]
+    data_pack: Option<PathBuf>,
     /// Target polling rate in Hz for `--live`.
-    #[arg(long, default_value_t = 2.0)]
+    #[arg(long, default_value_t = 1.5)]
     hz: f64,
     /// Replay speed multiplier for `--live replay` (`1.0` real-time, `0.0` instant).
     #[arg(long, default_value_t = 1.0)]
     speed: f64,
+    /// Enable guided 5-second KOEO parity start and preset drive cues on stderr.
+    #[arg(long, default_value_t = false)]
+    guided: bool,
     /// Number of frames to capture in `--live` mode before opening the interactive workbench.
     #[arg(long, default_value_t = 60)]
     max_frames: usize,
@@ -83,8 +90,10 @@ fn main() -> ExitCode {
             diagnoselog: cli.diagnoselog,
             bus: cli.bus,
             preset: cli.preset,
+            data_pack: cli.data_pack,
             hz: cli.hz,
             speed: cli.speed,
+            guided: cli.guided,
             max_frames: cli.max_frames,
             output: cli.output,
         };
