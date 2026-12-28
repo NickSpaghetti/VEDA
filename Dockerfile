@@ -111,24 +111,62 @@ USER ${USERNAME}
 CMD ["/bin/bash"]
 
 # =============================================================================
-# Stage 2: build — release/dist compilation stage with BuildKit target cache
+# Stage 2: build — release/dist compilation stage with GHA-cacheable deps layer
 # =============================================================================
 FROM dev AS build
 
-ARG APP_VERSION=dev
 ARG CARGO_PROFILE=release
 ARG USER_UID=1000
 ARG USER_GID=1000
-ENV VEDA_VERSION=${APP_VERSION}
 
 WORKDIR /src
 
+# 1. Pre-compile third-party workspace dependencies into a real Docker layer so
+#    GitHub Actions BuildKit cache (type=gha,mode=max) persists all compiled crates
+#    across CI runs without rebuilding from scratch on every source edit.
 COPY --chown=${USER_UID}:${USER_GID} Cargo.toml Cargo.lock ./
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-plugin-sdk/Cargo.toml ./crates/veda-plugin-sdk/
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-core/Cargo.toml ./crates/veda-core/
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-obd/Cargo.toml ./crates/veda-obd/
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-cli/Cargo.toml ./crates/veda-cli/
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-tui/Cargo.toml ./crates/veda-tui/
+COPY --chown=${USER_UID}:${USER_GID} crates/veda-web/Cargo.toml ./crates/veda-web/
+
+RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
+    --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
+    mkdir -p \
+        crates/veda-plugin-sdk/src \
+        crates/veda-core/src \
+        crates/veda-obd/src \
+        crates/veda-cli/src \
+        crates/veda-tui/src \
+        crates/veda-web/src \
+    && touch \
+        crates/veda-plugin-sdk/src/lib.rs \
+        crates/veda-core/src/lib.rs \
+        crates/veda-obd/src/lib.rs \
+        crates/veda-tui/src/lib.rs \
+        crates/veda-web/src/lib.rs \
+    && printf 'fn main() {}\n' | tee \
+        crates/veda-cli/src/main.rs \
+        crates/veda-tui/src/main.rs \
+        crates/veda-web/src/main.rs >/dev/null \
+    && cargo build --workspace --profile "${CARGO_PROFILE}" \
+    && rm -rf \
+        crates/*/src \
+        "/src/target/${CARGO_PROFILE}/.fingerprint/veda-"* \
+        "/src/target/${CARGO_PROFILE}/deps/libveda"* \
+        "/src/target/${CARGO_PROFILE}/deps/veda"* \
+        "/src/target/${CARGO_PROFILE}/veda"*
+
+# 2. Declare APP_VERSION after the deps layer so per-commit SHAs never bust it.
+ARG APP_VERSION=dev
+ENV VEDA_VERSION=${APP_VERSION}
+
 COPY --chown=${USER_UID}:${USER_GID} crates/ ./crates/
 
 RUN --mount=type=cache,id=veda-cargo-registry,target=/opt/cargo/registry,uid=${USER_UID},gid=${USER_GID} \
     --mount=type=cache,id=veda-cargo-git,target=/opt/cargo/git,uid=${USER_UID},gid=${USER_GID} \
-    --mount=type=cache,id=veda-cargo-target-${CARGO_PROFILE},target=/src/target,uid=${USER_UID},gid=${USER_GID} \
     cargo build --workspace --profile "${CARGO_PROFILE}" \
     && mkdir -p /src/out \
     && cp "/src/target/${CARGO_PROFILE}/veda" "/src/target/${CARGO_PROFILE}/veda-tui" "/src/target/${CARGO_PROFILE}/veda-web" /src/out/
