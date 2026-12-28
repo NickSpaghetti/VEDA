@@ -210,6 +210,66 @@
     font-weight: 600;
   }
 
+  /* Replay smart filter bar (zero 1px borders, tonal chips) */
+  .live-filter-bar {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-bottom: 2px;
+  }
+  .live-filter-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: var(--surface-inset);
+    padding: 3px;
+    border-radius: 8px;
+    flex-wrap: wrap;
+  }
+  .live-filter-tab {
+    border: none;
+    background: transparent;
+    color: var(--text-2);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+  }
+  .live-filter-tab:hover { color: var(--text); background: var(--surface-2); }
+  .live-filter-tab[aria-pressed="true"] {
+    background: var(--surface-active);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .live-filter-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .live-ch-search {
+    width: 210px;
+    margin-bottom: 0;
+    background: var(--surface-inset);
+    color: var(--text);
+    border: none;
+    border-radius: 8px;
+    padding: 6px 10px;
+    height: 32px;
+    font-size: 12.5px;
+    font-family: inherit;
+  }
+  .live-filter-count {
+    font-size: 11.5px;
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+
   /* Full-width 1-column heart-rate-monitor channel strips */
   .live-rows {
     display: flex;
@@ -234,7 +294,9 @@
     contain: layout style paint;
   }
   .live-row:hover { background: var(--surface-2); }
-  .live-row[aria-expanded="true"] { background: var(--surface-active); }
+  .live-row[aria-expanded="true"],
+  .live-row.is-event-focus { background: var(--surface-active); }
+  .live-row.is-pinned { order: -1; }
   @media (max-width: 720px) {
     .live-row { grid-template-columns: 1fr; gap: 8px; }
     .live-btn, .live-control { min-height: 44px; }
@@ -252,6 +314,19 @@
     gap: 7px;
     min-width: 0;
   }
+  .live-pin-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 13px;
+    line-height: 1;
+    flex-shrink: 0;
+    border-radius: 4px;
+  }
+  .live-pin-btn:hover { color: var(--text); background: var(--surface-2); }
+  .live-pin-btn[aria-pressed="true"] { color: var(--c-trim); }
   .live-row-swatch {
     width: 8px;
     height: 8px;
@@ -270,6 +345,7 @@
     display: flex;
     align-items: baseline;
     gap: 8px;
+    flex-wrap: wrap;
   }
   .live-row-val {
     font-size: 22px;
@@ -287,6 +363,18 @@
     color: var(--text-2);
     font-weight: 600;
   }
+  .live-anom-tag {
+    display: none;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: var(--surface-2);
+    color: var(--c-trim);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .live-anom-tag.is-visible { display: inline-block; }
+  .live-anom-tag.is-danger { color: #e5534b; }
   .live-row-range {
     font-size: 11px;
     color: var(--text-3);
@@ -382,10 +470,70 @@
     color: var(--text);
     font-weight: 600;
   }
-  .live-scrubber {
+  .live-scrubber-col {
     flex: 1;
-    width: auto;
-    min-width: 180px;
+    min-width: 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .live-event-track {
+    position: relative;
+    width: 100%;
+    height: 10px;
+    border-radius: 5px;
+    background: var(--surface-inset);
+    overflow: visible;
+  }
+  .live-event-span {
+    position: absolute;
+    top: 1px;
+    height: 8px;
+    min-width: 4px;
+    border-radius: 4px;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    background: var(--c-trim);
+    opacity: 0.55;
+    transition: opacity 120ms ease;
+  }
+  .live-event-span.is-danger { background: #e5534b; opacity: 0.65; }
+  .live-event-span:hover { opacity: 0.95; }
+  .live-event-marker {
+    position: absolute;
+    top: -1px;
+    width: 4px;
+    height: 12px;
+    border-radius: 2px;
+    border: none;
+    padding: 0;
+    transform: translateX(-50%);
+    cursor: pointer;
+    background: #e5534b;
+  }
+  .live-event-marker:hover { opacity: 0.85; }
+  .live-event-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .live-event-btn {
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: none;
+    background: var(--surface-inset);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .live-event-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+  .live-event-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .live-scrubber {
+    width: 100%;
     margin-bottom: 0;
     padding: 0;
     background: transparent;
@@ -493,6 +641,20 @@
     <div id="live-error" class="live-alert live-alert-err" role="alert"></div>
     <div id="live-saved" class="live-alert live-alert-ok" aria-live="polite"></div>
 
+    <div id="live-filter-bar" class="live-filter-bar" aria-label="Filter replay channels">
+      <div class="live-filter-tabs" role="group" aria-label="Channel view filter">
+        <button type="button" class="live-filter-tab" data-filter="flagged" aria-pressed="false">Flagged</button>
+        <button type="button" class="live-filter-tab" data-filter="fuel_trim" aria-pressed="false">Fuel Trim</button>
+        <button type="button" class="live-filter-tab" data-filter="misfire" aria-pressed="false">Misfire</button>
+        <button type="button" class="live-filter-tab" data-filter="boost" aria-pressed="false">Boost</button>
+        <button type="button" class="live-filter-tab" data-filter="all" aria-pressed="true" id="live-tab-all">All</button>
+      </div>
+      <div class="live-filter-right">
+        <input id="live-ch-search" class="live-ch-search" type="search" placeholder="Search channels..." aria-label="Search channels">
+        <span id="live-filter-count" class="live-filter-count mono"></span>
+      </div>
+    </div>
+
     <div id="live-empty" class="live-empty">
       Select a recording to replay with a scrubbable timeline, or choose KingPro / ELM327 and click Start.
     </div>
@@ -516,7 +678,14 @@
       <button type="button" class="live-speed-btn mono" data-speed="2" aria-pressed="false">2x</button>
       <button type="button" class="live-speed-btn mono" data-speed="5" aria-pressed="false">5x</button>
     </div>
-    <input id="live-scrubber" class="live-scrubber" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline position">
+    <div class="live-event-nav" role="group" aria-label="Jump between events">
+      <button id="live-btn-prev-event" type="button" class="live-event-btn" title="Previous event ([)" disabled>&lt; Event</button>
+      <button id="live-btn-next-event" type="button" class="live-event-btn" title="Next event (])" disabled>Event &gt;</button>
+    </div>
+    <div class="live-scrubber-col">
+      <div id="live-event-track" class="live-event-track" aria-label="Timeline events"></div>
+      <input id="live-scrubber" class="live-scrubber" type="range" min="0" max="0" value="0" step="1" aria-label="Timeline position">
+    </div>
     <span id="live-time-readout" class="live-time-readout mono">Frame 0 / 0  00:00.0 / 00:00.0</span>
   </footer>
 </section>
@@ -570,13 +739,25 @@ window.addEventListener("DOMContentLoaded", function () {
     return String(mins).padStart(2, "0") + ":" + rem.toFixed(1).padStart(4, "0");
   }
 
-  function isReadingAnomaly(name, val) {
-    if (val === null || val === undefined || Number.isNaN(val)) return false;
+  function evaluateReadingStatus(name, val) {
+    if (val === null || val === undefined || !Number.isFinite(val)) return null;
     const lower = String(name || "").toLowerCase();
-    if ((lower.includes("fuel trim") || lower.includes("stft") || lower.includes("ltft")) && Math.abs(val) > 15.0) return true;
-    if (lower.includes("coolant") && val > 105.0) return true;
-    if (lower.includes("voltage") && val > 0 && val < 11.8) return true;
-    return false;
+    if (lower.includes("fuel trim") || lower.includes("stft") || lower.includes("ltft")) {
+      if (val > 15.0) return { label: "Lean", severity: val > 22.0 ? "danger" : "warn" };
+      if (val < -15.0) return { label: "Rich", severity: val < -22.0 ? "danger" : "warn" };
+    }
+    if (lower.includes("coolant") && val > 105.0) {
+      return { label: "High", severity: val > 112.0 ? "danger" : "warn" };
+    }
+    if (lower.includes("voltage") && val > 0) {
+      if (val < 11.8) return { label: "Low", severity: val < 11.2 ? "danger" : "warn" };
+      if (val > 15.2) return { label: "High", severity: "warn" };
+    }
+    if ((lower.includes("lambda") || lower.includes("equivalence ratio")) && val > 0.2) {
+      if (val > 1.15) return { label: "Lean", severity: "warn" };
+      if (val < 0.72) return { label: "Rich", severity: "warn" };
+    }
+    return null;
   }
 
   const adapterSel = document.getElementById("live-adapter");
@@ -595,6 +776,10 @@ window.addEventListener("DOMContentLoaded", function () {
   const framesEl = document.getElementById("live-frames");
   const planBanner = document.getElementById("live-plan-banner");
   const koeoBanner = document.getElementById("live-koeo-banner");
+  const filterBar = document.getElementById("live-filter-bar");
+  const tabAllBtn = document.getElementById("live-tab-all");
+  const chSearchInput = document.getElementById("live-ch-search");
+  const filterCountEl = document.getElementById("live-filter-count");
   const emptyEl = document.getElementById("live-empty");
   const rowsEl = document.getElementById("live-rows");
   const detailWrap = document.getElementById("live-detail-wrap");
@@ -605,15 +790,23 @@ window.addEventListener("DOMContentLoaded", function () {
   const savedEl = document.getElementById("live-saved");
   const transportBar = document.getElementById("live-transport");
   const btnPlay = document.getElementById("live-btn-play");
+  const btnPrevEvent = document.getElementById("live-btn-prev-event");
+  const btnNextEvent = document.getElementById("live-btn-next-event");
+  const eventTrackEl = document.getElementById("live-event-track");
   const scrubber = document.getElementById("live-scrubber");
   const timeReadout = document.getElementById("live-time-readout");
 
   // Unified buffer shared by both Replay (/sessions/{id}/series) and Live SSE captures
-  let channels = [];     // [{ name, unit, color }]
+  let channels = [];     // [{ id, name, unit, color, subsystem, flagged }]
   let timestampsS = [];  // [0.0, 0.5, ...]
+  let frameNumbers = []; // original recording frame index per sampled point
   let seriesData = [];   // seriesData[chIdx] = [val | null, ...]
-  let rowWidgets = [];   // [{ btn, valEl, trendEl, rangeEl, canvas, ctx, w, h, sMin, sMax, visible, lastIdx, isAnomaly }]
+  let rowWidgets = [];   // [{ btn, pinBtn, valEl, trendEl, anomEl, rangeEl, canvas, ctx, w, h, sMin, sMax, visible, lastIdx, anomKey, pinned, userChecked }]
+  let timelineEvents = []; // [{ kind, severity, label, detail, startPos, endPos, startFrame, channelIds }]
+  let activeFilter = "all";
+  let searchQuery = "";
   let rowObserver = null;
+  let eventFocusTimer = null;
   let cursorIdx = 0;
   let playPos = 0.0;     // continuous fractional index for native refresh rate (up to 240Hz+)
   let focusedIdx = -1;
@@ -658,6 +851,67 @@ window.addEventListener("DOMContentLoaded", function () {
   presetSel.addEventListener("change", function () { renderPidCheckboxes(presetSel.value); });
   renderPidCheckboxes(presetSel.value);
 
+  function matchesFilterTab(ch, tab) {
+    if (tab === "all") return true;
+    if (tab === "flagged") return Boolean(ch.flagged);
+    const sub = ch.subsystem || "";
+    const lower = String(ch.name || "").toLowerCase();
+    if (tab === "fuel_trim") {
+      return sub === "fuel_and_air" || lower.includes("fuel") || lower.includes("trim") || lower.includes("lambda") || lower.includes("o2") || lower.includes("oxygen") || lower.includes("rpm");
+    }
+    if (tab === "misfire") {
+      return sub === "ignition_and_misfire" || lower.includes("misfire") || lower.includes("knock") || lower.includes("timing") || lower.includes("spark") || lower.includes("rpm");
+    }
+    if (tab === "boost") {
+      return sub === "boost_and_turbo" || lower.includes("boost") || lower.includes("map") || lower.includes("manifold") || lower.includes("baro") || lower.includes("throttle") || lower.includes("load") || lower.includes("rpm");
+    }
+    return true;
+  }
+
+  function applyChannelFilters() {
+    if (!channels.length) {
+      filterBar.style.display = "none";
+      return;
+    }
+    filterBar.style.display = "flex";
+    const q = searchQuery.trim().toLowerCase();
+    let shown = 0;
+    for (let i = 0; i < channels.length; i++) {
+      const rw = rowWidgets[i];
+      if (!rw) continue;
+      const ch = channels[i];
+      const matchesTab = rw.pinned || matchesFilterTab(ch, activeFilter);
+      const matchesSearch = !q || ch.name.toLowerCase().includes(q) || ch.unit.toLowerCase().includes(q);
+      const show = rw.userChecked && matchesTab && matchesSearch;
+      rw.btn.style.display = show ? "" : "none";
+      if (!show && focusedIdx === i) closeDetailChart();
+      if (show) shown += 1;
+    }
+    tabAllBtn.textContent = "All (" + channels.length + ")";
+    filterCountEl.textContent = shown + " of " + channels.length + " shown";
+    measureCanvases();
+    if (timestampsS.length > 0) renderAtPosition(playPos, true);
+  }
+
+  function setActiveFilter(tab) {
+    activeFilter = tab;
+    document.querySelectorAll(".live-filter-tab").forEach(function (b) {
+      b.setAttribute("aria-pressed", b.dataset.filter === tab ? "true" : "false");
+    });
+    applyChannelFilters();
+  }
+
+  document.querySelectorAll(".live-filter-tab").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setActiveFilter(btn.dataset.filter || "all");
+    });
+  });
+
+  chSearchInput.addEventListener("input", function () {
+    searchQuery = chSearchInput.value || "";
+    applyChannelFilters();
+  });
+
   function renderReplayChannelCheckboxes() {
     pidChecksEl.innerHTML = "";
     if (!channels.length) {
@@ -671,15 +925,11 @@ window.addEventListener("DOMContentLoaded", function () {
       const lbl = document.createElement("label");
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = true;
+      cb.checked = rowWidgets[idx] ? rowWidgets[idx].userChecked : true;
       cb.addEventListener("change", function () {
         if (rowWidgets[idx]) {
-          rowWidgets[idx].btn.style.display = cb.checked ? "" : "none";
-          if (!cb.checked && focusedIdx === idx) closeDetailChart();
-          if (cb.checked) {
-            measureCanvases();
-            renderAtPosition(playPos, true);
-          }
+          rowWidgets[idx].userChecked = cb.checked;
+          applyChannelFilters();
         }
       });
       lbl.appendChild(cb);
@@ -734,7 +984,14 @@ window.addEventListener("DOMContentLoaded", function () {
     const palette = themeTracePalette();
     channels = specs.map(function (s, idx) {
       const col = s.colorVar ? resolveCssVar(s.colorVar, palette[idx % palette.length]) : palette[idx % palette.length];
-      return { name: s.name, unit: s.unit || "", color: col };
+      return {
+        id: s.id || s.name,
+        name: s.name,
+        unit: s.unit || "",
+        color: col,
+        subsystem: s.subsystem || "general",
+        flagged: Boolean(s.flagged)
+      };
     });
     if (rowObserver) { rowObserver.disconnect(); rowObserver = null; }
     rowsEl.innerHTML = "";
@@ -775,12 +1032,35 @@ window.addEventListener("DOMContentLoaded", function () {
 
       const head = document.createElement("div");
       head.className = "live-row-head";
+      const pinBtn = document.createElement("span");
+      pinBtn.className = "live-pin-btn";
+      pinBtn.setAttribute("role", "button");
+      pinBtn.setAttribute("tabindex", "0");
+      pinBtn.setAttribute("aria-pressed", "false");
+      pinBtn.setAttribute("title", "Pin channel to top");
+      pinBtn.textContent = "☆";
+      function togglePin(ev) {
+        ev.stopPropagation();
+        const rwItem = rowWidgets[idx];
+        if (!rwItem) return;
+        rwItem.pinned = !rwItem.pinned;
+        pinBtn.setAttribute("aria-pressed", rwItem.pinned ? "true" : "false");
+        pinBtn.textContent = rwItem.pinned ? "★" : "☆";
+        btn.classList.toggle("is-pinned", rwItem.pinned);
+        applyChannelFilters();
+      }
+      pinBtn.addEventListener("click", togglePin);
+      pinBtn.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); togglePin(ev); }
+      });
+
       const sw = document.createElement("span");
       sw.className = "live-row-swatch";
       sw.style.background = ch.color;
       const nm = document.createElement("span");
       nm.className = "live-row-name";
       nm.textContent = ch.name;
+      head.appendChild(pinBtn);
       head.appendChild(sw);
       head.appendChild(nm);
 
@@ -795,9 +1075,12 @@ window.addEventListener("DOMContentLoaded", function () {
       const trendEl = document.createElement("span");
       trendEl.className = "live-row-trend";
       trendEl.textContent = "";
+      const anomEl = document.createElement("span");
+      anomEl.className = "live-anom-tag";
       reading.appendChild(valEl);
       reading.appendChild(unitEl);
       reading.appendChild(trendEl);
+      reading.appendChild(anomEl);
 
       const rangeEl = document.createElement("div");
       rangeEl.className = "live-row-range mono";
@@ -820,8 +1103,10 @@ window.addEventListener("DOMContentLoaded", function () {
       rowsEl.appendChild(btn);
       const rw = {
         btn: btn,
+        pinBtn: pinBtn,
         valEl: valEl,
         trendEl: trendEl,
+        anomEl: anomEl,
         rangeEl: rangeEl,
         canvas: canvas,
         ctx: canvas.getContext("2d", { alpha: false, desynchronized: true }),
@@ -831,7 +1116,9 @@ window.addEventListener("DOMContentLoaded", function () {
         sMax: null,
         visible: typeof IntersectionObserver === "undefined",
         lastIdx: -1,
-        isAnomaly: false
+        anomKey: "",
+        pinned: false,
+        userChecked: true
       };
       rowWidgets.push(rw);
       if (rowObserver) rowObserver.observe(btn);
@@ -979,16 +1266,26 @@ window.addEventListener("DOMContentLoaded", function () {
       const cur = col[idx];
       if (cur !== null && cur !== undefined && Number.isFinite(cur)) {
         rw.valEl.textContent = Number(cur).toFixed(2);
-        const anom = isReadingAnomaly(channels[c].name, cur);
-        if (anom !== rw.isAnomaly) {
-          rw.isAnomaly = anom;
-          rw.valEl.className = anom ? "live-row-val is-anomaly" : "live-row-val";
+        const st = evaluateReadingStatus(channels[c].name, cur);
+        const key = st ? (st.label + ":" + st.severity) : "";
+        if (key !== rw.anomKey) {
+          rw.anomKey = key;
+          rw.valEl.className = st ? "live-row-val is-anomaly" : "live-row-val";
+          if (st) {
+            rw.anomEl.textContent = st.label;
+            rw.anomEl.className = "live-anom-tag is-visible" + (st.severity === "danger" ? " is-danger" : "");
+          } else {
+            rw.anomEl.textContent = "";
+            rw.anomEl.className = "live-anom-tag";
+          }
         }
       } else {
         rw.valEl.textContent = "--";
-        if (rw.isAnomaly) {
-          rw.isAnomaly = false;
+        if (rw.anomKey) {
+          rw.anomKey = "";
           rw.valEl.className = "live-row-val";
+          rw.anomEl.textContent = "";
+          rw.anomEl.className = "live-anom-tag";
         }
       }
 
@@ -1190,17 +1487,125 @@ window.addEventListener("DOMContentLoaded", function () {
     });
   });
 
+  function frameToSamplePos(frameIdx) {
+    if (!frameNumbers.length) return Math.max(0, Math.min(frameIdx, Math.max(0, timestampsS.length - 1)));
+    let lo = 0;
+    let hi = frameNumbers.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frameNumbers[mid] < frameIdx) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function highlightEventChannels(channelIds) {
+    if (eventFocusTimer) { clearTimeout(eventFocusTimer); eventFocusTimer = null; }
+    rowWidgets.forEach(function (w) { w.btn.classList.remove("is-event-focus"); });
+    if (!channelIds || !channelIds.length) return;
+    let scrolled = false;
+    for (let i = 0; i < channels.length; i++) {
+      const ch = channels[i];
+      if (channelIds.some(function (id) { return id === ch.id || id === ch.name; })) {
+        const rw = rowWidgets[i];
+        if (!rw) continue;
+        if (rw.btn.style.display === "none") {
+          setActiveFilter("all");
+        }
+        rw.btn.classList.add("is-event-focus");
+        if (!scrolled) {
+          rw.btn.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          scrolled = true;
+        }
+      }
+    }
+    eventFocusTimer = setTimeout(function () {
+      rowWidgets.forEach(function (w) { w.btn.classList.remove("is-event-focus"); });
+    }, 2200);
+  }
+
+  function jumpToEvent(ev) {
+    if (!ev || !timestampsS.length) return;
+    setPlaying(false);
+    renderAtPosition(ev.startPos, true);
+    highlightEventChannels(ev.channelIds);
+  }
+
+  function renderEventTrack() {
+    eventTrackEl.innerHTML = "";
+    const hasEvents = timelineEvents.length > 0;
+    btnPrevEvent.disabled = !hasEvents;
+    btnNextEvent.disabled = !hasEvents;
+    if (!hasEvents || timestampsS.length < 2) return;
+    const maxPos = Math.max(1, timestampsS.length - 1);
+
+    timelineEvents.forEach(function (ev) {
+      const startPct = Math.max(0, Math.min(100, (ev.startPos / maxPos) * 100));
+      const endPct = Math.max(startPct, Math.min(100, (ev.endPos / maxPos) * 100));
+      const tSec = timestampsS[Math.min(ev.startPos, timestampsS.length - 1)] || 0;
+      const tip = "Frame " + (ev.startFrame + 1) + " (" + formatSec(tSec) + ") - " + ev.label + (ev.detail ? ": " + ev.detail : "");
+      const el = document.createElement("button");
+      el.type = "button";
+      el.title = tip;
+      el.setAttribute("aria-label", tip);
+      if (ev.kind === "dtc") {
+        el.className = "live-event-marker";
+        el.style.left = startPct.toFixed(2) + "%";
+      } else {
+        el.className = "live-event-span" + (ev.severity === "danger" ? " is-danger" : "");
+        el.style.left = startPct.toFixed(2) + "%";
+        el.style.width = Math.max(0.8, endPct - startPct).toFixed(2) + "%";
+      }
+      el.addEventListener("click", function () { jumpToEvent(ev); });
+      eventTrackEl.appendChild(el);
+    });
+  }
+
+  function stepEvent(dir) {
+    if (!timelineEvents.length) return;
+    const cur = Math.floor(playPos);
+    if (dir > 0) {
+      const next = timelineEvents.find(function (ev) { return ev.startPos > cur; }) || timelineEvents[0];
+      jumpToEvent(next);
+    } else {
+      let prev = null;
+      for (let i = timelineEvents.length - 1; i >= 0; i--) {
+        if (timelineEvents[i].startPos < cur) { prev = timelineEvents[i]; break; }
+      }
+      jumpToEvent(prev || timelineEvents[timelineEvents.length - 1]);
+    }
+  }
+
+  btnPrevEvent.addEventListener("click", function () { stepEvent(-1); });
+  btnNextEvent.addEventListener("click", function () { stepEvent(1); });
+
   window.addEventListener("resize", function () {
     measureCanvases();
     if (timestampsS.length > 0) renderAtPosition(playPos, true);
   });
 
   window.addEventListener("keydown", function (e) {
-    if (e.code !== "Space" || transportBar.style.display === "none") return;
+    if (transportBar.style.display === "none") return;
     const tag = (e.target && e.target.tagName) || "";
-    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
-    e.preventDefault();
-    btnPlay.click();
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    const isButtonTarget = tag === "BUTTON" || (e.target && e.target.getAttribute && e.target.getAttribute("role") === "button");
+    if (e.code === "Space") {
+      if (isButtonTarget) return;
+      e.preventDefault();
+      btnPlay.click();
+    } else if (e.key === "[") {
+      e.preventDefault();
+      stepEvent(-1);
+    } else if (e.key === "]") {
+      e.preventDefault();
+      stepEvent(1);
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      setPlaying(false);
+      const step = e.shiftKey ? 10 : 1;
+      const nextPos = Math.floor(playPos) + (e.key === "ArrowRight" ? step : -step);
+      renderAtPosition(nextPos, true);
+    }
   });
 
   /* ---- Client-side Replay via GET /sessions/{id}/series ---- */
@@ -1218,11 +1623,20 @@ window.addEventListener("DOMContentLoaded", function () {
       const res = await fetch("/sessions/" + encodeURIComponent(id) + "/series?channels=all&max_points=2000");
       if (!res.ok) throw new Error("Failed to load session series");
       const doc = await res.json();
+      const flaggedSet = new Set(doc.flagged_channel_ids || []);
       const rawLanes = (doc.lanes || []).filter(function (l) {
         return l.values && l.values.some(function (v) { return v !== null && v !== undefined && Number.isFinite(v); });
       });
       const specs = rawLanes.map(function (l) {
-        return { name: l.label, unit: l.unit, colorVar: l.color_var };
+        const hasRangeAnom = l.values.some(function (v) { return evaluateReadingStatus(l.label, v) !== null; });
+        return {
+          id: l.id,
+          name: l.label,
+          unit: l.unit,
+          colorVar: l.color_var,
+          subsystem: l.subsystem || "general",
+          flagged: flaggedSet.has(l.id) || hasRangeAnom
+        };
       });
       const cols = rawLanes.map(function (l) { return l.values; });
       if (!specs.length || !(doc.timestamps_s || []).length) {
@@ -1231,9 +1645,29 @@ window.addEventListener("DOMContentLoaded", function () {
         return;
       }
       timestampsS = doc.timestamps_s;
+      frameNumbers = doc.frames || [];
       seriesData = cols;
+      timelineEvents = (doc.events || []).map(function (ev) {
+        return {
+          kind: ev.kind,
+          severity: ev.severity,
+          label: ev.label,
+          detail: ev.detail || "",
+          startFrame: ev.start_frame || 0,
+          startPos: frameToSamplePos(ev.start_frame || 0),
+          endPos: frameToSamplePos(ev.end_frame !== undefined ? ev.end_frame : (ev.start_frame || 0)),
+          channelIds: ev.channel_ids || []
+        };
+      });
+
       buildChannelRows(specs);
+      searchQuery = "";
+      chSearchInput.value = "";
+      const flaggedCount = specs.filter(function (s) { return s.flagged; }).length;
+      const defaultTab = specs.length > 12 && flaggedCount > 0 ? "flagged" : "all";
+      setActiveFilter(defaultTab);
       renderReplayChannelCheckboxes();
+      renderEventTrack();
 
       // Start at the first frame that has at least one non-null reading so readouts aren't "--"
       let firstValid = 0;
@@ -1265,7 +1699,10 @@ window.addEventListener("DOMContentLoaded", function () {
     } else {
       koeoBanner.style.display = "none";
       setStatus("Idle", false);
-      if (timestampsS.length > 0) showTimelineBar(false);
+      if (timestampsS.length > 0) {
+        renderEventTrack();
+        showTimelineBar(false);
+      }
     }
   }
 
@@ -1321,26 +1758,55 @@ window.addEventListener("DOMContentLoaded", function () {
     }
   }
 
+  let liveOpenEvents = {};
   const sse = new EventSource(ROUTES.events);
   sse.addEventListener("plan", function (e) { renderPlan(JSON.parse(e.data)); });
   sse.addEventListener("channels", function (e) {
     const payload = JSON.parse(e.data);
     timestampsS = [];
+    frameNumbers = [];
+    timelineEvents = [];
+    liveOpenEvents = {};
     seriesData = (payload.channels || []).map(function () { return []; });
     buildChannelRows(payload.channels || []);
+    setActiveFilter("all");
     setLiveStreaming(true);
     showError("");
   });
   sse.addEventListener("frame", function (e) {
     const ev = JSON.parse(e.data);
     if (ev.guided_phase) renderGuidedPhase(ev.guided_phase);
+    const frameIdx = timestampsS.length;
     timestampsS.push((ev.timestamp_ms || 0) / 1000.0);
+    frameNumbers.push(frameIdx);
     for (let i = 0; i < channels.length; i++) {
       const name = channels[i].name;
       const v = Object.prototype.hasOwnProperty.call(ev.values, name) ? ev.values[name] : null;
       seriesData[i].push(v);
+      const st = evaluateReadingStatus(name, v);
+      if (st) {
+        channels[i].flagged = true;
+        if (liveOpenEvents[name]) {
+          liveOpenEvents[name].endPos = frameIdx;
+        } else {
+          const item = {
+            kind: "finding",
+            severity: st.severity,
+            label: name + " (" + st.label + ")",
+            detail: Number(v).toFixed(2) + (channels[i].unit ? " " + channels[i].unit : ""),
+            startFrame: frameIdx,
+            startPos: frameIdx,
+            endPos: frameIdx,
+            channelIds: [channels[i].id]
+          };
+          liveOpenEvents[name] = item;
+          timelineEvents.push(item);
+        }
+      } else if (liveOpenEvents[name]) {
+        delete liveOpenEvents[name];
+      }
     }
-    renderFrameAt(timestampsS.length - 1);
+    renderFrameAt(frameIdx);
   });
   sse.addEventListener("stopped", function (e) {
     const payload = JSON.parse(e.data);

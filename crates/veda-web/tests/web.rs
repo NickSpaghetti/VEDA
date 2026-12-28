@@ -1685,9 +1685,28 @@ async fn live_dashboard_replay_start_status_and_stop_saves_session(
         .assert_see("Scan DTCs")
         .assert_see("Fuel Trim / Lean-Rich")
         .assert_see("Advanced: customize channels")
+        .assert_see("live-filter-bar")
+        .assert_see("live-event-track")
+        .assert_see("live-btn-prev-event")
         .assert_see("X-XSRF-TOKEN")
         .assert_see("DOMContentLoaded")
         .assert_see(&src_id);
+
+    let all_series = app
+        .get(format!(
+            "/sessions/{src_id}/series?channels=all&max_points=200"
+        ))
+        .await;
+    all_series.assert_ok();
+    let all_series_doc: serde_json::Value = serde_json::from_str(&all_series.text())?;
+    assert!(
+        all_series_doc["lanes"]
+            .as_array()
+            .is_some_and(|lanes| !lanes.is_empty() && lanes[0]["subsystem"].is_string()),
+        "expected channels=all to return numeric lanes with subsystem slugs"
+    );
+    assert!(all_series_doc["events"].is_array());
+    assert!(all_series_doc["flagged_channel_ids"].is_array());
 
     let scan_resp = app
         .post(web::LIVE_SCAN)
