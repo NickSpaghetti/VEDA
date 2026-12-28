@@ -9,6 +9,7 @@
 pub mod elm327;
 pub mod error;
 pub mod guided;
+pub mod inspector;
 pub mod isotp;
 pub mod kingpro;
 pub mod obd;
@@ -26,11 +27,16 @@ pub use guided::{
     TransportPollBudget, TransportProfile, build_capture_plan, evaluate_guided_phase,
     recommend_presets_for_dtcs, run_poll_rate_benchmark,
 };
+pub use inspector::{
+    RawFrameDirection, RawFrameRecord, TapObdTransport, decode_obd_uds_summary, format_can_id,
+    format_hex_bytes, redact_payload_hex, uds_nrc_label,
+};
 pub use isotp::IsoTpChannel;
 pub use obd::{
     LiveSanityCheckResult, Mode01Pid, OBD2_FUNCTIONAL_TX_ID, PCM_PHYSICAL_RX_ID,
     PCM_PHYSICAL_TX_ID, RedactedVin, SupportedPidSet, query_mode01_pid, query_mode02_pid,
-    query_mode09_vin, query_supported_mode01_pids, read_uds_did, run_live_sanity_check,
+    query_mode09_vin, query_mode09_vin_fingerprint, query_supported_mode01_pids, read_uds_did,
+    run_live_sanity_check,
 };
 pub use recorder::CrashSafeCsvRecorder;
 pub use replay::{

@@ -282,3 +282,26 @@ fn driving_phase_classifier_detects_key_on_idle_cruise_accel_and_boost()
     assert_eq!(regions[4].end_frame, FrameIndex::new(9));
     Ok(())
 }
+
+#[test]
+fn numeric_fuel_system_status_closed_loop_codes_populate_trim_bins_and_evap_split()
+-> Result<(), Box<dyn std::error::Error>> {
+    let csv = concat!(
+        "Time (ms),Fuel System Status,Engine Speed (rpm),Intake Manifold Absolute Pressure (kPa),Short Term Fuel Trim Bank 1 (%),Long Term Fuel Trim Bank 1 (%),Commanded Evaporative Purge (%)\n",
+        "0,1.000,750,35,0.0,0.0,0.0\n",
+        "500,2.000,800,36,4.0,6.0,0.0\n",
+        "1000,2.000,2200,55,2.0,6.0,25.0\n",
+        "1500,4.000,2400,60,3.0,5.0,30.0\n",
+        "2000,8.000,4000,140,0.0,0.0,0.0\n"
+    );
+    let session = veda_core::parse_csv(csv.as_bytes())?;
+    let analysis = analyze_session(&session);
+
+    assert!(analysis.has_fuel_system_channel);
+    assert_eq!(analysis.closed_loop_frames, 3);
+    assert_ne!(analysis.trim_by_map.len(), 0);
+    assert_ne!(analysis.trim_by_rpm.len(), 0);
+    assert_ne!(analysis.trim_by_airflow.len(), 0);
+    assert!(analysis.evap_correlation.is_some());
+    Ok(())
+}

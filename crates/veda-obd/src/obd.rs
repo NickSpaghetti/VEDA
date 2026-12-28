@@ -145,6 +145,38 @@ impl Mode01Pid {
         }
     }
 
+    /// Resolves a known SAE J1979 Mode 01 PID from its byte value.
+    #[must_use]
+    pub const fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
+            0x00 => Some(Self::SupportedPids01To20),
+            0x03 => Some(Self::FuelSystemStatus),
+            0x04 => Some(Self::CalculatedLoadPct),
+            0x05 => Some(Self::CoolantTempC),
+            0x06 => Some(Self::StftBank1Pct),
+            0x07 => Some(Self::LtftBank1Pct),
+            0x08 => Some(Self::StftBank2Pct),
+            0x09 => Some(Self::LtftBank2Pct),
+            0x0A => Some(Self::FuelPressureKpa),
+            0x0B => Some(Self::IntakeMapKpa),
+            0x0C => Some(Self::EngineRpm),
+            0x0D => Some(Self::VehicleSpeedKmh),
+            0x0E => Some(Self::TimingAdvanceDeg),
+            0x0F => Some(Self::IntakeAirTempC),
+            0x10 => Some(Self::MafGramsPerSec),
+            0x11 => Some(Self::ThrottlePositionPct),
+            0x1F => Some(Self::RunTimeSinceStartSec),
+            0x23 => Some(Self::FuelRailGaugePressureKpa),
+            0x2E => Some(Self::EvapPurgePct),
+            0x2F => Some(Self::FuelLevelPct),
+            0x32 => Some(Self::EvapVaporPressurePa),
+            0x33 => Some(Self::BarometricPressureKpa),
+            0x42 => Some(Self::ControlModuleVoltageV),
+            0x46 => Some(Self::AmbientAirTempC),
+            _ => None,
+        }
+    }
+
     /// Canonical channel name compatible with `veda-core` CSV ingestion and deterministic analysis.
     #[must_use]
     pub const fn canonical_name(self) -> &'static str {
@@ -489,6 +521,40 @@ pub fn query_mode09_vin<T: ObdTransport>(
     };
     let raw = String::from_utf8_lossy(ascii_bytes);
     Ok(RedactedVin::from_raw(&raw))
+}
+
+/// Queries Mode 09 PID 02 (VIN), computes its keyed HMAC-SHA256 fingerprint plus
+/// offline WMI/year metadata, and drops the raw VIN immediately without returning it.
+///
+/// # Errors
+/// Returns [`ObdError`] on timeout, malformed Mode 09 response, or invalid VIN.
+pub fn query_mode09_vin_fingerprint<T: ObdTransport>(
+    transport: &mut T,
+    tx_id: u32,
+    rx_id: u32,
+    hmac_key: &[u8],
+    timeout: Duration,
+) -> Result<(String, veda_core::vin::DecodedVin), ObdError> {
+    let resp = transport.request_payload(tx_id, rx_id, &[0x09, 0x02], timeout)?;
+    if resp.len() < 4 || resp[0] != 0x49 || resp[1] != 0x02 {
+        return Err(ObdError::Protocol(
+            "unexpected Mode 09 PID 02 response header".to_owned(),
+        ));
+    }
+    let ascii_bytes = if resp.len() >= 20 && resp[2] <= 0x05 {
+        &resp[3..]
+    } else {
+        &resp[2..]
+    };
+    let clean: String = ascii_bytes
+        .iter()
+        .filter(|b| b.is_ascii_alphanumeric())
+        .map(|b| char::from(b.to_ascii_uppercase()))
+        .collect();
+    let decoded = veda_core::vin::decode_vin(&clean)
+        .ok_or_else(|| ObdError::Protocol("ECU returned an invalid Mode 09 VIN".to_owned()))?;
+    let fingerprint = veda_core::vin::vin_fingerprint(hmac_key, &clean);
+    Ok((fingerprint, decoded))
 }
 
 /// Queries a UDS Mode `0x22` (`ReadDataByIdentifier`) DID and returns the raw data payload.
