@@ -61,7 +61,7 @@ DOCKER_RUN := docker run --rm $(NAME_FLAG) --user ${UID}:${GID} \
 .PHONY: help \
 	build build-base build-dev ensure-dev build-stage clean remove which-image \
 	shell shell-base shell-dev shell-build shell-prod run \
-	compile test lint fmt fmt-check audit scan secrets-check no-regex ci \
+	compile test lint fmt fmt-check audit scan secrets-check no-regex ci ci-lint-test \
 	contracts-generate contracts-check aspire-up aspire-down perf-gate e2e lighthouse backup-db restore-db \
 	tui web mcp design-up design-down aspire-up aspire-down \
 	install-hooks push release-image release
@@ -177,6 +177,13 @@ contracts-generate: ${DEV_DEP} ## Generate open data contract schemas and OpenAP
 
 contracts-check: ${DEV_DEP} ## Fail if checked-in schemas/ contracts have drifted from Rust code
 	@$(DOCKER_RUN) mise exec -- cargo run -q -p veda-cli -- contracts check --dir schemas
+
+ci-lint-test: ${DEV_DEP} ## Run contracts-check, clippy, biome lint, and workspace tests in one container (used by CI)
+	@$(DOCKER_RUN) env CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 mise exec -- bash -euo pipefail -c '\
+		cargo run -q -p veda-cli -- contracts check --dir schemas && \
+		cargo clippy --workspace --all-targets -- -D warnings && \
+		biome lint --error-on-warnings crates/veda-web/resources/assets/locator && \
+		cargo test --workspace'
 
 ci: no-regex ${DEV_DEP} ## Run the full local CI verification suite in a single container invocation
 	@$(DOCKER_RUN) mise exec -- bash -euo pipefail -c '\
